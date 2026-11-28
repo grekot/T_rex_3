@@ -6,10 +6,13 @@ import '../trasa/trasa.dart';
 
 /// Profil wysokości trasy: wysokość (oś Y) od odległości (oś X).
 class ProfilWysokosci extends StatelessWidget {
-  const ProfilWysokosci({super.key, required this.trasa, this.wysokosc = 90});
+  const ProfilWysokosci({super.key, required this.trasa, this.wysokosc = 90, this.pozycja});
 
   final Trasa trasa;
   final double wysokosc;
+
+  /// Metry od startu, w których jesteśmy (nawigacja): pionowa kreska na profilu.
+  final double? pozycja;
 
   @override
   Widget build(BuildContext context) {
@@ -18,19 +21,28 @@ class ProfilWysokosci extends StatelessWidget {
       height: wysokosc,
       width: double.infinity,
       child: CustomPaint(
-        painter: _Malarz(trasa, schemat.primary, schemat.onSurfaceVariant, Theme.of(context).textTheme.labelSmall!),
+        painter: _Malarz(
+          trasa,
+          schemat.primary,
+          schemat.onSurfaceVariant,
+          Theme.of(context).textTheme.labelSmall!,
+          pozycja,
+          schemat.error,
+        ),
       ),
     );
   }
 }
 
 class _Malarz extends CustomPainter {
-  _Malarz(this.trasa, this.kolor, this.kolorOsi, this.styl);
+  _Malarz(this.trasa, this.kolor, this.kolorOsi, this.styl, this.pozycja, this.kolorPozycji);
 
   final Trasa trasa;
   final Color kolor;
   final Color kolorOsi;
   final TextStyle styl;
+  final double? pozycja;
+  final Color kolorPozycji;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -47,10 +59,8 @@ class _Malarz extends CustomPainter {
     final szer = size.width - lewy;
     final wys = size.height - 4;
 
-    Offset xy(PunktTrasy p) => Offset(
-          lewy + p.odStartu / trasa.dlugosc * szer,
-          2 + wys - (p.wysokosc! - hMin) / zakres * wys,
-        );
+    Offset xy(PunktTrasy p) =>
+        Offset(lewy + p.odStartu / trasa.dlugosc * szer, 2 + wys - (p.wysokosc! - hMin) / zakres * wys);
 
     final linia = Path()..moveTo(xy(punkty.first).dx, xy(punkty.first).dy);
     for (final p in punkty.skip(1)) {
@@ -72,10 +82,24 @@ class _Malarz extends CustomPainter {
 
     void napis(String t, double y) {
       final tp = TextPainter(
-        text: TextSpan(text: t, style: styl.copyWith(color: kolorOsi)),
+        text: TextSpan(
+          text: t,
+          style: styl.copyWith(color: kolorOsi),
+        ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: lewy - 4);
       tp.paint(canvas, Offset(0, y.clamp(0, size.height - tp.height)));
+    }
+
+    if (pozycja case final p?) {
+      final x = lewy + (p / trasa.dlugosc).clamp(0.0, 1.0) * szer;
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        Paint()
+          ..color = kolorPozycji
+          ..strokeWidth = 2,
+      );
     }
 
     napis('${hMax.round()} m', 2 + wys - (hMax - hMin) / zakres * wys - 6);
@@ -83,5 +107,5 @@ class _Malarz extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Malarz old) => old.trasa != trasa || old.kolor != kolor;
+  bool shouldRepaint(_Malarz old) => old.trasa != trasa || old.kolor != kolor || old.pozycja != pozycja;
 }

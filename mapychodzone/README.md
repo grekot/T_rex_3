@@ -3,7 +3,10 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.7** (28.11.2026): kolejność punktów zmieniana przeciąganiem za uchwyt na liście; nowy punkt
+Stan: **0.0.8** (28.11.2026): nawigacja po trasie („Prowadź”): następny przystanek i koniec trasy (odległość,
+czas, podejścia), alarm wibracją po zejściu z trasy, ekran nie gaśnie; test w przeglądarce
+`flutter build web --dart-define=SYMULACJA=true`.
+0.0.7: kolejność punktów zmieniana przeciąganiem za uchwyt na liście; nowy punkt
 „przez” trafia tam, gdzie najmniej wydłuża trasę (wcześniej przy kilku punktach ustawiał się w złej kolejności).
 0.0.6: przytrzymanie palca pokazuje kółko i menu rodzaju punktu, zwijany panel trasy
 z osobno przewijaną listą punktów; w przeglądarce mysz jak w programach do map (lewy = menu punktu,
@@ -69,7 +72,7 @@ trasa na przełaj, zapisana trasa).
 | `dane/` | katalog paczek, pobieranie z SHA-256, źródła danych: telefon (`Magazyn`) i przeglądarka (`ZrodloWww`) |
 | `mapa/` | przygotowanie stylu (adresy `file://` albo `https://`, opcjonalne poziomice i teren) |
 | `teren/` | czytnik PMTiles, model terenu z kafelków PNG terrarium |
-| `trasa/` | BRouter (kanał `Trasy.kt` albo brouter.de), trasa na przełaj, model trasy, czas DIN 33466 |
+| `trasa/` | BRouter (kanał `Trasy.kt` albo brouter.de), trasa na przełaj, model trasy, czas DIN 33466, nawigacja (rzut pozycji na trasę, zejście z trasy) |
 | `pamiec/` | ostatni region w przeglądarce (localStorage) |
 | `konto/` | Firebase, zapisana trasa (ślad jako tekst), repozytorium tras w Firestore |
 | `ui/` | ekrany: start, regiony, mapa z panelem trasy, Moje trasy i logowanie |

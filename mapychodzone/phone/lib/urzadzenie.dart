@@ -19,4 +19,14 @@ class Urzadzenie {
   static Future<void> ekranWlaczony(bool wlaczony) async {
     if (!kIsWeb) await _kanal.invokeMethod<void>('ekranWlaczony', wlaczony);
   }
+
+  /// Wibracja według wzoru [przerwa, drganie, przerwa, drganie, …] (ms). W przeglądarce nic.
+  static Future<void> wibruj(List<int> wzor) async {
+    if (kIsWeb) return;
+    try {
+      await _kanal.invokeMethod<void>('wibruj', {'wzor': wzor});
+    } on Object {
+      // starsza wersja kanału albo brak wibracji: bez alarmu wibracją
+    }
+  }
 }

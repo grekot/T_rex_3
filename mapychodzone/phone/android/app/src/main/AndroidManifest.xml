@@ -4,6 +4,8 @@
     <!-- Pozycja na mapie. Na razie tylko przy otwartej aplikacji (bez lokalizacji w tle). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- nawigacja: wibracja po zejściu z trasy i przy przystanku -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- allowBackup=false: ślady i trasy zostają tylko na telefonie, kopia tylko przez ręczny eksport. -->
     <application
         android:label="MapyChodzone"

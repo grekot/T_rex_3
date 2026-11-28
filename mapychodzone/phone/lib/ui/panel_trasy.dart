@@ -55,6 +55,7 @@ class PanelTrasy extends StatefulWidget {
     this.podswietlony,
     this.onPodswietl,
     this.onKolejnosc,
+    this.onProwadz,
   });
 
   final PlanTrasy plan;
@@ -100,6 +101,9 @@ class PanelTrasy extends StatefulWidget {
 
   /// Przeciągnięcie punktu na liście za uchwyt: z miejsca na miejsce (indeks po przeniesieniu).
   final void Function(int z, int na)? onKolejnosc;
+
+  /// Start nawigacji po policzonej trasie.
+  final VoidCallback? onProwadz;
 
   @override
   State<PanelTrasy> createState() => _PanelTrasyState();
@@ -254,6 +258,13 @@ class _PanelTrasyState extends State<PanelTrasy> {
                   Expanded(
                     child: Text(_tytul, style: teksty.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
+                  if (w.onProwadz != null)
+                    FilledButton.icon(
+                      onPressed: t != null && !w.liczy && w.blad == null ? w.onProwadz : null,
+                      icon: const Icon(Icons.navigation, size: 18),
+                      label: const Text('Prowadź'),
+                      style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                    ),
                   if (w.onZwin != null)
                     IconButton(
                       icon: const Icon(Icons.expand_more),

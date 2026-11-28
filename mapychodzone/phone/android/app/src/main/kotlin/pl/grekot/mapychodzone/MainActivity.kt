@@ -2,8 +2,12 @@ package pl.grekot.mapychodzone
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -13,7 +17,7 @@ import java.util.concurrent.Executors
 /**
  * Kanały do Androida bez dodatkowych wtyczek:
  *  - „pl.grekot.mapychodzone/urzadzenie”: prywatny katalog aplikacji, zgoda na lokalizację,
- *    ekran nie gaśnie,
+ *    ekran nie gaśnie, wibracja (nawigacja),
  *  - „pl.grekot.mapychodzone/trasy”: wyznaczanie tras przez BRouter (Trasy.kt) w osobnym wątku.
  */
 class MainActivity : FlutterActivity() {
@@ -49,6 +53,12 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
+                "wibruj" -> {
+                    // wzór: [przerwa, drganie, przerwa, drganie, …] w milisekundach
+                    val wzor = call.argument<List<Int>>("wzor")?.map { it.toLong() }?.toLongArray()
+                    if (wzor != null && wzor.isNotEmpty()) wibrator().vibrate(VibrationEffect.createWaveform(wzor, -1))
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -78,6 +88,14 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    private fun wibrator(): Vibrator =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(VIBRATOR_SERVICE) as Vibrator
+        }
 
     private fun maZgodeLokalizacji(): Boolean =
         checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||

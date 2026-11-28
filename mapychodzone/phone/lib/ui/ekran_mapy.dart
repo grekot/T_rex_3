@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -19,12 +20,14 @@ import '../teren/model_terenu.dart';
 import '../teren/pmtiles.dart';
 import '../trasa/brouter.dart';
 import '../trasa/na_przelaj.dart';
+import '../trasa/nawigacja.dart';
 import '../trasa/plan.dart';
 import '../trasa/trasa.dart';
 import '../urzadzenie.dart';
 import 'ekran_moich_tras.dart';
 import 'ekran_regionow.dart';
 import 'o_aplikacji.dart';
+import 'panel_nawigacji.dart';
 import 'panel_trasy.dart';
 
 const _kolorTrasy = '#d81b60';
@@ -98,6 +101,27 @@ class _EkranMapyState extends State<EkranMapy> {
   final _kluczPozycji = GlobalKey();
   final _kluczPodpowiedzi = GlobalKey();
   TrasyWChmurze? _repo;
+
+  // ---- nawigacja ----
+
+  /// Test w przeglądarce bez GPS: `--dart-define=SYMULACJA=true` (pozycja jedzie po trasie
+  /// i w jednym miejscu schodzi z niej, żeby sprawdzić alarm).
+  static const _symulacja = bool.fromEnvironment('SYMULACJA');
+  Nawigator? _nawigator;
+  StanNawigacji? _stanNawigacji;
+  bool _ekranNieGasnie = true;
+  Timer? _zegarSymulacji;
+  double _metrySymulacji = 0;
+  DateTime _ostatniAlarm = DateTime(2000);
+
+  bool get _nawiguje => _nawigator != null;
+
+  @override
+  void dispose() {
+    _zegarSymulacji?.cancel();
+    if (_nawiguje) Urzadzenie.ekranWlaczony(false);
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -253,6 +277,19 @@ class _EkranMapyState extends State<EkranMapy> {
       ),
       enableInteraction: false,
     );
+    // pozycja w symulacji nawigacji (prawdziwą pozycję rysuje sama mapa)
+    await c.addGeoJsonSource('pozycja-symulacja', _pustyGeojson);
+    await c.addCircleLayer(
+      'pozycja-symulacja',
+      'pozycja-symulacja-kolo',
+      const CircleLayerProperties(
+        circleRadius: 8,
+        circleColor: '#1e88e5',
+        circleStrokeColor: '#ffffff',
+        circleStrokeWidth: 3,
+      ),
+      enableInteraction: false,
+    );
     setState(() => _stylGotowy = true);
     await _odswiezWarstwy();
     if (_dopasujKamere) await _pokazCalaTrase();
@@ -395,7 +432,8 @@ class _EkranMapyState extends State<EkranMapy> {
   /// „contextmenu” na „dblclick”, który wtyczka podaje jako długie dotknięcie): kółko w tym miejscu
   /// i menu z rodzajem punktu.
   Future<void> _przytrzymanie(Point<double> ekran, LatLng p) async {
-    if (_klikDlaNakladki) return;
+    // podczas nawigacji trasy nie zmieniamy (przypadkowe dotknięcie w kieszeni)
+    if (_klikDlaNakladki || _nawiguje) return;
     if (_przenoszony case final i?) return _postawPunkt(i, p);
     if (!kIsWeb) HapticFeedback.mediumImpact();
     await _menuMapy(ekran, p);
@@ -434,7 +472,7 @@ class _EkranMapyState extends State<EkranMapy> {
 
   /// Dotknięcie mapy: stawia przenoszony punkt, a jeśli blisko punktu trasy – menu tego punktu.
   Future<void> _klikniecie(Point<double> ekran, LatLng p) async {
-    if (_klikDlaNakladki) return;
+    if (_klikDlaNakladki || _nawiguje) return;
     if (_przenoszony case final i?) return _postawPunkt(i, p);
     final trafiony = await _punktPod(ekran);
     if (!mounted) return;
@@ -605,6 +643,112 @@ class _EkranMapyState extends State<EkranMapy> {
       case 'usun':
         _ustawPlan(_plan.usun(i));
     }
+  }
+
+  Future<void> _rozpocznijNawigacje() async {
+    final t = _trasa, tam = _trasaTam;
+    if (t == null || tam == null || _liczy || _bladTrasy != null) {
+      _komunikat('Najpierw trasa musi się policzyć.');
+      return;
+    }
+    if (!_symulacja && !_lokalizacja) {
+      await _zapytajOLokalizacje();
+      if (!_lokalizacja) {
+        _komunikat('Nawigacja potrzebuje zgody na lokalizację.');
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _nawigator = Nawigator.dlaPlanu(t, tam, _plan, powrot: _powrot);
+      _stanNawigacji = null;
+      _przenoszony = null;
+    });
+    _podswietl(null);
+    if (_ekranNieGasnie) Urzadzenie.ekranWlaczony(true);
+    if (_symulacja) {
+      _metrySymulacji = 0;
+      _zegarSymulacji = Timer.periodic(const Duration(seconds: 1), (_) => _krokSymulacji());
+    } else {
+      setState(() => _sledzi = true);
+      await _mapa?.updateMyLocationTrackingMode(MyLocationTrackingMode.trackingCompass);
+    }
+  }
+
+  void _zakonczNawigacje() {
+    _zegarSymulacji?.cancel();
+    _zegarSymulacji = null;
+    Urzadzenie.ekranWlaczony(false);
+    setState(() {
+      _nawigator = null;
+      _stanNawigacji = null;
+    });
+    if (_stylGotowy) _mapa?.setGeoJsonSource('pozycja-symulacja', _pustyGeojson);
+  }
+
+  void _zmienEkranNieGasnie(bool nie) {
+    setState(() => _ekranNieGasnie = nie);
+    Urzadzenie.ekranWlaczony(nie);
+  }
+
+  /// Nowa pozycja (GPS albo symulacja): stan nawigacji i wibracje.
+  void _nowaPozycja(double lat, double lon, {double? dokladnosc}) {
+    final n = _nawigator;
+    if (n == null || !mounted) return;
+    final poprzedni = _stanNawigacji;
+    final s = n.aktualizuj(lat, lon, dokladnosc: dokladnosc);
+    setState(() => _stanNawigacji = s);
+    final teraz = DateTime.now();
+    if (s.pozaTrasa) {
+      // zejście z trasy: trzy długie drgania, powtarzane co minutę, dopóki nie wróci
+      if (poprzedni?.pozaTrasa != true || teraz.difference(_ostatniAlarm) > const Duration(minutes: 1)) {
+        _ostatniAlarm = teraz;
+        Urzadzenie.wibruj(const [0, 500, 200, 500, 200, 500]);
+      }
+    } else if (poprzedni?.pozaTrasa == true) {
+      Urzadzenie.wibruj(const [0, 150]);
+    } else if (poprzedni?.cel != null && s.cel?.odStartu != poprzedni!.cel!.odStartu) {
+      // doszedł do przystanku albo na koniec trasy
+      Urzadzenie.wibruj(const [0, 200, 120, 200]);
+    }
+  }
+
+  void _krokSymulacji() {
+    final t = _trasa;
+    if (t == null || !_nawiguje) return;
+    _metrySymulacji += 40;
+    var (lon, lat) = punktNaTrasie(t, _metrySymulacji);
+    // między 30% a 55% trasy idziemy 120 m obok niej, w bok od kierunku trasy (test alarmu)
+    final ulamek = _metrySymulacji / t.dlugosc;
+    if (ulamek > 0.3 && ulamek < 0.55) {
+      final (lon2, lat2) = punktNaTrasie(t, _metrySymulacji + 20);
+      final kx = 111320 * cos(lat * pi / 180);
+      final dx = (lon2 - lon) * kx, dy = (lat2 - lat) * 111000;
+      final d = sqrt(dx * dx + dy * dy);
+      if (d > 0) {
+        lon += -dy / d * 120 / kx;
+        lat += dx / d * 120 / 111000;
+      }
+    }
+    final c = _mapa;
+    if (c != null && _stylGotowy) {
+      c.setGeoJsonSource('pozycja-symulacja', {
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': <String, dynamic>{},
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [lon, lat],
+            },
+          },
+        ],
+      });
+      c.animateCamera(CameraUpdate.newLatLng(LatLng(lat, lon)), duration: const Duration(milliseconds: 800));
+    }
+    _nowaPozycja(lat, lon, dokladnosc: 10);
+    if (_metrySymulacji > t.dlugosc + 80) _zegarSymulacji?.cancel();
   }
 
   void _wyczysc() {
@@ -1004,6 +1148,11 @@ class _EkranMapyState extends State<EkranMapy> {
                   // w przeglądarce punkt stawia menu po kliknięciu (_menuMapy)
                   onMapLongClick: _przytrzymanie,
                   onMapClick: _klikniecie,
+                  onUserLocationUpdated: (l) {
+                    if (_nawiguje && !_symulacja) {
+                      _nowaPozycja(l.position.latitude, l.position.longitude, dokladnosc: l.horizontalAccuracy);
+                    }
+                  },
                   featureTapsTriggersMapClick: true,
                   onCameraTrackingDismissed: () => setState(() => _sledzi = false),
                 )
@@ -1060,7 +1209,24 @@ class _EkranMapyState extends State<EkranMapy> {
                     ),
                   ),
                 ),
-              if (!_plan.pusty)
+              if (_nawiguje && _trasa != null)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SafeArea(
+                    child: _nakladka(
+                      _kluczPanelu,
+                      PanelNawigacji(
+                        trasa: _trasa!,
+                        stan: _stanNawigacji,
+                        ekranWlaczony: _ekranNieGasnie,
+                        onEkranWlaczony: _zmienEkranNieGasnie,
+                        onZakoncz: _zakonczNawigacje,
+                        symulacja: _symulacja,
+                      ),
+                    ),
+                  ),
+                )
+              else if (!_plan.pusty)
                 Align(
                   alignment: Alignment.bottomCenter,
                   child: SafeArea(
@@ -1099,6 +1265,7 @@ class _EkranMapyState extends State<EkranMapy> {
                         },
                         podswietlony: _podswietlony,
                         onPodswietl: _podswietl,
+                        onProwadz: _rozpocznijNawigacje,
                       ),
                     ),
                   ),
