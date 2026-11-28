@@ -38,7 +38,9 @@
   -->
   <style>
     .maplibregl-canvas-container.maplibregl-interactive { cursor: default; }
-    .maplibregl-canvas-container.maplibregl-interactive:active { cursor: grabbing; }
+    /* rączka tylko przy lewym przycisku (klasa z mousedown niżej); :active działa dla każdego przycisku */
+    .maplibregl-canvas-container.maplibregl-interactive:active { cursor: default; }
+    .maplibregl-canvas-container.maplibregl-interactive.mapy-ciagnie { cursor: grabbing; }
     /* Podpis źródeł mapy (element HTML mapy) leży nad aplikacją i zasłaniał przyciski panelu trasy:
        w lewym górnym rogu, pod przyciskiem menu. */
     .maplibregl-ctrl-bottom-left { top: 60px; bottom: auto; }
@@ -53,12 +55,17 @@
 
     function obsluzMysz(mapa) {
       const kontener = mapa.getContainer();
+      const plotno = mapa.getCanvasContainer();
       kontener.addEventListener('mousedown', (e) => {
         // lewy nad panelem: bez przesuwania mapy pod spodem
         if (e.button === 0 && nadNakladka(e)) e.stopPropagation();
+        else if (e.button === 0) plotno.classList.add('mapy-ciagnie');
         // prawy: bez obracania mapy (menu otwiera „contextmenu”)
         if (e.button === 2) e.stopPropagation();
       }, true);
+      window.addEventListener('mouseup', (e) => {
+        if (e.button === 0) plotno.classList.remove('mapy-ciagnie');
+      });
       kontener.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
