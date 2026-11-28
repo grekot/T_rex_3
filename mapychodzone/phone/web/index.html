@@ -42,7 +42,7 @@
     .maplibregl-canvas-container.maplibregl-interactive:active { cursor: default; }
     .maplibregl-canvas-container.maplibregl-interactive.mapy-ciagnie { cursor: grabbing; }
     /* Podpis źródeł mapy (element HTML mapy) leży nad aplikacją i zasłaniał przyciski panelu trasy:
-       w lewym górnym rogu, pod przyciskiem menu. */
+       w lewym górnym rogu, pod przyciskiem menu, zwinięty do ikonki „i” (niżej: compact). */
     .maplibregl-ctrl-bottom-left { top: 60px; bottom: auto; }
   </style>
   <script type="module">
@@ -88,6 +88,23 @@
         super(opcje);
         stan.mapa = this;
         obsluzMysz(this);
+      }
+
+      // Podpis źródeł mapy zwinięty do ikonki „i” (kliknięcie rozwija i zwija): rozwinięty
+      // zasłaniał menu aplikacji pod przyciskiem ☰. Wtyczka dodaje go bez opcji compact.
+      addControl(kontrolka, pozycja) {
+        const podpis = kontrolka instanceof maplibregl.AttributionControl;
+        if (podpis) kontrolka.options = { ...(kontrolka.options || {}), compact: true };
+        const wynik = super.addControl(kontrolka, pozycja);
+        if (podpis) {
+          const zwin = () => {
+            kontrolka._container?.removeAttribute('open');
+            kontrolka._container?.classList.remove('maplibregl-compact-show');
+          };
+          zwin();
+          this.once('load', zwin);
+        }
+        return wynik;
       }
     }
     globalThis.maplibregl = { ...maplibregl, Map: MapaMapyChodzone };
