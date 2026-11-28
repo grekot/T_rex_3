@@ -10,14 +10,17 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
+import android.content.Intent
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
 /**
  * Kanały do Androida bez dodatkowych wtyczek:
  *  - „pl.grekot.mapychodzone/urzadzenie”: prywatny katalog aplikacji, zgoda na lokalizację,
- *    ekran nie gaśnie, wibracja (nawigacja),
+ *    ekran nie gaśnie, wibracja (nawigacja), nagrywanie wędrówki (usługa [Nagrywanie]),
+ *  - „pl.grekot.mapychodzone/pozycje”: pozycje z usługi nagrywania na żywo (zdarzenia),
  *  - „pl.grekot.mapychodzone/trasy”: wyznaczanie tras przez BRouter (Trasy.kt) w osobnym wątku.
  */
 class MainActivity : FlutterActivity() {
@@ -53,6 +56,33 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
+                "nagrywanieStart" -> {
+                    if (!maZgodeLokalizacji()) {
+                        result.success(false)
+                    } else {
+                        // Android 13+: bez zgody na powiadomienia usługa działa, tylko nie widać powiadomienia
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), KOD_POWIADOMIENIA)
+                        }
+                        startForegroundService(Intent(this, Nagrywanie::class.java))
+                        result.success(true)
+                    }
+                }
+                "nagrywanieStop" -> {
+                    startService(Intent(this, Nagrywanie::class.java).setAction(Nagrywanie.STOP))
+                    result.success(null)
+                }
+                "nagrywanieTrwa" -> result.success(Nagrywanie.trwa)
+                "sladBiezacy" -> {
+                    val plik = Nagrywanie.plik(this)
+                    result.success(if (plik.exists()) plik.readText() else "")
+                }
+                "sladWyczysc" -> {
+                    Nagrywanie.plik(this).delete()
+                    result.success(null)
+                }
                 "wibruj" -> {
                     // wzór: [przerwa, drganie, przerwa, drganie, …] w milisekundach
                     val wzor = call.argument<List<Int>>("wzor")?.map { it.toLong() }?.toLongArray()
@@ -62,6 +92,18 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        EventChannel(komunikator, "pl.grekot.mapychodzone/pozycje").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
+                    Nagrywanie.sluchacz = { wiersz -> glowny.post { sink.success(wiersz) } }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    Nagrywanie.sluchacz = null
+                }
+            },
+        )
 
         MethodChannel(komunikator, "pl.grekot.mapychodzone/trasy").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -110,11 +152,13 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        Nagrywanie.sluchacz = null
         watekTras.shutdown()
         super.onDestroy()
     }
 
     private companion object {
         const val KOD_LOKALIZACJA = 41
+        const val KOD_POWIADOMIENIA = 42
     }
 }

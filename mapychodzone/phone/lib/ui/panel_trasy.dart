@@ -56,6 +56,7 @@ class PanelTrasy extends StatefulWidget {
     this.onPodswietl,
     this.onKolejnosc,
     this.onProwadz,
+    this.onGpx,
   });
 
   final PlanTrasy plan;
@@ -104,6 +105,9 @@ class PanelTrasy extends StatefulWidget {
 
   /// Start nawigacji po policzonej trasie.
   final VoidCallback? onProwadz;
+
+  /// Plik GPX trasy (zegarek przez Zepp, inne aplikacje z mapą).
+  final VoidCallback? onGpx;
 
   @override
   State<PanelTrasy> createState() => _PanelTrasyState();
@@ -258,6 +262,13 @@ class _PanelTrasyState extends State<PanelTrasy> {
                   Expanded(
                     child: Text(_tytul, style: teksty.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
+                  if (w.onGpx != null)
+                    IconButton(
+                      icon: const Icon(Icons.ios_share),
+                      tooltip: kIsWeb ? 'Pobierz plik GPX trasy' : 'Plik GPX trasy (np. na zegarek przez Zepp)',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: t != null && !w.liczy && w.blad == null ? w.onGpx : null,
+                    ),
                   if (w.onProwadz != null)
                     FilledButton.icon(
                       onPressed: t != null && !w.liczy && w.blad == null ? w.onProwadz : null,

@@ -29,6 +29,9 @@ dependencies:
   cloud_firestore: ^7.0.0
   wspolne:
     path: ../../wspolne
+  # plik GPX trasy: w telefonie systemowe „Udostępnij” (np. do Zepp), jak w Powrocie
+  share_plus: ^13.3.1
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

@@ -3,7 +3,9 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.8** (28.11.2026): nawigacja po trasie („Prowadź”): następny przystanek i koniec trasy (odległość,
+Stan: **0.0.9** (28.11.2026): plik GPX trasy (Zepp, inne aplikacje), nagrywanie wędrówek w tle (usługa
+`Nagrywanie.kt`), „Moje wędrówki” ze statystykami i GPX; nawigacja przy wygaszonym ekranie (pozycje z usługi).
+0.0.8: nawigacja po trasie („Prowadź”): następny przystanek i koniec trasy (odległość,
 czas, podejścia), alarm wibracją po zejściu z trasy, ekran nie gaśnie; test w przeglądarce
 `flutter build web --dart-define=SYMULACJA=true`.
 0.0.7: kolejność punktów zmieniana przeciąganiem za uchwyt na liście; nowy punkt
@@ -74,10 +76,12 @@ trasa na przełaj, zapisana trasa).
 | `teren/` | czytnik PMTiles, model terenu z kafelków PNG terrarium |
 | `trasa/` | BRouter (kanał `Trasy.kt` albo brouter.de), trasa na przełaj, model trasy, czas DIN 33466, nawigacja (rzut pozycji na trasę, zejście z trasy) |
 | `pamiec/` | ostatni region w przeglądarce (localStorage) |
+| `wedrowki/` | ślad wędrówki: statystyki, zapis w plikach, GPX, kanał do usługi nagrywania |
+| `eksport/` | udostępnianie pliku (telefon: „Udostępnij”, przeglądarka: pobranie) |
 | `konto/` | Firebase, zapisana trasa (ślad jako tekst), repozytorium tras w Firestore |
 | `ui/` | ekrany: start, regiony, mapa z panelem trasy, Moje trasy i logowanie |
 
-Android: `MainActivity.kt` (kanały `urzadzenie` i `trasy`), `Trasy.kt` (BRouter),
+Android: `MainActivity.kt` (kanały `urzadzenie`, `trasy`, `pozycje`), `Trasy.kt` (BRouter), `Nagrywanie.kt` (usługa GPS),
 `android/app/libs/brouter-1.7.10-ro.jar`.
 
 ## Licencje

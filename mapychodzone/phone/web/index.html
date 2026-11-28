@@ -94,13 +94,24 @@
       // zasłaniał menu aplikacji pod przyciskiem ☰. Wtyczka dodaje go bez opcji compact.
       addControl(kontrolka, pozycja) {
         const podpis = kontrolka instanceof maplibregl.AttributionControl;
-        if (podpis) kontrolka.options = { ...(kontrolka.options || {}), compact: true };
+        const zwin = () => {
+          kontrolka._container?.removeAttribute('open');
+          kontrolka._container?.classList.remove('maplibregl-compact-show');
+        };
+        if (podpis) {
+          kontrolka.options = { ...(kontrolka.options || {}), compact: true };
+          // MapLibre rozwija podpis przy każdej zmianie jego treści (np. po wczytaniu stylu) i zwija
+          // dopiero po przesunięciu mapy: po każdej takiej aktualizacji od razu zwijamy
+          const aktualizuj = kontrolka._updateCompact;
+          if (typeof aktualizuj === 'function') {
+            kontrolka._updateCompact = (...a) => {
+              aktualizuj.apply(kontrolka, a);
+              zwin();
+            };
+          }
+        }
         const wynik = super.addControl(kontrolka, pozycja);
         if (podpis) {
-          const zwin = () => {
-            kontrolka._container?.removeAttribute('open');
-            kontrolka._container?.classList.remove('maplibregl-compact-show');
-          };
           zwin();
           this.once('load', zwin);
         }

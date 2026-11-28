@@ -1,11 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Pobieranie paczek map (GitHub Releases) i danych tras (brouter.de). Mapa i trasy działają potem offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Pozycja na mapie. Na razie tylko przy otwartej aplikacji (bez lokalizacji w tle). -->
+    <!-- Pozycja na mapie; w tle tylko przez usługę nagrywania wędrówki (z powiadomieniem), bez ACCESS_BACKGROUND_LOCATION. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- nawigacja: wibracja po zejściu z trasy i przy przystanku -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- nagrywanie wędrówki: usługa pierwszoplanowa z GPS i powiadomieniem -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- allowBackup=false: ślady i trasy zostają tylko na telefonie, kopia tylko przez ręczny eksport. -->
     <application
         android:label="MapyChodzone"
@@ -34,6 +38,10 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".Nagrywanie"
+            android:exported="false"
+            android:foregroundServiceType="location" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

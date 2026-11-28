@@ -9,6 +9,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import '../dane/katalog.dart';
 import '../dane/magazyn.dart';
 import '../dane/zrodlo.dart';
+import '../eksport/udostepnij.dart';
 import '../konto/konto.dart';
 import '../konto/trasy_w_chmurze.dart';
 import '../konto/zapisana_trasa.dart';
@@ -19,12 +20,17 @@ import '../mapa/styl.dart';
 import '../teren/model_terenu.dart';
 import '../teren/pmtiles.dart';
 import '../trasa/brouter.dart';
+import '../trasa/gpx.dart';
 import '../trasa/na_przelaj.dart';
 import '../trasa/nawigacja.dart';
 import '../trasa/plan.dart';
 import '../trasa/trasa.dart';
 import '../urzadzenie.dart';
+import '../wedrowki/magazyn_wedrowek.dart';
+import '../wedrowki/rejestrator.dart';
+import '../wedrowki/slad.dart';
 import 'ekran_moich_tras.dart';
+import 'ekran_wedrowek.dart';
 import 'ekran_regionow.dart';
 import 'o_aplikacji.dart';
 import 'panel_nawigacji.dart';
@@ -116,8 +122,26 @@ class _EkranMapyState extends State<EkranMapy> {
 
   bool get _nawiguje => _nawigator != null;
 
+  // ---- nagrywanie wędrówki (usługa Nagrywanie.kt) ----
+  bool _nagrywa = false;
+
+  /// Nawigacja sama włączyła nagrywanie (pozycje przy wygaszonym ekranie); po jej końcu pytamy o zapis.
+  bool _nagrywanieOdNawigacji = false;
+  final List<PunktSladu> _slad = [];
+  StatystykiSladu? _statystykiNagrania;
+  DateTime? _poczatekNagrania;
+  StreamSubscription<PunktSladu>? _subPozycji;
+  int _ostatnieLiczenie = 0;
+
+  /// Zapisana wędrówka pokazana na mapie (z „Moich wędrówek”).
+  Wedrowka? _pokazywana;
+  MagazynWedrowek? _wedrowki;
+
+  Future<MagazynWedrowek> get _magazynWedrowek async => _wedrowki ??= MagazynWedrowek(await Urzadzenie.katalog());
+
   @override
   void dispose() {
+    _subPozycji?.cancel();
     _zegarSymulacji?.cancel();
     if (_nawiguje) Urzadzenie.ekranWlaczony(false);
     super.dispose();
@@ -134,6 +158,8 @@ class _EkranMapyState extends State<EkranMapy> {
     _wczytajPunkty();
     // w przeglądarce pytanie o lokalizację dopiero po dotknięciu „moja pozycja”
     if (!kIsWeb) _zapytajOLokalizacje();
+    // usługa mogła nagrywać, gdy aplikacja była zamknięta: wracamy do nagrania
+    if (Rejestrator.dostepny) _wznowNagrywanie();
   }
 
   Future<void> _wczytajStyl() async {
@@ -203,6 +229,20 @@ class _EkranMapyState extends State<EkranMapy> {
       enableInteraction: false,
     );
     // pod punktami: obwódka punktu wskazanego na liście
+    // nagrywany albo zapisany ślad wędrówki
+    await c.addGeoJsonSource('slad', _pustyGeojson);
+    await c.addLineLayer(
+      'slad',
+      'slad-linia',
+      const LineLayerProperties(
+        lineColor: '#1565c0',
+        lineWidth: 4,
+        lineOpacity: 0.85,
+        lineJoin: 'round',
+        lineCap: 'round',
+      ),
+      enableInteraction: false,
+    );
     await c.addGeoJsonSource('punkt-podswietlony', _pustyGeojson);
     await c.addCircleLayer(
       'punkt-podswietlony',
@@ -672,10 +712,19 @@ class _EkranMapyState extends State<EkranMapy> {
     } else {
       setState(() => _sledzi = true);
       await _mapa?.updateMyLocationTrackingMode(MyLocationTrackingMode.trackingCompass);
+      // pozycje z usługi nagrywania działają też przy wygaszonym ekranie
+      if (Rejestrator.dostepny && !_nagrywa) {
+        if (await _zacznijNagrywanie(odNawigacji: true) && mounted) {
+          _komunikat(
+            'Nawigacja działa też przy wygaszonym ekranie. Ślad wędrówki się nagrywa – zapiszesz go na końcu.',
+          );
+        }
+      }
     }
   }
 
   void _zakonczNawigacje() {
+    if (_nagrywanieOdNawigacji && _nagrywa) _zakonczNagrywanie();
     _zegarSymulacji?.cancel();
     _zegarSymulacji = null;
     Urzadzenie.ekranWlaczony(false);
@@ -684,6 +733,29 @@ class _EkranMapyState extends State<EkranMapy> {
       _stanNawigacji = null;
     });
     if (_stylGotowy) _mapa?.setGeoJsonSource('pozycja-symulacja', _pustyGeojson);
+  }
+
+  /// Plik GPX pokazywanej trasy: w telefonie „Udostępnij” (Zepp → Wyślij do zegarka), w przeglądarce pobranie.
+  Future<void> _eksportGpx() async {
+    final t = _trasa;
+    if (t == null || _liczy || _bladTrasy != null) {
+      _komunikat('Najpierw trasa musi się policzyć.');
+      return;
+    }
+    final nazwa = _zapisana?.nazwa ?? proponowanaNazwa(_plan, DateTime.now());
+    try {
+      await _okno(
+        () => udostepnijPlik(
+          nazwaPliku: nazwaPlikuGpx(nazwa),
+          tresc: gpxTrasy(nazwa: nazwa, trasa: t, plan: _plan),
+          typ: 'application/gpx+xml',
+          tekst: nazwa,
+        ),
+      );
+      if (mounted && kIsWeb) _komunikat('Pobrano plik ${nazwaPlikuGpx(nazwa)}.');
+    } on Object catch (e) {
+      if (mounted) _komunikat('Nie udało się przygotować pliku GPX: $e');
+    }
   }
 
   void _zmienEkranNieGasnie(bool nie) {
@@ -749,6 +821,222 @@ class _EkranMapyState extends State<EkranMapy> {
     }
     _nowaPozycja(lat, lon, dokladnosc: 10);
     if (_metrySymulacji > t.dlugosc + 80) _zegarSymulacji?.cancel();
+  }
+
+  // ---- nagrywanie i wędrówki ----
+
+  Future<void> _wznowNagrywanie() async {
+    try {
+      if (!await Rejestrator.trwa()) return;
+      final dotad = await Rejestrator.slad();
+      if (!mounted) return;
+      setState(() {
+        _nagrywa = true;
+        _slad
+          ..clear()
+          ..addAll(dotad);
+        _poczatekNagrania = dotad.isEmpty ? DateTime.now() : dotad.first.czas;
+        _statystykiNagrania = statystykiSladu(_slad);
+      });
+      _podlaczPozycje();
+      _rysujSlad();
+    } on Object {
+      // stara wersja bez usługi: nic do wznowienia
+    }
+  }
+
+  /// Zaczyna nagrywanie śladu. Zwraca, czy usługa ruszyła.
+  Future<bool> _zacznijNagrywanie({bool odNawigacji = false}) async {
+    if (_nagrywa) return true;
+    if (!_lokalizacja) {
+      await _zapytajOLokalizacje();
+      if (!_lokalizacja) {
+        _komunikat('Nagrywanie potrzebuje zgody na lokalizację.');
+        return false;
+      }
+    }
+    await Rejestrator.wyczysc();
+    final ruszylo = await Rejestrator.start();
+    if (!mounted) return false;
+    if (!ruszylo) {
+      _komunikat('Nie udało się włączyć nagrywania (brak zgody na lokalizację?).');
+      return false;
+    }
+    setState(() {
+      _nagrywa = true;
+      _nagrywanieOdNawigacji = odNawigacji;
+      _pokazywana = null;
+      _slad.clear();
+      _poczatekNagrania = DateTime.now();
+      _statystykiNagrania = null;
+    });
+    _podlaczPozycje();
+    _rysujSlad();
+    return true;
+  }
+
+  void _podlaczPozycje() {
+    _subPozycji?.cancel();
+    _subPozycji = Rejestrator.pozycje().listen((p) {
+      _slad.add(p);
+      // liczby co 5 pozycji (ślad z kilku godzin to dziesiątki tysięcy punktów)
+      if (_slad.length - _ostatnieLiczenie >= 5 || _statystykiNagrania == null) {
+        _ostatnieLiczenie = _slad.length;
+        _statystykiNagrania = statystykiSladu(_slad);
+      }
+      _rysujSlad();
+      if (_nawiguje && !_symulacja) {
+        _nowaPozycja(p.lat, p.lon, dokladnosc: p.dokladnosc);
+      } else if (mounted) {
+        setState(() {}); // liczby na pasku nagrywania
+      }
+    });
+  }
+
+  Map<String, dynamic> _liniaSladu(List<PunktSladu> punkty) => {
+    'type': 'FeatureCollection',
+    'features': [
+      if (punkty.length >= 2)
+        {
+          'type': 'Feature',
+          'properties': <String, dynamic>{},
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': [
+              for (final p in oczyscSlad(punkty)) [p.lon, p.lat],
+            ],
+          },
+        },
+    ],
+  };
+
+  void _rysujSlad() {
+    final c = _mapa;
+    if (c == null || !_stylGotowy) return;
+    final punkty = _nagrywa ? _slad : (_pokazywana?.punkty ?? const <PunktSladu>[]);
+    c.setGeoJsonSource('slad', _liniaSladu(punkty));
+  }
+
+  Future<void> _zakonczNagrywanie() async {
+    if (!_nagrywa) return;
+    await Rejestrator.stop();
+    _subPozycji?.cancel();
+    // pełny ślad z pliku (także pozycje z czasu, gdy aplikacja była w tle albo zamknięta)
+    final punkty = await Rejestrator.slad();
+    if (!mounted) return;
+    setState(() {
+      _nagrywa = false;
+      _nagrywanieOdNawigacji = false;
+    });
+    final teraz = DateTime.now();
+    final domyslna =
+        _zapisana?.nazwa ?? 'Wędrówka ${teraz.day}.${teraz.month.toString().padLeft(2, '0')}.${teraz.year}';
+    final s = statystykiSladu(punkty);
+    final nazwa = punkty.length < 2
+        ? null
+        : await _okno(
+            () => showDialog<String>(
+              context: context,
+              builder: (ctx) {
+                final pole = TextEditingController(text: domyslna);
+                return AlertDialog(
+                  title: const Text('Zapisać wędrówkę?'),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${opisDlugosci(s.dystans)} · ${opisCzasu(s.czasCalkowity)} · ↑${s.podejscia.round()} m'),
+                      TextField(
+                        controller: pole,
+                        decoration: const InputDecoration(labelText: 'Nazwa'),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Odrzuć')),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, pole.text.trim().isEmpty ? domyslna : pole.text.trim()),
+                      child: const Text('Zapisz'),
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+    if (nazwa != null && nazwa.isNotEmpty) {
+      final w = Wedrowka(
+        id: '${punkty.first.czas.millisecondsSinceEpoch}',
+        nazwa: nazwa,
+        region: widget.region.id,
+        punkty: punkty,
+      );
+      await (await _magazynWedrowek).zapisz(w);
+      if (mounted) _komunikat('Zapisano „$nazwa”. Znajdziesz ją w menu → Moje wędrówki.');
+    } else if (punkty.length < 2 && mounted) {
+      _komunikat('Nagrywanie zakończone – za mało pozycji, żeby zapisać wędrówkę.');
+    }
+    await Rejestrator.wyczysc();
+    _slad.clear();
+    _statystykiNagrania = null;
+    _rysujSlad();
+  }
+
+  Future<void> _mojeWedrowki() async {
+    final magazyn = await _magazynWedrowek;
+    if (!mounted) return;
+    final w = await _okno(
+      () => Navigator.of(context).push<Wedrowka>(
+        MaterialPageRoute(
+          builder: (_) => EkranWedrowek(magazyn: magazyn, onGpx: _gpxWedrowki),
+        ),
+      ),
+    );
+    if (w == null || !mounted) return;
+    if (_nagrywa) {
+      _komunikat('Najpierw zakończ nagrywanie, żeby pokazać inną wędrówkę.');
+      return;
+    }
+    setState(() => _pokazywana = w);
+    _rysujSlad();
+    final p = oczyscSlad(w.punkty);
+    final c = _mapa;
+    if (c == null || p.isEmpty) return;
+    var s = p.first.lat, n = s, z = p.first.lon, e = z;
+    for (final q in p) {
+      s = min(s, q.lat);
+      n = max(n, q.lat);
+      z = min(z, q.lon);
+      e = max(e, q.lon);
+    }
+    await c.animateCamera(
+      CameraUpdate.newLatLngBounds(
+        LatLngBounds(southwest: LatLng(s, z), northeast: LatLng(n, e)),
+        left: 40,
+        top: 80,
+        right: 40,
+        bottom: 160,
+      ),
+    );
+  }
+
+  void _schowajWedrowke() {
+    setState(() => _pokazywana = null);
+    _rysujSlad();
+  }
+
+  Future<void> _gpxWedrowki(Wedrowka w) async {
+    try {
+      await _okno(
+        () => udostepnijPlik(
+          nazwaPliku: nazwaPlikuGpx(w.nazwa),
+          tresc: gpxSladu(w),
+          typ: 'application/gpx+xml',
+          tekst: w.nazwa,
+        ),
+      );
+    } on Object catch (e) {
+      if (mounted) _komunikat('Nie udało się przygotować pliku GPX: $e');
+    }
   }
 
   void _wyczysc() {
@@ -1102,6 +1390,26 @@ class _EkranMapyState extends State<EkranMapy> {
                     ).pushReplacement(MaterialPageRoute<void>(builder: (_) => EkranRegionow(magazyn: magazyn)));
                   },
                 ),
+              if (Rejestrator.dostepny) ...[
+                ListTile(
+                  leading: Icon(_nagrywa ? Icons.stop_circle_outlined : Icons.fiber_manual_record, color: Colors.red),
+                  title: Text(_nagrywa ? 'Zakończ nagrywanie' : 'Nagraj wędrówkę'),
+                  subtitle: Text(_nagrywa ? 'Zapisz albo odrzuć ślad' : 'Ślad z GPS, także przy wygaszonym ekranie'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _nagrywa ? _zakonczNagrywanie() : _zacznijNagrywanie();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.hiking),
+                  title: const Text('Moje wędrówki'),
+                  subtitle: const Text('Nagrane ślady: liczby, mapa, GPX'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _mojeWedrowki();
+                  },
+                ),
+              ],
               ListTile(
                 leading: const Icon(Icons.info_outline),
                 title: const Text('O aplikacji i licencje'),
@@ -1149,7 +1457,8 @@ class _EkranMapyState extends State<EkranMapy> {
                   onMapLongClick: _przytrzymanie,
                   onMapClick: _klikniecie,
                   onUserLocationUpdated: (l) {
-                    if (_nawiguje && !_symulacja) {
+                    // przy nagrywaniu pozycje dla nawigacji idą z usługi (_podlaczPozycje)
+                    if (_nawiguje && !_symulacja && !_nagrywa) {
                       _nowaPozycja(l.position.latitude, l.position.longitude, dokladnosc: l.horizontalAccuracy);
                     }
                   },
@@ -1186,7 +1495,35 @@ class _EkranMapyState extends State<EkranMapy> {
                   ),
                 ),
               ),
-              if (_plan.pusty && _stylGotowy)
+              if (_nagrywa)
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: _PasekNagrywania(
+                        poczatek: _poczatekNagrania,
+                        statystyki: _statystykiNagrania,
+                        onStop: _zakonczNagrywanie,
+                      ),
+                    ),
+                  ),
+                ),
+              if (_plan.pusty && _stylGotowy && _pokazywana != null)
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: _nakladka(
+                      _kluczPodpowiedzi,
+                      _KartaWedrowki(
+                        wedrowka: _pokazywana!,
+                        onGpx: () => _gpxWedrowki(_pokazywana!),
+                        onZamknij: _schowajWedrowke,
+                      ),
+                    ),
+                  ),
+                )
+              else if (_plan.pusty && _stylGotowy)
                 SafeArea(
                   child: Align(
                     alignment: Alignment.bottomCenter,
@@ -1266,6 +1603,7 @@ class _EkranMapyState extends State<EkranMapy> {
                         podswietlony: _podswietlony,
                         onPodswietl: _podswietl,
                         onProwadz: _rozpocznijNawigacje,
+                        onGpx: _eksportGpx,
                       ),
                     ),
                   ),
@@ -1273,6 +1611,112 @@ class _EkranMapyState extends State<EkranMapy> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Pasek u góry podczas nagrywania: czerwona kropka, czas, dystans, podejścia, stop.
+class _PasekNagrywania extends StatefulWidget {
+  const _PasekNagrywania({required this.poczatek, required this.statystyki, required this.onStop});
+
+  final DateTime? poczatek;
+  final StatystykiSladu? statystyki;
+  final VoidCallback onStop;
+
+  @override
+  State<_PasekNagrywania> createState() => _PasekNagrywaniaState();
+}
+
+class _PasekNagrywaniaState extends State<_PasekNagrywania> {
+  // zegar tylko dla paska (cała mapa nie musi się przebudowywać co sekundę)
+  late final Timer _zegar = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    _zegar;
+  }
+
+  @override
+  void dispose() {
+    _zegar.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final poczatek = widget.poczatek;
+    final czas = poczatek == null ? Duration.zero : DateTime.now().difference(poczatek);
+    final g = czas.inHours, m = czas.inMinutes % 60, s = czas.inSeconds % 60;
+    final s2 = widget.statystyki;
+    return Material(
+      elevation: 3,
+      borderRadius: BorderRadius.circular(20),
+      color: Theme.of(context).colorScheme.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.fiber_manual_record, color: Colors.red, size: 14),
+            const SizedBox(width: 6),
+            Text(
+              '$g:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
+              '${s2 == null ? '' : ' · ${opisDlugosci(s2.dystans)} · ↑${s2.podejscia.round()} m'}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            IconButton(
+              icon: const Icon(Icons.stop),
+              tooltip: 'Zakończ nagrywanie',
+              visualDensity: VisualDensity.compact,
+              onPressed: widget.onStop,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Karta zapisanej wędrówki pokazanej na mapie.
+class _KartaWedrowki extends StatelessWidget {
+  const _KartaWedrowki({required this.wedrowka, required this.onGpx, required this.onZamknij});
+
+  final Wedrowka wedrowka;
+  final VoidCallback onGpx;
+  final VoidCallback onZamknij;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = wedrowka.statystyki;
+    final teksty = Theme.of(context).textTheme;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+        child: Row(
+          children: [
+            const Icon(Icons.hiking, color: Color(0xFF1565C0)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(wedrowka.nazwa, style: teksty.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(
+                    '${opisDlugosci(s.dystans)} · ${opisCzasu(s.czasCalkowity)} (w ruchu ${opisCzasu(s.czasRuchu)})'
+                    ' · ↑${s.podejscia.round()} m',
+                    style: teksty.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            IconButton(icon: const Icon(Icons.ios_share), tooltip: 'Plik GPX śladu', onPressed: onGpx),
+            IconButton(icon: const Icon(Icons.close), tooltip: 'Schowaj', onPressed: onZamknij),
+          ],
+        ),
       ),
     );
   }
