@@ -4,12 +4,15 @@ import '../trasa/trasa.dart';
 
 /// Nazwany obiekt z warstwy punktów paczki (szczyt, schronisko, przełęcz…).
 class ObiektNaMapie {
-  const ObiektNaMapie(this.typ, this.nazwa, this.lon, this.lat, this.wysokosc);
+  const ObiektNaMapie(this.typ, this.nazwa, this.lon, this.lat, this.wysokosc, {this.ranga});
   final String typ;
   final String nazwa;
   final double lon;
   final double lat;
   final int? wysokosc;
+
+  /// Ranga na mapie (1 = najważniejsze, widoczne od małego zoomu), z `narzedzia/punkty.mjs`.
+  final int? ranga;
 
   /// „Turbacz (1310 m)”
   String get opis => wysokosc == null ? nazwa : '$nazwa ($wysokosc m)';
@@ -33,6 +36,7 @@ class PunktyNazwane {
             (((c['geometry'] as Map)['coordinates'] as List)[0] as num).toDouble(),
             (((c['geometry'] as Map)['coordinates'] as List)[1] as num).toDouble(),
             ((c['properties'] as Map)['e'] as num?)?.toInt(),
+            ranga: ((c['properties'] as Map)['r'] as num?)?.toInt(),
           ),
     ]);
   }

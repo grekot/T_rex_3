@@ -16,6 +16,10 @@ import '../konto/zapisana_trasa.dart';
 import '../pamiec/pamiec.dart';
 import '../mapa/mysz.dart';
 import '../mapa/punkty_nazwane.dart';
+import '../mapa/wyszukiwanie.dart';
+import '../mapa/kafle_trasy.dart';
+import '../mapa/zdjecia.dart';
+import '../mapa/zdjecia_offline.dart';
 import '../mapa/styl.dart';
 import '../teren/model_terenu.dart';
 import '../teren/pmtiles.dart';
@@ -31,6 +35,7 @@ import '../wedrowki/rejestrator.dart';
 import '../wedrowki/slad.dart';
 import 'ekran_moich_tras.dart';
 import 'ekran_wedrowek.dart';
+import 'ekran_wyszukiwania.dart';
 import 'ekran_regionow.dart';
 import 'o_aplikacji.dart';
 import 'panel_nawigacji.dart';
@@ -50,7 +55,14 @@ const _pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features':
 /// opcjonalnie omijając strome podejścia.
 /// Po zalogowaniu trasę można zapisać na koncie i otworzyć w telefonie albo w przeglądarce („Moje trasy”).
 class EkranMapy extends StatefulWidget {
-  const EkranMapy({super.key, required this.dane, required this.katalog, required this.region, this.otworz});
+  const EkranMapy({
+    super.key,
+    required this.dane,
+    required this.katalog,
+    required this.region,
+    this.otworz,
+    this.pokaz,
+  });
 
   final ZrodloDanych dane;
   final Katalog katalog;
@@ -58,6 +70,9 @@ class EkranMapy extends StatefulWidget {
 
   /// Zapisana trasa do pokazania od razu (otwarta z „Moich tras” w innym regionie).
   final ZapisanaTrasa? otworz;
+
+  /// Miejsce z wyszukiwania w innym regionie: mapa leci do niego po wczytaniu.
+  final ObiektNaMapie? pokaz;
 
   @override
   State<EkranMapy> createState() => _EkranMapyState();
@@ -106,6 +121,23 @@ class _EkranMapyState extends State<EkranMapy> {
   final _kluczMenu = GlobalKey();
   final _kluczPozycji = GlobalKey();
   final _kluczPodpowiedzi = GlobalKey();
+  final _kluczSzukania = GlobalKey();
+  final _kluczWarstw = GlobalKey();
+
+  /// Zdjęcia lotnicze zamiast mapy (lasy, cieniowanie, poziomice pod zdjęciem; drogi, szlaki i napisy
+  /// nad nim). W przeglądarce zapamiętane między wizytami.
+  bool _zdjecia = odczytajUstawienie('zdjecia') == '1';
+  bool _zdjeciaDodane = false;
+
+  /// Zdjęcia zapisane w telefonie (pas wzdłuż tras), warstwa `file://` nad zdjęciami z sieci.
+  ZdjeciaOffline? _zdjeciaOff;
+
+  Future<ZdjeciaOffline> get _zdjeciaOffline async => _zdjeciaOff ??= ZdjeciaOffline(await Urzadzenie.katalog());
+
+  static const _idZdjecOffline = 'zdjecia-offline';
+
+  /// Punkty nazwane innych regionów do wyszukiwania (wczytywane przy pierwszym szukaniu).
+  final Map<String, PunktyNazwane> _punktyRegionow = {};
   TrasyWChmurze? _repo;
 
   // ---- nawigacja ----
@@ -333,6 +365,8 @@ class _EkranMapyState extends State<EkranMapy> {
     setState(() => _stylGotowy = true);
     await _odswiezWarstwy();
     if (_dopasujKamere) await _pokazCalaTrase();
+    if (widget.pokaz case final o?) await _pokazMiejsce(o);
+    if (_zdjecia) await _ustawZdjecia(true);
   }
 
   Map<String, dynamic> get _punktyGeojson {
@@ -443,7 +477,8 @@ class _EkranMapyState extends State<EkranMapy> {
   void _odswiezNakladki() {
     if (!kIsWeb || !mounted) return;
     final prostokaty = [
-      for (final k in [_kluczPanelu, _kluczMenu, _kluczPozycji, _kluczPodpowiedzi]) ?_prostokat(k),
+      for (final k in [_kluczPanelu, _kluczMenu, _kluczSzukania, _kluczPozycji, _kluczWarstw, _kluczPodpowiedzi])
+        ?_prostokat(k),
     ];
     final okno = _otwarteOkna > 0;
     final opis = '$okno $prostokaty';
@@ -514,6 +549,8 @@ class _EkranMapyState extends State<EkranMapy> {
   Future<void> _klikniecie(Point<double> ekran, LatLng p) async {
     if (_klikDlaNakladki || _nawiguje) return;
     if (_przenoszony case final i?) return _postawPunkt(i, p);
+    // znacznik miejsca z wyszukiwania znika przy następnym dotknięciu mapy
+    _pokazKandydata(null);
     final trafiony = await _punktPod(ekran);
     if (!mounted) return;
     if (trafiony != null) return _menuPunktu(trafiony);
@@ -1039,6 +1076,278 @@ class _EkranMapyState extends State<EkranMapy> {
     }
   }
 
+  // ---- wyszukiwanie ----
+
+  /// Punkty pozostałych dostępnych regionów (w telefonie pobranych, w przeglądarce wszystkich).
+  Future<Map<String, PunktyNazwane>> _punktyPozostalych() async {
+    for (final r in _inneRegiony) {
+      final p = r.punkty;
+      if (p == null || _punktyRegionow.containsKey(r.id)) continue;
+      try {
+        _punktyRegionow[r.id] = PunktyNazwane.zGeojson(await widget.dane.tekst(p.plik));
+      } on Object {
+        // region bez pliku punktów (np. niepełny): pomijamy
+      }
+    }
+    return _punktyRegionow;
+  }
+
+  Future<void> _szukaj() async {
+    final z = await _okno(
+      () => Navigator.of(context).push<Znaleziony>(
+        MaterialPageRoute(
+          builder: (_) => EkranWyszukiwania(
+            biezacy: widget.region.id,
+            punktyBiezace: _nazwane,
+            nazwyRegionow: {for (final r in widget.katalog.regiony) r.id: r.nazwa},
+            pozostale: _punktyPozostalych(),
+          ),
+        ),
+      ),
+    );
+    if (z == null || !mounted) return;
+    if (z.region == widget.region.id) {
+      // po zamknięciu ekranu wyszukiwania trwa jeszcze animacja przejścia: w przeglądarce element mapy
+      // ma wtedy chwilowo inny rozmiar i lot kamery kończył się obok celu
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      if (mounted) await _pokazMiejsce(z.obiekt);
+      return;
+    }
+    final r = widget.katalog.region(z.region);
+    if (r != null) await _przelaczRegion(r, pokaz: z.obiekt);
+  }
+
+  /// Leci do miejsca z wyszukiwania i zaznacza je kółkiem; „Dodaj do trasy” otwiera menu punktu.
+  Future<void> _pokazMiejsce(ObiektNaMapie o) async {
+    final c = _mapa;
+    if (c == null || !_stylGotowy) return;
+    await c.animateCamera(CameraUpdate.newLatLngZoom(LatLng(o.lat, o.lon), 14.5));
+    await _pokazKandydata((o.lon, o.lat));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('${nazwaRodzaju(o.typ)}: ${o.opis}'),
+          duration: const Duration(seconds: 8),
+          action: _nawiguje
+              ? null
+              : SnackBarAction(
+                  label: 'Dodaj do trasy',
+                  onPressed: () async {
+                    final naEkranie = await c.toScreenLocation(LatLng(o.lat, o.lon));
+                    if (!mounted) return;
+                    await _menuMapy(Point(naEkranie.x.toDouble(), naEkranie.y.toDouble()), LatLng(o.lat, o.lon));
+                  },
+                ),
+        ),
+      );
+  }
+
+  /// Włącza albo wyłącza zdjęcia lotnicze (źródła dodawane przy pierwszym włączeniu).
+  Future<void> _ustawZdjecia(bool wlaczone) async {
+    setState(() => _zdjecia = wlaczone);
+    zapiszUstawienie('zdjecia', wlaczone ? '1' : '0');
+    final c = _mapa;
+    if (c == null || !_stylGotowy) return;
+    try {
+      if (wlaczone && !_zdjeciaDodane) {
+        _zdjeciaDodane = true;
+        for (final z in zrodlaZdjec) {
+          await c.addSource(
+            z.id,
+            RasterSourceProperties(
+              tiles: [z.adres],
+              tileSize: 256,
+              bounds: z.granice,
+              maxzoom: z.maxZoom,
+              attribution: z.podpis,
+            ),
+          );
+          await c.addRasterLayer(z.id, z.id, const RasterLayerProperties(), belowLayerId: warstwaNadZdjeciami);
+        }
+        if (!kIsWeb) await _dodajZdjeciaOffline();
+      }
+      if (!_zdjeciaDodane) return;
+      for (final id in [for (final z in zrodlaZdjec) z.id, if (!kIsWeb) _idZdjecOffline]) {
+        await c.setLayerVisibility(id, wlaczone);
+      }
+      for (final w in warstwyBezZdjec) {
+        await c.setLayerVisibility(w, !wlaczone);
+      }
+      if (wlaczone && !kIsWeb && mounted) {
+        _komunikat(
+          'Zdjęcia z internetu (Geoportal, ČÚZK). Bez sieci widać tylko zdjęcia pobrane dla tras (menu ⋮ w panelu trasy).',
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) _komunikat('Nie udało się włączyć zdjęć: $e');
+    }
+  }
+
+  /// Warstwa zdjęć z telefonu: nad zdjęciami z sieci, do z17 (wyżej powiększana).
+  Future<void> _dodajZdjeciaOffline() async {
+    final c = _mapa;
+    if (c == null) return;
+    final z = await _zdjeciaOffline;
+    await c.addSource(
+      _idZdjecOffline,
+      RasterSourceProperties(tiles: [z.szablon], tileSize: 256, minzoom: 12, maxzoom: 17),
+    );
+    await c.addRasterLayer(
+      _idZdjecOffline,
+      _idZdjecOffline,
+      const RasterLayerProperties(),
+      belowLayerId: warstwaNadZdjeciami,
+    );
+  }
+
+  /// Po pobraniu albo usunięciu zdjęć: warstwa od nowa (mapa pamięta kafelki, których wcześniej nie było).
+  Future<void> _odswiezZdjeciaOffline() async {
+    final c = _mapa;
+    if (c == null || !_zdjeciaDodane || kIsWeb) return;
+    try {
+      await c.removeLayer(_idZdjecOffline);
+      await c.removeSource(_idZdjecOffline);
+      await _dodajZdjeciaOffline();
+      await c.setLayerVisibility(_idZdjecOffline, _zdjecia);
+    } on Object {
+      // warstwa wróci przy następnym uruchomieniu mapy
+    }
+  }
+
+  Future<void> _pobierzZdjeciaTrasy() async {
+    final t = _trasa;
+    if (t == null) return;
+    final zdjecia = await _zdjeciaOffline;
+    final kafle = kafleTrasy([for (final p in t.punkty) (p.lon, p.lat)]);
+    final brak = await zdjecia.brakujace(kafle);
+    if (!mounted) return;
+    if (brak.isEmpty) {
+      _komunikat('Zdjęcia tej trasy są już w telefonie (${kafle.length} kafelków).');
+      return;
+    }
+    final mb = (szacowanyRozmiar(brak.length) / 1e6).toStringAsFixed(1).replaceAll('.', ',');
+    final tak = await _okno(
+      () => showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Zdjęcia lotnicze offline'),
+          content: Text(
+            'Pobrać zdjęcia wzdłuż trasy (pas ok. 300 m z każdej strony, do zbliżenia ok. 1 m)?\n\n'
+            '${brak.length} kafelków, ok. $mb MB'
+            '${brak.length < kafle.length ? ' (${kafle.length - brak.length} już jest w telefonie)' : ''}.\n\n'
+            'Najlepiej przez Wi-Fi. Po słowackiej stronie granicy zdjęć nie ma.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Pobierz')),
+          ],
+        ),
+      ),
+    );
+    if (tak != true || !mounted) return;
+    var anuluj = false;
+    PostepZdjec? ostatni;
+    Object? blad;
+    final postep = ValueNotifier<PostepZdjec?>(null);
+    final strumien = zdjecia.pobierz(brak, anulowano: () => anuluj);
+    final koniec = Completer<void>();
+    final sub = strumien.listen(
+      (p) => postep.value = ostatni = p,
+      onError: (Object e) => blad = e,
+      onDone: koniec.complete,
+    );
+    final okno = _okno(
+      () => showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Pobieram zdjęcia trasy'),
+          content: ValueListenableBuilder<PostepZdjec?>(
+            valueListenable: postep,
+            builder: (_, p, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(value: p == null ? null : p.gotowe / p.wszystkie),
+                const SizedBox(height: 8),
+                Text(
+                  p == null
+                      ? 'Łączę z Geoportalem…'
+                      : '${p.gotowe} z ${p.wszystkie} kafelków · ${(p.bajty / 1e6).toStringAsFixed(1).replaceAll('.', ',')} MB',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                anuluj = true;
+                Navigator.pop(ctx);
+              },
+              child: const Text('Przerwij'),
+            ),
+          ],
+        ),
+      ),
+    );
+    await koniec.future;
+    await sub.cancel();
+    if (!anuluj && mounted) Navigator.of(context).pop();
+    await okno;
+    postep.dispose();
+    if (!mounted) return;
+    await _odswiezZdjeciaOffline();
+    if (!mounted) return;
+    final p = ostatni;
+    if (blad != null) {
+      _komunikat('Pobieranie przerwane: $blad. Pobrane kafelki zostają, można dokończyć później.');
+    } else if (p != null) {
+      final mbPobrane = (p.bajty / 1e6).toStringAsFixed(1).replaceAll('.', ',');
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              '${anuluj ? 'Przerwano' : 'Gotowe'}: ${p.gotowe - p.brak} kafelków, $mbPobrane MB.'
+              '${p.brak > 0 ? ' Bez zdjęć: ${p.brak} (poza Polską i Czechami albo błąd sieci).' : ''}',
+            ),
+            duration: const Duration(seconds: 8),
+            action: _zdjecia ? null : SnackBarAction(label: 'Pokaż zdjęcia', onPressed: () => _ustawZdjecia(true)),
+          ),
+        );
+    }
+  }
+
+  Future<void> _usunZdjeciaOffline() async {
+    final z = await _zdjeciaOffline;
+    final (pliki, bajty) = await z.zajete();
+    if (!mounted) return;
+    if (pliki == 0) {
+      _komunikat('W telefonie nie ma zapisanych zdjęć lotniczych.');
+      return;
+    }
+    final mb = (bajty / 1e6).toStringAsFixed(1).replaceAll('.', ',');
+    final tak = await _okno(
+      () => showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Usunąć zdjęcia offline?'),
+          content: Text('$pliki kafelków, $mb MB. Zdjęcia z internetu dalej będą działać.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Usuń')),
+          ],
+        ),
+      ),
+    );
+    if (tak != true) return;
+    await z.usunWszystkie();
+    await _odswiezZdjeciaOffline();
+    if (mounted) _komunikat('Usunięto zdjęcia offline ($mb MB).');
+  }
+
   void _wyczysc() {
     _numerObliczenia++;
     setState(() {
@@ -1168,13 +1477,13 @@ class _EkranMapyState extends State<EkranMapy> {
       if (r.id != widget.region.id) r,
   ];
 
-  Future<void> _przelaczRegion(RegionPaczki r, {ZapisanaTrasa? otworz}) async {
+  Future<void> _przelaczRegion(RegionPaczki r, {ZapisanaTrasa? otworz, ObiektNaMapie? pokaz}) async {
     if (widget.dane case final Magazyn m) await m.ustawAktywny(r.id);
     zapiszUstawienie('region', r.id);
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(
-        builder: (_) => EkranMapy(dane: widget.dane, katalog: widget.katalog, region: r, otworz: otworz),
+        builder: (_) => EkranMapy(dane: widget.dane, katalog: widget.katalog, region: r, otworz: otworz, pokaz: pokaz),
       ),
     );
   }
@@ -1409,6 +1718,15 @@ class _EkranMapyState extends State<EkranMapy> {
                     _mojeWedrowki();
                   },
                 ),
+                ListTile(
+                  leading: const Icon(Icons.satellite_alt),
+                  title: const Text('Zdjęcia lotnicze offline'),
+                  subtitle: const Text('Rozmiar i usuwanie (pobiera się je w menu ⋮ trasy)'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _usunZdjeciaOffline();
+                  },
+                ),
               ],
               ListTile(
                 leading: const Icon(Icons.info_outline),
@@ -1446,7 +1764,7 @@ class _EkranMapyState extends State<EkranMapy> {
                   // w przeglądarce kompas MapLibre wchodził pod przycisk pozycji (bez marginesów na webie)
                   compassEnabled: !kIsWeb,
                   compassViewPosition: CompassViewPosition.topRight,
-                  compassViewMargins: const Point(16, 96),
+                  compassViewMargins: const Point(16, 140),
                   attributionButtonPosition: AttributionButtonPosition.bottomLeft,
                   myLocationEnabled: _lokalizacja,
                   myLocationTrackingMode: MyLocationTrackingMode.none,
@@ -1472,9 +1790,24 @@ class _EkranMapyState extends State<EkranMapy> {
                   alignment: Alignment.topLeft,
                   child: Padding(
                     padding: const EdgeInsets.all(12),
-                    child: _nakladka(
-                      _kluczMenu,
-                      FloatingActionButton.small(heroTag: 'menu', onPressed: _menu, child: const Icon(Icons.menu)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _nakladka(
+                          _kluczMenu,
+                          FloatingActionButton.small(heroTag: 'menu', onPressed: _menu, child: const Icon(Icons.menu)),
+                        ),
+                        const SizedBox(width: 8),
+                        _nakladka(
+                          _kluczSzukania,
+                          FloatingActionButton.small(
+                            heroTag: 'szukaj',
+                            tooltip: 'Szukaj szczytu, schroniska, przełęczy',
+                            onPressed: _szukaj,
+                            child: const Icon(Icons.search),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1484,13 +1817,28 @@ class _EkranMapyState extends State<EkranMapy> {
                   alignment: Alignment.topRight,
                   child: Padding(
                     padding: const EdgeInsets.all(12),
-                    child: _nakladka(
-                      _kluczPozycji,
-                      FloatingActionButton.small(
-                        heroTag: 'pozycja',
-                        onPressed: _mojaPozycja,
-                        child: Icon(_sledzi ? Icons.my_location : Icons.location_searching),
-                      ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _nakladka(
+                          _kluczPozycji,
+                          FloatingActionButton.small(
+                            heroTag: 'pozycja',
+                            onPressed: _mojaPozycja,
+                            child: Icon(_sledzi ? Icons.my_location : Icons.location_searching),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _nakladka(
+                          _kluczWarstw,
+                          FloatingActionButton.small(
+                            heroTag: 'warstwy',
+                            tooltip: _zdjecia ? 'Mapa' : 'Zdjęcia lotnicze',
+                            onPressed: () => _ustawZdjecia(!_zdjecia),
+                            child: Icon(_zdjecia ? Icons.map_outlined : Icons.satellite_alt),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1604,6 +1952,7 @@ class _EkranMapyState extends State<EkranMapy> {
                         onPodswietl: _podswietl,
                         onProwadz: _rozpocznijNawigacje,
                         onGpx: _eksportGpx,
+                        onZdjeciaOffline: kIsWeb ? null : _pobierzZdjeciaTrasy,
                       ),
                     ),
                   ),

@@ -57,6 +57,7 @@ class PanelTrasy extends StatefulWidget {
     this.onKolejnosc,
     this.onProwadz,
     this.onGpx,
+    this.onZdjeciaOffline,
   });
 
   final PlanTrasy plan;
@@ -108,6 +109,9 @@ class PanelTrasy extends StatefulWidget {
 
   /// Plik GPX trasy (zegarek przez Zepp, inne aplikacje z mapą).
   final VoidCallback? onGpx;
+
+  /// Pobranie zdjęć lotniczych wzdłuż trasy do telefonu (tylko telefon).
+  final VoidCallback? onZdjeciaOffline;
 
   @override
   State<PanelTrasy> createState() => _PanelTrasyState();
@@ -262,12 +266,32 @@ class _PanelTrasyState extends State<PanelTrasy> {
                   Expanded(
                     child: Text(_tytul, style: teksty.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-                  if (w.onGpx != null)
-                    IconButton(
-                      icon: const Icon(Icons.ios_share),
-                      tooltip: kIsWeb ? 'Pobierz plik GPX trasy' : 'Plik GPX trasy (np. na zegarek przez Zepp)',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: t != null && !w.liczy && w.blad == null ? w.onGpx : null,
+                  if (w.onGpx != null || w.onZdjeciaOffline != null)
+                    PopupMenuButton<String>(
+                      tooltip: 'Więcej: plik GPX, zdjęcia offline',
+                      enabled: t != null && !w.liczy && w.blad == null,
+                      icon: const Icon(Icons.more_vert),
+                      onSelected: (wybor) => wybor == 'gpx' ? w.onGpx?.call() : w.onZdjeciaOffline?.call(),
+                      itemBuilder: (_) => [
+                        if (w.onGpx != null)
+                          PopupMenuItem(
+                            value: 'gpx',
+                            child: ListTile(
+                              leading: const Icon(Icons.ios_share),
+                              title: const Text('Plik GPX'),
+                              subtitle: Text(kIsWeb ? 'Pobierz plik trasy' : 'Np. na zegarek przez Zepp'),
+                            ),
+                          ),
+                        if (w.onZdjeciaOffline != null)
+                          const PopupMenuItem(
+                            value: 'zdjecia',
+                            child: ListTile(
+                              leading: Icon(Icons.satellite_alt),
+                              title: Text('Zdjęcia lotnicze offline'),
+                              subtitle: Text('Pas ok. 300 m wzdłuż trasy, do telefonu'),
+                            ),
+                          ),
+                      ],
                     ),
                   if (w.onProwadz != null)
                     FilledButton.icon(

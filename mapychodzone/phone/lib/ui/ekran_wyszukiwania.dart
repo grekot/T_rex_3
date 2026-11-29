@@ -1,0 +1,136 @@
+import 'package:flutter/material.dart';
+
+import '../mapa/punkty_nazwane.dart';
+import '../mapa/wyszukiwanie.dart';
+
+/// Wyszukiwanie szczytów, schronisk, przełęczy… po nazwie. Najpierw w bieżącym regionie,
+/// pozostałe dostępne regiony dochodzą, gdy się wczytają. Wybór zwraca [Znaleziony].
+class EkranWyszukiwania extends StatefulWidget {
+  const EkranWyszukiwania({
+    super.key,
+    required this.biezacy,
+    required this.punktyBiezace,
+    required this.nazwyRegionow,
+    required this.pozostale,
+  });
+
+  final String biezacy;
+  final PunktyNazwane? punktyBiezace;
+
+  /// id regionu → nazwa (do podpisu wyników z innych regionów).
+  final Map<String, String> nazwyRegionow;
+
+  /// Punkty pozostałych regionów (wczytywane w tle).
+  final Future<Map<String, PunktyNazwane>> pozostale;
+
+  @override
+  State<EkranWyszukiwania> createState() => _EkranWyszukiwaniaState();
+}
+
+class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
+  final _pole = TextEditingController();
+  late final Map<String, PunktyNazwane> _regiony = {widget.biezacy: ?widget.punktyBiezace};
+  bool _wczytujeReszte = true;
+  List<Znaleziony> _wyniki = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.pozostale.then((r) {
+      if (!mounted) return;
+      setState(() {
+        _regiony.addAll(r);
+        _wczytujeReszte = false;
+        _wyniki = szukaj(_pole.text, _regiony);
+      });
+    }, onError: (_) => mounted ? setState(() => _wczytujeReszte = false) : null);
+  }
+
+  @override
+  void dispose() {
+    _pole.dispose();
+    super.dispose();
+  }
+
+  IconData _ikona(String typ) => switch (typ) {
+    'szczyt' => Icons.landscape,
+    'schronisko' => Icons.cottage_outlined,
+    'przelecz' => Icons.swap_horiz,
+    'chatka' => Icons.house_siding_outlined,
+    'wieza' => Icons.cell_tower,
+    'widok' => Icons.visibility_outlined,
+    'wiata' => Icons.roofing,
+    'zrodlo' => Icons.water_drop_outlined,
+    _ => Icons.place_outlined,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final teksty = Theme.of(context).textTheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: TextField(
+          controller: _pole,
+          autofocus: true,
+          textInputAction: TextInputAction.search,
+          decoration: const InputDecoration(hintText: 'Szczyt, schronisko, przełęcz…', border: InputBorder.none),
+          onChanged: (t) => setState(() => _wyniki = szukaj(t, _regiony)),
+          onSubmitted: (_) {
+            if (_wyniki.isNotEmpty) Navigator.of(context).pop(_wyniki.first);
+          },
+        ),
+        actions: [
+          if (_pole.text.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.clear),
+              tooltip: 'Wyczyść',
+              onPressed: () => setState(() {
+                _pole.clear();
+                _wyniki = const [];
+              }),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_wczytujeReszte) const LinearProgressIndicator(minHeight: 2),
+          Expanded(
+            child: _pole.text.trim().isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Wpisz nazwę, np. „Turbacz” albo „cwilin” (polskie znaki nie są potrzebne). '
+                        'Szukam w ${_wczytujeReszte ? 'bieżącym regionie, a za chwilę we wszystkich' : 'regionach: ${_regiony.length}'}.',
+                        textAlign: TextAlign.center,
+                        style: teksty.bodyMedium,
+                      ),
+                    ),
+                  )
+                : _wyniki.isEmpty
+                ? Center(child: Text(_wczytujeReszte ? 'Szukam…' : 'Nic nie znaleziono'))
+                : ListView.builder(
+                    itemCount: _wyniki.length,
+                    itemBuilder: (context, i) {
+                      final z = _wyniki[i];
+                      final o = z.obiekt;
+                      return ListTile(
+                        leading: Icon(_ikona(o.typ)),
+                        title: Text(o.nazwa),
+                        subtitle: Text(
+                          [
+                            nazwaRodzaju(o.typ),
+                            if (o.wysokosc != null) '${o.wysokosc} m',
+                            if (z.region != widget.biezacy) widget.nazwyRegionow[z.region] ?? z.region,
+                          ].join(' · '),
+                        ),
+                        onTap: () => Navigator.of(context).pop(z),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
