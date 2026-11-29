@@ -51,7 +51,10 @@ class _EkranStartowyState extends State<EkranStartowy> {
     final katalog = Katalog.zJson(jsonDecode(await dane.tekst('katalog.json')) as Map<String, dynamic>);
     if (katalog.regiony.isEmpty) throw Exception('Katalog na serwerze nie ma regionów');
     if (!mounted) return;
-    final region = katalog.region(odczytajUstawienie('region') ?? '') ?? katalog.regiony.first;
+    // Pierwsza wizyta: Tatry (mała paczka, najczęściej oglądane) zamiast pierwszych w katalogu Sudetów.
+    final region = katalog.region(odczytajUstawienie('region') ?? '') ??
+        katalog.region('tatry-pieniny') ??
+        katalog.regiony.first;
     Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
       builder: (_) => EkranMapy(dane: dane, katalog: katalog, region: region),
     ));

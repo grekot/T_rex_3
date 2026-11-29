@@ -14,6 +14,9 @@ class PanelNawigacji extends StatelessWidget {
     required this.ekranWlaczony,
     required this.onEkranWlaczony,
     required this.onZakoncz,
+    this.onDoTrasy,
+    this.liczyDoTrasy = false,
+    this.jestDoTrasy = false,
     this.symulacja = false,
   });
 
@@ -24,6 +27,13 @@ class PanelNawigacji extends StatelessWidget {
   final bool ekranWlaczony;
   final ValueChanged<bool> onEkranWlaczony;
   final VoidCallback onZakoncz;
+
+  /// „Prowadź do trasy” po zejściu z niej (BRouter od pozycji z powrotem do trasy).
+  final VoidCallback? onDoTrasy;
+  final bool liczyDoTrasy;
+
+  /// Dojście do trasy jest już na mapie (przycisk liczy je od nowa).
+  final bool jestDoTrasy;
 
   /// Pozycja symulowana (test w przeglądarce, --dart-define=SYMULACJA=true).
   final bool symulacja;
@@ -70,10 +80,22 @@ class PanelNawigacji extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Zszedłeś z trasy: ${opisDlugosci(s.odTrasy)} od niej. Wróć na trasę.',
+                        'Zszedłeś z trasy: ${opisDlugosci(s.odTrasy)} od niej.',
                         style: teksty.bodyMedium?.copyWith(color: kolory.onErrorContainer, fontWeight: FontWeight.w600),
                       ),
                     ),
+                    if (onDoTrasy != null)
+                      liczyDoTrasy
+                          ? const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                            )
+                          : TextButton.icon(
+                              onPressed: onDoTrasy,
+                              style: TextButton.styleFrom(foregroundColor: kolory.onErrorContainer),
+                              icon: Icon(jestDoTrasy ? Icons.refresh : Icons.alt_route),
+                              label: Text(jestDoTrasy ? 'Przelicz' : 'Prowadź do trasy'),
+                            ),
                   ],
                 ),
               ),

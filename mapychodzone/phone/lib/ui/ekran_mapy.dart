@@ -152,6 +152,11 @@ class _EkranMapyState extends State<EkranMapy> {
   double _metrySymulacji = 0;
   DateTime _ostatniAlarm = DateTime(2000);
 
+  /// Ostatnia pozycja w nawigacji (lon, lat) i wyznaczone z niej dojście z powrotem do trasy.
+  (double, double)? _pozycjaNawigacji;
+  Map<String, dynamic>? _doTrasy;
+  bool _liczyDoTrasy = false;
+
   bool get _nawiguje => _nawigator != null;
 
   // ---- nagrywanie wędrówki (usługa Nagrywanie.kt) ----
@@ -272,6 +277,19 @@ class _EkranMapyState extends State<EkranMapy> {
         lineOpacity: 0.85,
         lineJoin: 'round',
         lineCap: 'round',
+      ),
+      enableInteraction: false,
+    );
+    // dojście z powrotem do trasy po zejściu z niej (nawigacja)
+    await c.addGeoJsonSource('do-trasy', _pustyGeojson);
+    await c.addLineLayer(
+      'do-trasy',
+      'do-trasy-linia',
+      const LineLayerProperties(
+        lineColor: '#ff6f00',
+        lineWidth: 4,
+        lineDasharray: [1.5, 1.2],
+        lineJoin: 'round',
       ),
       enableInteraction: false,
     );
@@ -768,7 +786,9 @@ class _EkranMapyState extends State<EkranMapy> {
     setState(() {
       _nawigator = null;
       _stanNawigacji = null;
+      _pozycjaNawigacji = null;
     });
+    _ustawDoTrasy(null);
     if (_stylGotowy) _mapa?.setGeoJsonSource('pozycja-symulacja', _pustyGeojson);
   }
 
@@ -806,7 +826,11 @@ class _EkranMapyState extends State<EkranMapy> {
     if (n == null || !mounted) return;
     final poprzedni = _stanNawigacji;
     final s = n.aktualizuj(lat, lon, dokladnosc: dokladnosc);
-    setState(() => _stanNawigacji = s);
+    setState(() {
+      _stanNawigacji = s;
+      _pozycjaNawigacji = (lon, lat);
+    });
+    if (!s.pozaTrasa && _doTrasy != null) _ustawDoTrasy(null);
     final teraz = DateTime.now();
     if (s.pozaTrasa) {
       // zejście z trasy: trzy długie drgania, powtarzane co minutę, dopóki nie wróci
@@ -819,6 +843,58 @@ class _EkranMapyState extends State<EkranMapy> {
     } else if (poprzedni?.cel != null && s.cel?.odStartu != poprzedni!.cel!.odStartu) {
       // doszedł do przystanku albo na koniec trasy
       Urzadzenie.wibruj(const [0, 200, 120, 200]);
+    }
+  }
+
+  void _ustawDoTrasy(Map<String, dynamic>? geojson) {
+    setState(() => _doTrasy = geojson);
+    if (_stylGotowy) _mapa?.setGeoJsonSource('do-trasy', geojson ?? _pustyGeojson);
+  }
+
+  /// „Prowadź do trasy”: BRouter od bieżącej pozycji do miejsca na trasie ok. 100 m przed rzutem
+  /// pozycji (żeby nie kazał wracać do tyłu). Linia przerywana znika po powrocie na trasę.
+  Future<void> _prowadzDoTrasy() async {
+    final t = _trasa, s = _stanNawigacji, poz = _pozycjaNawigacji;
+    if (t == null || s == null || poz == null || _liczyDoTrasy) return;
+    setState(() => _liczyDoTrasy = true);
+    try {
+      final cel = punktNaTrasie(t, min(s.odStartu + 100, t.dlugosc));
+      final droga = await widget.dane.trasownik.oblicz(
+        [poz, cel],
+        tryb: _tryb.poDrogach ? _tryb : TrybTrasy.szlakami,
+        unikajStromych: _unikajStromych,
+      );
+      if (!mounted || !_nawiguje) return;
+      // BRouter zaczyna od najbliższej drogi lub ścieżki; z lasu dochodzi do niej odcinek na wprost
+      final (lon0, lat0) = poz;
+      final p0 = droga.punkty.isEmpty ? null : droga.punkty.first;
+      final naWprost = p0 == null ? 0.0 : odlegloscM(lat0, lon0, p0.lat, p0.lon);
+      // (wtyczka mapy w przeglądarce przyjmuje tylko FeatureCollection)
+      _ustawDoTrasy({
+        'type': 'FeatureCollection',
+        'features': [
+          {
+            'type': 'Feature',
+            'properties': <String, dynamic>{},
+            'geometry': {
+              'type': 'LineString',
+              'coordinates': [
+                [lon0, lat0],
+                for (final p in droga.punkty) [p.lon, p.lat],
+              ],
+            },
+          },
+        ],
+      });
+      _komunikat(
+        'Do trasy: ${opisDlugosci(droga.dlugosc + naWprost)}'
+        '${naWprost > 30 ? ', w tym ${opisDlugosci(naWprost)} na wprost do ścieżki' : ''}'
+        ' (pomarańczowa linia przerywana).',
+      );
+    } on Object catch (e) {
+      if (mounted) _komunikat('Nie udało się wyznaczyć dojścia do trasy: $e');
+    } finally {
+      if (mounted) setState(() => _liczyDoTrasy = false);
     }
   }
 
@@ -1906,6 +1982,9 @@ class _EkranMapyState extends State<EkranMapy> {
                         ekranWlaczony: _ekranNieGasnie,
                         onEkranWlaczony: _zmienEkranNieGasnie,
                         onZakoncz: _zakonczNawigacje,
+                        onDoTrasy: _prowadzDoTrasy,
+                        liczyDoTrasy: _liczyDoTrasy,
+                        jestDoTrasy: _doTrasy != null,
                         symulacja: _symulacja,
                       ),
                     ),
