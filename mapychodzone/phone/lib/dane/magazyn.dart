@@ -11,7 +11,7 @@ import 'zrodlo.dart';
 ///
 /// ```
 /// <filesDir>/
-///   mapy/katalog.json, styl.json, <region>.pmtiles, <region>-szlaki.geojson
+///   mapy/katalog.json, styl.json, <region>.pmtiles, <region>-szlaki.pmtiles
 ///   brouter/segments4/*.rd5          dane tras z brouter.de
 ///   brouter/profile/*.brf, lookups.dat  (kopia z assets)
 ///   zasoby/glify/<font>/<zakres>.pbf, zasoby/sprite/light*.json|png  (kopia z assets)

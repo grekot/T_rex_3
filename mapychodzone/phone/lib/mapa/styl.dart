@@ -31,6 +31,8 @@ String przygotujStyl(
       .replaceAll('{GLIFY}', glify)
       .replaceAll('{SPRITE}', sprite);
   if (punkty != null) s = s.replaceAll('{PUNKTY}', punkty);
+  // region pobrany przed 29.11.2026 ma szlaki w GeoJSON, a nowy styl czyta je jako kafelki
+  if (szlaki.endsWith('.geojson') && s.contains('pmtiles://$szlaki')) s = szlakiZGeojson(s, szlaki);
   // poziomice i teren są opcjonalne (region bez nich): wtedy znika źródło i jego warstwy
   for (final (znacznik, zrodlo, adres) in [('{POZIOMICE}', 'poziomice', poziomice), ('{TEREN}', 'teren', teren)]) {
     if (adres != null) {
@@ -40,6 +42,19 @@ String przygotujStyl(
     }
   }
   return s;
+}
+
+/// Źródło szlaków z powrotem jako GeoJSON (stara paczka regionu z nowym stylem): typ `geojson`
+/// zamiast `vector`, a warstwy szlaków bez `source-layer`.
+String szlakiZGeojson(String styl, String adres) {
+  final j = jsonDecode(styl) as Map<String, dynamic>;
+  final zrodla = j['sources'] as Map<String, dynamic>;
+  final stare = zrodla['szlaki'] as Map<String, dynamic>? ?? const {};
+  zrodla['szlaki'] = {'type': 'geojson', 'data': adres, 'attribution': ?stare['attribution']};
+  for (final l in (j['layers'] as List).cast<Map<String, dynamic>>()) {
+    if (l['source'] == 'szlaki') l.remove('source-layer');
+  }
+  return jsonEncode(j);
 }
 
 /// Styl bez źródła [zrodlo] i jego warstw (np. region bez poziomic).

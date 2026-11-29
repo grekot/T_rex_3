@@ -10,7 +10,7 @@ import 'ekran_mapy.dart';
 
 /// Menedżer regionów (telefon): pobieranie, aktualizacja, usuwanie i wybór regionu do pokazania.
 ///
-/// Każdy region to mapa (PMTiles), szlaki i punkty (GeoJSON); do tego wspólny styl i dane tras
+/// Każdy region to mapa (PMTiles), szlaki (PMTiles) i punkty (GeoJSON); do tego wspólny styl i dane tras
 /// BRouter (*.rd5, wspólne dla sąsiednich regionów). Ekran zastępuje mapę na stosie nawigacji:
 /// „wstecz” wraca do mapy aktywnego regionu, jeśli jest na telefonie.
 class EkranRegionow extends StatefulWidget {

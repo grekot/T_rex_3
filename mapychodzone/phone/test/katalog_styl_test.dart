@@ -12,9 +12,7 @@ import 'package:mapychodzone/mapa/styl.dart';
 
 void main() {
   group('katalog paczek', () {
-    final k = Katalog.zJson(
-      jsonDecode(File('test/dane/katalog.json').readAsStringSync()) as Map<String, dynamic>,
-    );
+    final k = Katalog.zJson(jsonDecode(File('test/dane/katalog.json').readAsStringSync()) as Map<String, dynamic>);
 
     test('region testowy i jego pliki', () {
       final r = k.region('wyspowy-gorce')!;
@@ -41,7 +39,8 @@ void main() {
   });
 
   group('styl', () {
-    const szablon = '{"glyphs":"{GLIFY}/{fontstack}/{range}.pbf","sprite":"{SPRITE}/light",'
+    const szablon =
+        '{"glyphs":"{GLIFY}/{fontstack}/{range}.pbf","sprite":"{SPRITE}/light",'
         '"sources":{"protomaps":{"url":"pmtiles://{PACZKA}"},"szlaki":{"data":"{SZLAKI}"},"punkty":{"data":"{PUNKTY}"}}}';
 
     test('telefon: adresy file:// z magazynu, {fontstack}/{range} zostają', () {
@@ -81,15 +80,23 @@ void main() {
     });
 
     test('poziomice: adres w źródle albo usunięcie źródła i warstw, gdy region ich nie ma', () {
-      const z = '{"sources":{"protomaps":{"url":"pmtiles://{PACZKA}"},"szlaki":{"data":"{SZLAKI}"},'
+      const z =
+          '{"sources":{"protomaps":{"url":"pmtiles://{PACZKA}"},"szlaki":{"data":"{SZLAKI}"},'
           '"poziomice":{"type":"vector","url":"pmtiles://{POZIOMICE}"},'
           '"teren":{"type":"raster-dem","url":"pmtiles://{TEREN}"}},'
           '"layers":[{"id":"ziemia","source":"protomaps"},{"id":"poziomice_10","source":"poziomice"},'
           '{"id":"poziomice_opisy","source":"poziomice"},{"id":"cieniowanie","source":"teren"}],'
           '"glyphs":"{GLIFY}","sprite":"{SPRITE}"}';
-      String styl(String? poziomice, String? teren) => przygotujStyl(z,
-          paczka: 'file:///r.pmtiles', szlaki: 'file:///s', punkty: null, poziomice: poziomice, teren: teren,
-          glify: 'file:///g', sprite: 'file:///p');
+      String styl(String? poziomice, String? teren) => przygotujStyl(
+        z,
+        paczka: 'file:///r.pmtiles',
+        szlaki: 'file:///s',
+        punkty: null,
+        poziomice: poziomice,
+        teren: teren,
+        glify: 'file:///g',
+        sprite: 'file:///p',
+      );
       final z1 = jsonDecode(styl('file:///r-poziomice.pmtiles', 'file:///r-teren.pmtiles')) as Map<String, dynamic>;
       expect(z1['sources']['poziomice']['url'], 'pmtiles://file:///r-poziomice.pmtiles');
       expect(z1['sources']['teren']['url'], 'pmtiles://file:///r-teren.pmtiles');
@@ -101,16 +108,64 @@ void main() {
       expect((bezTerenu['layers'] as List).map((l) => l['id']), ['ziemia', 'poziomice_10', 'poziomice_opisy']);
     });
 
+    test('szlaki: kafelki PMTiles, a stara paczka z GeoJSON dostaje źródło geojson', () {
+      const z =
+          '{"sources":{"protomaps":{"type":"vector","url":"pmtiles://{PACZKA}"},'
+          '"szlaki":{"type":"vector","url":"pmtiles://{SZLAKI}","attribution":"© OSM"}},'
+          '"layers":[{"id":"szlaki_obrys","source":"szlaki","source-layer":"szlaki"},'
+          '{"id":"szlaki","source":"szlaki","source-layer":"szlaki"},{"id":"ziemia","source":"protomaps","source-layer":"earth"}],'
+          '"glyphs":"{GLIFY}","sprite":"{SPRITE}"}';
+      String styl(String szlaki) => przygotujStyl(
+        z,
+        paczka: 'file:///r.pmtiles',
+        szlaki: szlaki,
+        punkty: null,
+        glify: 'file:///g',
+        sprite: 'file:///p',
+      );
+      final nowa = jsonDecode(styl('file:///r-szlaki.pmtiles')) as Map<String, dynamic>;
+      expect(nowa['sources']['szlaki'], {
+        'type': 'vector',
+        'url': 'pmtiles://file:///r-szlaki.pmtiles',
+        'attribution': '© OSM',
+      });
+      expect(nowa['layers'][1]['source-layer'], 'szlaki');
+      final stara = jsonDecode(styl('file:///r-szlaki.geojson')) as Map<String, dynamic>;
+      expect(stara['sources']['szlaki'], {
+        'type': 'geojson',
+        'data': 'file:///r-szlaki.geojson',
+        'attribution': '© OSM',
+      });
+      expect([for (final l in stara['layers'] as List) l['source-layer']], [null, null, 'earth']);
+      // przeglądarka: ten sam mechanizm dla https://
+      final www = jsonDecode(styl('https://s/dane/r-szlaki.pmtiles')) as Map<String, dynamic>;
+      expect(www['sources']['szlaki']['url'], 'pmtiles://https://s/dane/r-szlaki.pmtiles');
+    });
+
     test('odrzuca adresy bez schematu', () {
       expect(
-        () => przygotujStyl(szablon, paczka: '/r.pmtiles', szlaki: 'file:///s', punkty: 'file:///u', glify: 'file:///g', sprite: 'file:///p'),
+        () => przygotujStyl(
+          szablon,
+          paczka: '/r.pmtiles',
+          szlaki: 'file:///s',
+          punkty: 'file:///u',
+          glify: 'file:///g',
+          sprite: 'file:///p',
+        ),
         throwsArgumentError,
       );
     });
 
     test('styl z punktami wymaga pliku punktów', () {
       expect(
-        () => przygotujStyl(szablon, paczka: 'file:///r.pmtiles', szlaki: 'file:///s', punkty: null, glify: 'file:///g', sprite: 'file:///p'),
+        () => przygotujStyl(
+          szablon,
+          paczka: 'file:///r.pmtiles',
+          szlaki: 'file:///s',
+          punkty: null,
+          glify: 'file:///g',
+          sprite: 'file:///p',
+        ),
         throwsArgumentError,
       );
     });

@@ -35,7 +35,7 @@ abstract class ZrodloDanych {
 /// Wersja przeglądarkowa: wszystkie pliki z tego samego serwera co aplikacja.
 ///
 /// ```
-/// <strona>/dane/katalog.json, styl.json, <region>.pmtiles, <region>-szlaki.geojson, …
+/// <strona>/dane/katalog.json, styl.json, <region>.pmtiles, <region>-szlaki.pmtiles, …
 /// <strona>/assets/assets/mapa/glify, …/sprite   (assets Fluttera)
 /// ```
 class ZrodloWww implements ZrodloDanych {
