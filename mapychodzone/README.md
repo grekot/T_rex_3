@@ -3,7 +3,10 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.10** (29.11.2026): wyszukiwanie szczytów, schronisk i przełęczy (🔍), zdjęcia lotnicze online
+Stan: **0.0.11** (29.11.2026): „Prowadź do trasy” w nawigacji po zejściu z trasy (dojście BRouterem, linia
+przerywana), szlaki jako kafelki PMTiles (mniejsze paczki, strona czyta tylko widoczny fragment), przełęcze od z13,
+strona przy pierwszej wizycie otwiera Tatry (dane `dane-2026-11-29b`).
+0.0.10: wyszukiwanie szczytów, schronisk i przełęczy (🔍), zdjęcia lotnicze online
 (Geoportal, ČÚZK) i offline wzdłuż trasy (menu ⋮ w panelu trasy), wyraźniejszy las (dane `dane-2026-11-29`).
 0.0.9: plik GPX trasy (Zepp, inne aplikacje), nagrywanie wędrówek w tle (usługa
 `Nagrywanie.kt`), „Moje wędrówki” ze statystykami i GPX; nawigacja przy wygaszonym ekranie (pozycje z usługi).
