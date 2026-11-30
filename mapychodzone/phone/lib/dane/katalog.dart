@@ -40,11 +40,15 @@ class RegionPaczki {
     this.teren,
     this.przeszkody,
     required this.rd5,
+    this.grupa = 'Polska',
   });
 
   final String id;
   final String nazwa;
   final String opis;
+
+  /// Nagłówek na liście regionów (Polska, Alpy, Karpaty…); starsze katalogi go nie mają.
+  final String grupa;
 
   /// [lon_min, lat_min, lon_max, lat_max]
   final List<double> bbox;
@@ -87,6 +91,7 @@ class RegionPaczki {
         teren: j['teren'] == null ? null : PlikPaczki.zJson(j['teren'] as Map<String, dynamic>),
         przeszkody: j['przeszkody'] == null ? null : PlikPaczki.zJson(j['przeszkody'] as Map<String, dynamic>),
         rd5: (j['rd5'] as List).cast<String>(),
+        grupa: (j['grupa'] as String?) ?? 'Polska',
       );
 }
 

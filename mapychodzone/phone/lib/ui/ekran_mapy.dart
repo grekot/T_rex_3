@@ -1154,9 +1154,11 @@ class _EkranMapyState extends State<EkranMapy> {
 
   // ---- wyszukiwanie ----
 
-  /// Punkty pozostałych dostępnych regionów (w telefonie pobranych, w przeglądarce wszystkich).
+  /// Punkty pozostałych dostępnych regionów: w telefonie pobranych, w przeglądarce z tej samej grupy
+  /// (nie ściągamy punktów całej Europy przy każdym wyszukiwaniu).
   Future<Map<String, PunktyNazwane>> _punktyPozostalych() async {
     for (final r in _inneRegiony) {
+      if (widget.dane is! Magazyn && r.grupa != widget.region.grupa) continue;
       final p = r.punkty;
       if (p == null || _punktyRegionow.containsKey(r.id)) continue;
       try {
@@ -1553,6 +1555,41 @@ class _EkranMapyState extends State<EkranMapy> {
       if (r.id != widget.region.id) r,
   ];
 
+  /// Lista regionów do przełączenia, pogrupowana (Polska, Alpy, Karpaty…); grupa obecnego regionu rozwinięta.
+  Future<void> _wybierzRegion() async {
+    final grupy = <String, List<RegionPaczki>>{};
+    for (final r in _inneRegiony) {
+      (grupy[r.grupa] ??= []).add(r);
+    }
+    final wybrany = await _arkusz<RegionPaczki>(
+      (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(title: Text('Zmień region', style: Theme.of(ctx).textTheme.titleMedium)),
+              for (final MapEntry(key: grupa, value: regiony) in grupy.entries)
+                ExpansionTile(
+                  title: Text(grupa),
+                  initiallyExpanded: grupa == widget.region.grupa,
+                  children: [
+                    for (final r in regiony)
+                      ListTile(
+                        dense: true,
+                        title: Text(r.nazwa),
+                        subtitle: r.opis.isEmpty ? null : Text(r.opis, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        onTap: () => Navigator.pop(ctx, r),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (wybrany != null) await _przelaczRegion(wybrany);
+  }
+
   Future<void> _przelaczRegion(RegionPaczki r, {ZapisanaTrasa? otworz, ObiektNaMapie? pokaz}) async {
     if (widget.dane case final Magazyn m) await m.ustawAktywny(r.id);
     zapiszUstawienie('region', r.id);
@@ -1754,13 +1791,25 @@ class _EkranMapyState extends State<EkranMapy> {
                     },
                   ),
               ],
-              for (final inny in _inneRegiony)
+              // kilka regionów: od razu w menu; więcej (przeglądarka: cała Europa) – osobna lista z grupami
+              if (_inneRegiony.length <= 3)
+                for (final inny in _inneRegiony)
+                  ListTile(
+                    leading: const Icon(Icons.swap_horiz),
+                    title: Text('Przełącz na: ${inny.nazwa}'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _przelaczRegion(inny);
+                    },
+                  )
+              else
                 ListTile(
                   leading: const Icon(Icons.swap_horiz),
-                  title: Text('Przełącz na: ${inny.nazwa}'),
+                  title: const Text('Zmień region'),
+                  subtitle: Text('Teraz: ${widget.region.nazwa}'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _przelaczRegion(inny);
+                    _wybierzRegion();
                   },
                 ),
               if (widget.dane case final Magazyn magazyn)

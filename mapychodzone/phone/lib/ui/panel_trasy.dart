@@ -314,52 +314,26 @@ class _PanelTrasyState extends State<PanelTrasy> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: SegmentedButton<TrybTrasy>(
-                        // bez ikon i z krótkimi napisami: cztery tryby muszą się zmieścić w jednym wierszu
-                        segments: const [
-                          ButtonSegment(value: TrybTrasy.szlakami, label: Text('Szlakami', softWrap: false)),
-                          ButtonSegment(value: TrybTrasy.szlakiISkroty, label: Text('Skróty', softWrap: false)),
-                          ButtonSegment(value: TrybTrasy.najkrocej, label: Text('Najkrócej', softWrap: false)),
-                          ButtonSegment(
-                            value: TrybTrasy.azymut,
-                            label: Text('Azymut', softWrap: false),
-                            tooltip: 'Na przełaj, z omijaniem urwisk, wody i stromizn',
-                          ),
-                        ],
-                        selected: {w.tryb},
-                        showSelectedIcon: false,
-                        style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                        onSelectionChanged: (s) => w.onTryb(s.first),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    // zawsze jeden wiersz: na wąskim ekranie (S23) chipy łamały się na dwa wiersze
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 8,
-                        children: [
-                          FilterChip(
-                            avatar: w.powrot ? null : const Icon(Icons.u_turn_left, size: 18),
-                            label: const Text('Powrót tą samą drogą'),
-                            selected: w.powrot,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: w.onPowrot,
-                          ),
-                          FilterChip(
-                            avatar: w.unikajStromych ? null : const Icon(Icons.trending_up, size: 18),
-                            label: const Text('Unikaj stromych'),
-                            tooltip: 'Omija podejścia stromsze niż ok. 15 %',
-                            selected: w.unikajStromych,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: w.onUnikajStromych,
-                          ),
-                        ],
-                      ),
+                    // jeden niski wiersz: tryb z rozwijanej listy i dwie opcje jako ikony
+                    // (wcześniej cztery przyciski trybu i dwa chipy zajmowały dwa wiersze)
+                    Row(
+                      spacing: 4,
+                      children: [
+                        _WyborTrybu(tryb: w.tryb, onTryb: w.onTryb),
+                        const Spacer(),
+                        _Opcja(
+                          ikona: Icons.u_turn_left,
+                          wlaczona: w.powrot,
+                          opis: 'Powrót tą samą drogą',
+                          onZmiana: w.onPowrot,
+                        ),
+                        _Opcja(
+                          ikona: Icons.trending_up,
+                          wlaczona: w.unikajStromych,
+                          opis: 'Unikaj stromych (podejścia ponad ok. 15 %)',
+                          onZmiana: w.onUnikajStromych,
+                        ),
+                      ],
                     ),
                     if (w.liczy) const LinearProgressIndicator(),
                     if (w.blad != null)
@@ -661,6 +635,97 @@ class _Liczba extends StatelessWidget {
         const SizedBox(width: 4),
         Text(tekst, style: Theme.of(context).textTheme.titleMedium),
       ],
+    );
+  }
+}
+
+/// Tryb trasy jako rozwijana lista: jeden przycisk zamiast czterech w wierszu.
+class _WyborTrybu extends StatelessWidget {
+  const _WyborTrybu({required this.tryb, required this.onTryb});
+
+  final TrybTrasy tryb;
+  final ValueChanged<TrybTrasy> onTryb;
+
+  static IconData ikona(TrybTrasy t) => switch (t) {
+    TrybTrasy.szlakami => Icons.hiking,
+    TrybTrasy.szlakiISkroty => Icons.alt_route,
+    TrybTrasy.najkrocej => Icons.straighten,
+    TrybTrasy.azymut => Icons.explore,
+  };
+
+  static String opis(TrybTrasy t) => switch (t) {
+    TrybTrasy.szlakami => 'Trzyma się znakowanych szlaków',
+    TrybTrasy.szlakiISkroty => 'Szlaki, ale skraca ścieżkami i drogami leśnymi',
+    TrybTrasy.najkrocej => 'Najkrótsza droga po ścieżkach z mapy',
+    TrybTrasy.azymut => 'Na przełaj, z omijaniem urwisk, wody i stromizn',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final kolory = Theme.of(context).colorScheme;
+    return PopupMenuButton<TrybTrasy>(
+      tooltip: 'Sposób wyznaczania trasy',
+      initialValue: tryb,
+      onSelected: onTryb,
+      itemBuilder: (_) => [
+        for (final t in TrybTrasy.values)
+          PopupMenuItem(
+            value: t,
+            child: ListTile(
+              leading: Icon(ikona(t)),
+              title: Text(t.etykieta),
+              subtitle: Text(opis(t)),
+              selected: t == tryb,
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+      ],
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.only(left: 10, right: 4),
+        decoration: BoxDecoration(
+          color: kolory.secondaryContainer,
+          borderRadius: BorderRadius.circular(17),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(ikona(tryb), size: 18, color: kolory.onSecondaryContainer),
+            const SizedBox(width: 6),
+            Text(tryb.etykieta, style: TextStyle(color: kolory.onSecondaryContainer, fontWeight: FontWeight.w500)),
+            Icon(Icons.arrow_drop_down, color: kolory.onSecondaryContainer),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Opcja trasy jako ikona-przełącznik; po dotknięciu krótki napis, co się zmieniło.
+class _Opcja extends StatelessWidget {
+  const _Opcja({required this.ikona, required this.wlaczona, required this.opis, required this.onZmiana});
+
+  final IconData ikona;
+  final bool wlaczona;
+  final String opis;
+  final ValueChanged<bool> onZmiana;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton.outlined(
+      isSelected: wlaczona,
+      icon: Icon(ikona, size: 20),
+      tooltip: '$opis: ${wlaczona ? 'włączone' : 'wyłączone'}',
+      visualDensity: VisualDensity.compact,
+      onPressed: () {
+        onZmiana(!wlaczona);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text('$opis: ${wlaczona ? 'wyłączone' : 'włączone'}'),
+            duration: const Duration(seconds: 2),
+          ));
+      },
     );
   }
 }

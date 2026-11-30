@@ -216,13 +216,48 @@ class _EkranRegionowState extends State<EkranRegionow> {
               const SizedBox(height: 8),
             ],
             if (k == null && _blad == null) const Center(child: CircularProgressIndicator()),
-            if (k != null)
-              for (final r in k.regiony)
-                if (_zSieci || _m.regionCzesciowo(r)) _karta(k, r, teksty),
+            if (k != null) ..._grupy(k, teksty),
           ],
         ),
       ),
     );
+  }
+
+  /// Regiony pogrupowane (Polska, Alpy, Karpaty…). Pobrane są zawsze na górze; grupa jest
+  /// rozwinięta, gdy ma pobrany albo pobierany region (albo gdy to Polska).
+  List<Widget> _grupy(Katalog k, TextTheme teksty) {
+    final naTelefonie = [for (final r in k.regiony) if (_m.regionCzesciowo(r)) r];
+    final grupy = <String, List<RegionPaczki>>{};
+    for (final r in k.regiony) {
+      if (_zSieci && !naTelefonie.contains(r)) (grupy[r.grupa] ??= []).add(r);
+    }
+    return [
+      if (naTelefonie.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+          child: Text('Na telefonie', style: teksty.titleSmall),
+        ),
+        for (final r in naTelefonie) _karta(k, r, teksty),
+        const SizedBox(height: 8),
+      ],
+      for (final MapEntry(key: grupa, value: regiony) in grupy.entries)
+        ExpansionTile(
+          key: PageStorageKey('grupa-$grupa'),
+          title: Text(grupa, style: teksty.titleSmall),
+          subtitle: Text(_liczbaRegionow(regiony.length), style: teksty.bodySmall),
+          initiallyExpanded: (grupa == 'Polska' && naTelefonie.isEmpty) || regiony.any((r) => r.id == _pobierany),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+          childrenPadding: EdgeInsets.zero,
+          children: [for (final r in regiony) _karta(k, r, teksty)],
+        ),
+    ];
+  }
+
+  static String _liczbaRegionow(int n) {
+    if (n == 1) return '1 region';
+    final reszta = n % 10;
+    final setki = n % 100;
+    return (reszta >= 2 && reszta <= 4 && (setki < 12 || setki > 14)) ? '$n regiony' : '$n regionów';
   }
 
   Widget _karta(Katalog k, RegionPaczki r, TextTheme teksty) {
