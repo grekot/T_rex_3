@@ -5,7 +5,14 @@ import '../trasa/trasa.dart';
 
 /// Jedna pozycja z GPS zapisana podczas wędrówki.
 class PunktSladu {
-  const PunktSladu({required this.czas, required this.lat, required this.lon, this.wysokosc, this.dokladnosc});
+  const PunktSladu({
+    required this.czas,
+    required this.lat,
+    required this.lon,
+    this.wysokosc,
+    this.dokladnosc,
+    this.cisnienie,
+  });
 
   final DateTime czas;
   final double lat;
@@ -17,7 +24,10 @@ class PunktSladu {
   /// Dokładność położenia w metrach (promień), może być pusta.
   final double? dokladnosc;
 
-  /// Wiersz pliku usługi nagrywania (Nagrywanie.kt): `ms;lat;lon;wysokość;dokładność`.
+  /// Ciśnienie z barometru telefonu (hPa), gdy telefon go ma; z niego [wysokosciSladu].
+  final double? cisnienie;
+
+  /// Wiersz pliku usługi nagrywania (Nagrywanie.kt): `ms;lat;lon;wysokość;dokładność;ciśnienie`.
   static PunktSladu? zWiersza(String wiersz) {
     final p = wiersz.trim().split(';');
     if (p.length < 3) return null;
@@ -29,8 +39,57 @@ class PunktSladu {
       lon: lon,
       wysokosc: p.length > 3 ? double.tryParse(p[3]) : null,
       dokladnosc: p.length > 4 ? double.tryParse(p[4]) : null,
+      cisnienie: p.length > 5 ? double.tryParse(p[5]) : null,
     );
   }
+}
+
+/// Wysokość z ciśnienia (atmosfera standardowa): dokładna co do zmian, ale przesunięta
+/// o pogodę (1 hPa ≈ 8 m), dlatego [wysokosciSladu] dopasowuje ją do GPS.
+double wysokoscZCisnienia(double hPa) => 44330 * (1 - math.pow(hPa / 1013.25, 1 / 5.255).toDouble());
+
+/// Najlepsza wysokość każdej pozycji (null, gdy brak): z barometru, jeśli jest przy większości
+/// pozycji, inaczej z GPS.
+///
+/// Barometr: zmiany wysokości dokładne do ok. 1 m (GPS skacze o kilka–kilkanaście), ale poziom
+/// zależy od pogody i dryfuje przez dzień. Poprawka = mediana różnic (GPS − barometr) z pozycji
+/// o dobrej dokładności w oknie ±10 minut (minutowe kubełki), więc dryf pogody znika, a drobne
+/// zmiany wysokości zostają z barometru.
+List<double?> wysokosciSladu(List<PunktSladu> punkty) {
+  final zBaro = punkty.where((p) => p.cisnienie != null).length;
+  if (punkty.isEmpty || zBaro < punkty.length * 0.8) return [for (final p in punkty) p.wysokosc];
+  final t0 = punkty.first.czas;
+  int minuta(PunktSladu p) => p.czas.difference(t0).inMinutes;
+  final roznice = <int, List<double>>{};
+  for (final p in punkty) {
+    final c = p.cisnienie, h = p.wysokosc;
+    if (c == null || h == null || (p.dokladnosc ?? 99) > 20) continue;
+    (roznice[minuta(p)] ??= []).add(h - wysokoscZCisnienia(c));
+  }
+  double mediana(List<double> l) {
+    final s = [...l]..sort();
+    return s.length.isOdd ? s[s.length ~/ 2] : (s[s.length ~/ 2 - 1] + s[s.length ~/ 2]) / 2;
+  }
+
+  final wszystkie = [for (final l in roznice.values) ...l];
+  // bez żadnej dobrej wysokości z GPS: sam barometr (zmiany dobre, poziom z atmosfery standardowej)
+  final calosc = wszystkie.isEmpty ? 0.0 : mediana(wszystkie);
+  final kubelki = {for (final e in roznice.entries) e.key: mediana(e.value)};
+  final poprawki = <int, double>{};
+  double poprawka(int m) => poprawki[m] ??= () {
+    final okno = [
+      for (var k = m - 10; k <= m + 10; k++)
+        ?kubelki[k],
+    ];
+    return okno.length < 3 ? calosc : mediana(okno);
+  }();
+  return [
+    for (final p in punkty)
+      switch (p.cisnienie) {
+        final c? => wysokoscZCisnienia(c) + poprawka(minuta(p)),
+        null => p.wysokosc,
+      },
+  ];
 }
 
 /// Liczby wędrówki.
@@ -111,17 +170,18 @@ StatystykiSladu statystykiSladu(List<PunktSladu> surowe) {
       kotwica = p;
     }
   }
-  // wysokość z GPS skacze o kilka–kilkanaście metrów: średnia z 5 pozycji, potem histereza 5 m
+  // wysokość z GPS skacze o kilka–kilkanaście metrów: średnia z 5 pozycji, potem histereza 5 m;
+  // z barometrem (dokładniejsza) próg 2 m
+  final zBarometru = punkty.any((p) => p.cisnienie != null);
   final h = [
-    for (final p in punkty)
-      if (p.wysokosc != null) p.wysokosc!,
+    for (final w in wysokosciSladu(punkty)) ?w,
   ];
   final wygladzone = [
     for (var i = 0; i < h.length; i++)
       h.sublist(math.max(0, i - 2), math.min(h.length, i + 3)).reduce((a, b) => a + b) /
           (math.min(h.length, i + 3) - math.max(0, i - 2)),
   ];
-  final (gora, dol) = sumaPrzewyzszen(wygladzone);
+  final (gora, dol) = sumaPrzewyzszen(wygladzone, prog: zBarometru ? 2 : 5);
   return StatystykiSladu(
     dystans: dystans,
     czasCalkowity: punkty.last.czas.difference(punkty.first.czas),
@@ -151,9 +211,9 @@ class Wedrowka {
     'id': id,
     'nazwa': nazwa,
     'region': region,
-    // zwarty zapis: [ms, lat, lon, wysokość, dokładność]
+    // zwarty zapis: [ms, lat, lon, wysokość, dokładność, ciśnienie]
     'p': [
-      for (final p in punkty) [p.czas.millisecondsSinceEpoch, p.lat, p.lon, p.wysokosc, p.dokladnosc],
+      for (final p in punkty) [p.czas.millisecondsSinceEpoch, p.lat, p.lon, p.wysokosc, p.dokladnosc, p.cisnienie],
     ],
   };
 
@@ -169,6 +229,7 @@ class Wedrowka {
           lon: (p[2] as num).toDouble(),
           wysokosc: (p.length > 3 ? p[3] as num? : null)?.toDouble(),
           dokladnosc: (p.length > 4 ? p[4] as num? : null)?.toDouble(),
+          cisnienie: (p.length > 5 ? p[5] as num? : null)?.toDouble(),
         ),
     ],
   );
@@ -191,9 +252,11 @@ String gpxSladu(Wedrowka w) {
     ..writeln('    <name>${x(w.nazwa)}</name>')
     ..writeln('    <type>hiking</type>')
     ..writeln('    <trkseg>');
-  for (final p in oczyscSlad(w.punkty)) {
+  final punkty = oczyscSlad(w.punkty);
+  final wysokosci = wysokosciSladu(punkty);
+  for (final (i, p) in punkty.indexed) {
     b.write('      <trkpt lat="${p.lat.toStringAsFixed(6)}" lon="${p.lon.toStringAsFixed(6)}">');
-    if (p.wysokosc != null) b.write('<ele>${p.wysokosc!.toStringAsFixed(1)}</ele>');
+    if (wysokosci[i] case final h?) b.write('<ele>${h.toStringAsFixed(1)}</ele>');
     b.writeln('<time>${p.czas.toUtc().toIso8601String()}</time></trkpt>');
   }
   b

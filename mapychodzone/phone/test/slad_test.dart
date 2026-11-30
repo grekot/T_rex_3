@@ -89,4 +89,53 @@ void main() {
     expect(gpx, contains('<time>2026-11-28T09:00:00.000Z</time>'));
     expect(gpx, contains('<type>hiking</type>'));
   });
+
+  group('barometr', () {
+    // godzina marszu: 300 m w górę (0–40 min), potem 100 m w dół; GPS ±10 m szumu i 15 m za wysoko,
+    // ciśnienie z prawdziwej wysokości, ale pogoda obniża je o 2 hPa w ciągu godziny (≈ +16 m pozornie)
+    double prawdziwa(int s) => 800 + (s <= 2400 ? s * 300 / 2400 : 300 - (s - 2400) * 100 / 1200);
+    double hPa(double h) => 1013.25 * math.pow(1 - h / 44330, 5.255).toDouble();
+    List<PunktSladu> slad({bool zBarometrem = true}) {
+      final los = math.Random(7);
+      return [
+        for (var s = 0; s <= 3600; s++)
+          PunktSladu(
+            czas: _t0.add(Duration(seconds: s)),
+            lat: 49.5 + s * 1e-5,
+            lon: 20.0,
+            wysokosc: prawdziwa(s) + 15 + (los.nextDouble() - 0.5) * 20,
+            dokladnosc: 5,
+            cisnienie: zBarometrem ? hPa(prawdziwa(s)) - 2 * s / 3600 : null,
+          ),
+      ];
+    }
+
+    test('wysokość z ciśnienia: atmosfera standardowa', () {
+      expect(wysokoscZCisnienia(1013.25), closeTo(0, 0.01));
+      expect(wysokoscZCisnienia(hPa(1500)), closeTo(1500, 0.5));
+    });
+
+    test('wysokość z barometru dopasowana do GPS, bez dryfu pogody', () {
+      final p = slad();
+      final w = wysokosciSladu(p);
+      // poziom z GPS (+15 m), zmiany z barometru; dryf pogody (do 16 m) zniesiony oknem ±10 min
+      for (final s in [600, 1800, 2400, 3000, 3600]) {
+        expect(w[s]! - prawdziwa(s), closeTo(15, 4), reason: 'sekunda $s');
+      }
+      final st = statystykiSladu(p);
+      expect(st.podejscia, closeTo(300, 15));
+      expect(st.zejscia, closeTo(100, 15));
+    });
+
+    test('bez barometru: wysokość z GPS jak dotąd', () {
+      final p = slad(zBarometrem: false);
+      expect(wysokosciSladu(p)[100], p[100].wysokosc);
+      // zapis i odczyt zachowuje ciśnienie
+      final w = Wedrowka(id: '1', nazwa: 'x', punkty: slad().take(3).toList());
+      final z = Wedrowka.zJson(jsonDecode(w.zakoduj()) as Map<String, dynamic>);
+      expect(z.punkty[1].cisnienie, closeTo(w.punkty[1].cisnienie!, 1e-9));
+      expect(PunktSladu.zWiersza('1000;49.5;20;812.4;5.0;1004.123')!.cisnienie, 1004.123);
+      expect(PunktSladu.zWiersza('1000;49.5;20;812.4;5.0;')!.cisnienie, isNull);
+    });
+  });
 }
