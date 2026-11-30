@@ -38,7 +38,7 @@ function dane(zrodlo) {
   const katalog = JSON.parse(readFileSync(join(zrodlo, 'katalog.json'), 'utf8'));
   const cel = join(WEB, 'dane');
   mkdirSync(cel, { recursive: true });
-  const pliki = [katalog.styl];
+  const pliki = [katalog.styl, ...(katalog.tlo ? [katalog.tlo] : [])];
   for (const r of katalog.regiony) pliki.push(r.mapa, r.szlaki, ...[r.punkty, r.poziomice, r.teren, r.przeszkody].filter(Boolean));
   for (const p of pliki) {
     const z = join(zrodlo, p.plik);

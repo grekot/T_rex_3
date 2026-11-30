@@ -185,6 +185,36 @@ void main() {
       expect(m.plikiKafelka(Warstwa.poziomice, 12, x, y), isEmpty, reason: 'regiony bez poziomic');
     });
 
+    test('mapa tła: mapa bazowa do jej zoomu, źródło tła tylko poza regionami', () {
+      final zTlem = Katalog(
+        wersja: 1,
+        wydanie: 't',
+        format: 3,
+        daneOsm: '2026-11-27',
+        styl: const PlikPaczki(plik: 'styl.json', rozmiar: 1, sha256: ''),
+        rd5Zrodlo: '',
+        regiony: [tatry, gorce],
+        tlo: const TloMapy(
+          plik: PlikPaczki(plik: 'tlo.pmtiles', rozmiar: 1, sha256: ''),
+          bbox: [12.0, 47.7, 24.2, 54.9],
+          maxZoom: 12,
+        ),
+      );
+      final m = Mozaika(zTlem, lokalny: (p) => p.startsWith('gorce'));
+      // Zakopane z12: tło (jeden plik) przed regionem z serwera
+      expect(m.plikiKafelka(Warstwa.mapa, 12, 2274, 1401), ['tlo.pmtiles', 'tatry.pmtiles']);
+      // bez sieci tło (nie pobrane) odpada
+      expect(m.plikiKafelka(Warstwa.mapa, 12, 2274, 1401, online: false), isEmpty);
+      // z13: tła już nie ma
+      expect(m.plikiKafelka(Warstwa.mapa, 13, 4549, 2803), ['tatry.pmtiles']);
+      // pobrany region przed tłem
+      expect(m.plikiKafelka(Warstwa.mapa, 10, 569, 348).first, 'gorce.pmtiles');
+      // źródło tła: Praga (14.42, 50.08) z12 – poza regionami; Zakopane – wewnątrz regionu
+      expect(m.plikiKafelka(Warstwa.tlo, 12, 2212, 1387), ['tlo.pmtiles']);
+      expect(m.plikiKafelka(Warstwa.tlo, 12, 2274, 1401), isEmpty);
+      expect(m.granice, [12.0, 47.7, 24.2, 54.9]);
+    });
+
     test('region w punkcie woli pobrany', () {
       final m = Mozaika(katalog, lokalny: (p) => p.startsWith('gorce'));
       expect(m.regionW(20.0, 49.5)?.id, 'gorce'); // zakładka obu regionów

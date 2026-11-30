@@ -49,13 +49,16 @@
     import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.4.1/dist/maplibre-gl.mjs';
     maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
 
-    const stan = (globalThis.mapyChodzone = { okno: false, prostokaty: [], mapa: null, regiony: [] });
+    const stan = (globalThis.mapyChodzone = {
+      okno: false, prostokaty: [], mapa: null, mozaika: { regiony: [], tlo: null },
+    });
 
     // Mozaika regionów (jak lib/dane/mozaika.dart i serwer_kafli.dart w telefonie): styl ma jedno
     // źródło na warstwę z adresem mozaika://<warstwa>/{z}/{x}/{y}, a kafelek bierzemy z regionu,
     // który go obejmuje (najpierw ten ze środkiem kafelka). Szlaki z kilku regionów łączymy.
-    // Regiony (granice i adresy plików) podaje aplikacja: mapyChodzone.regiony.
-    const ZOOMY = { mapa: [0, 15], szlaki: [8, 14], poziomice: [11, 12], teren: [8, 12] };
+    // Mapa tła (tlo: całe kraje do niskiego zoomu) daje mapę bazową do jej najwyższego zoomu, a wyżej
+    // osobne źródło „tlo” poza regionami. Regiony i tło podaje aplikacja: mapyChodzone.mozaika.
+    const ZOOMY = { mapa: [0, 15], szlaki: [8, 14], poziomice: [11, 12], teren: [8, 12], tlo: [0, 12] };
     const archiwa = new Map();
     const archiwum = (adres) => {
       if (!archiwa.has(adres)) archiwa.set(adres, new pmtiles.PMTiles(adres));
@@ -74,8 +77,16 @@
       const [zMin, zMax] = ZOOMY[warstwa] ?? [99, 0];
       if (z < zMin || z > zMax) return [];
       const b = granicaKafelka(z, x, y);
+      const { regiony, tlo } = stan.mozaika;
+      if (warstwa === 'tlo') {
+        // wewnątrz regionu tło byłoby drugą, uboższą kopią mapy regionu
+        const wRegionie = regiony.some((r) => r.bbox[0] <= b[0] && r.bbox[1] <= b[1] && r.bbox[2] >= b[2] && r.bbox[3] >= b[3]);
+        return tlo && nachodzi(tlo.bbox, b) && !wRegionie ? [tlo.adres] : [];
+      }
+      // mapa bazowa do zoomu tła: z jednego pliku tła zamiast z kilku regionów
+      if (warstwa === 'mapa' && tlo && z <= tlo.maxZoom && nachodzi(tlo.bbox, b)) return [tlo.adres];
       const lon = (b[0] + b[2]) / 2, lat = (b[1] + b[3]) / 2;
-      const k = stan.regiony
+      const k = regiony
         .filter((r) => r[warstwa] && nachodzi(r.bbox, b))
         .map((r) => [zawiera(r.bbox, lon, lat) ? 0 : 1, r[warstwa]]);
       k.sort((a, b) => a[0] - b[0]);

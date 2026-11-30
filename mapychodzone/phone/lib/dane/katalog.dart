@@ -104,9 +104,14 @@ class Katalog {
     required this.styl,
     required this.rd5Zrodlo,
     required this.regiony,
+    this.tlo,
   });
 
   final int wersja;
+
+  /// Mapa tła dla całych krajów (bez szlaków, do niskiego zoomu), czytana online; wypełnia
+  /// miejsca poza regionami. Starsze katalogi jej nie mają.
+  final TloMapy? tlo;
 
   /// Format paczek (patrz [wymaganyFormatPaczek]).
   final int format;
@@ -151,6 +156,24 @@ class Katalog {
       regiony: (j['regiony'] as List)
           .map((e) => RegionPaczki.zJson(e as Map<String, dynamic>))
           .toList(),
+      tlo: j['tlo'] == null ? null : TloMapy.zJson(j['tlo'] as Map<String, dynamic>),
     );
   }
+}
+
+/// Mapa tła: mapa bazowa (ten sam schemat co paczki regionów) dla prostokąta [bbox] do [maxZoom].
+class TloMapy {
+  const TloMapy({required this.plik, required this.bbox, required this.maxZoom});
+
+  final PlikPaczki plik;
+
+  /// [lon_min, lat_min, lon_max, lat_max]
+  final List<double> bbox;
+  final int maxZoom;
+
+  factory TloMapy.zJson(Map<String, dynamic> j) => TloMapy(
+        plik: PlikPaczki.zJson(j),
+        bbox: (j['bbox'] as List).map((e) => (e as num).toDouble()).toList(),
+        maxZoom: (j['maxZoom'] as num).toInt(),
+      );
 }

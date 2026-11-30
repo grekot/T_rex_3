@@ -234,6 +234,7 @@ class _EkranMapyState extends State<EkranMapy> {
           szablon,
           kafle: kafle,
           granice: _mozaika.granice,
+          tlo: widget.katalog.tlo,
           glify: d.adresGlifow,
           sprite: d.adresSprite,
         );
