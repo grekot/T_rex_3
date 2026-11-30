@@ -71,6 +71,7 @@ class ZapisanaTrasa {
             'y': p.lat,
             'r': p.rodzaj.name,
             'n': ?p.nazwa,
+            if (p.naPrzelaj) 'p': true,
           },
       ],
       'slad': zakodujSlad(tam.punkty),
@@ -78,6 +79,9 @@ class ZapisanaTrasa {
       'uwagi': tam.uwagi,
       'azymuty': [
         for (final o in tam.azymuty) {'a': o.azymut, 'd': o.dlugosc},
+      ],
+      'przelaj': [
+        for (final (od, do_) in tam.przelaj) {'o': od, 'd': do_},
       ],
       // do listy tras (bez dekodowania śladu); z powrotem, jeśli zaznaczony
       'dlugosc': t.dlugosc.roundToDouble(),
@@ -94,6 +98,7 @@ class ZapisanaTrasa {
           (p['y'] as num).toDouble(),
           RodzajPunktu.values.asNameMap()[p['r']] ?? RodzajPunktu.przez,
           nazwa: p['n'] as String?,
+          naPrzelaj: p['p'] == true,
         ),
     ];
     final trudny = <int, double>{
@@ -115,6 +120,10 @@ class ZapisanaTrasa {
         azymuty: [
           for (final o in (m['azymuty'] as List? ?? const []).cast<Map>())
             OdcinekAzymutu((o['a'] as num).toDouble(), (o['d'] as num).toDouble()),
+        ],
+        przelaj: [
+          for (final o in (m['przelaj'] as List? ?? const []).cast<Map>())
+            ((o['o'] as num).toInt(), (o['d'] as num).toInt()),
         ],
       ),
       zmieniona: zmieniona,

@@ -492,7 +492,7 @@ Future<Trasa> trasaNaPrzelaj(
     if (rzeka) 'Trasa przechodzi przez rzekę (bród).',
     if (maxKat >= 25) 'Najbardziej strome miejsce: ok. ${maxKat.round()}°.',
   ];
-  return Trasa(wynik, uwagi: uwagi, azymuty: odcinki);
+  return Trasa(wynik, uwagi: uwagi, azymuty: odcinki, przelaj: [if (wynik.length > 1) (0, wynik.length - 1)]);
 }
 
 class BladPrzelaju implements Exception {

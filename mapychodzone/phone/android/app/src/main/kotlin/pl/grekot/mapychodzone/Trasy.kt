@@ -21,6 +21,7 @@ object Trasy {
      * @param punkty lista [lon, lat] w kolejności: start, punkty pośrednie, cel
      * @param parametry parametry profilu (np. hiking_routes_preference = „5” – trzymaj się szlaków)
      * @param czasMs limit czasu liczenia (0 = bez limitu)
+     * @param nogos miejsca do omijania jak w zapytaniu BRoutera: „lon,lat,promień[,kara]|…” (puste = brak)
      */
     fun oblicz(
         segmenty: String,
@@ -28,6 +29,7 @@ object Trasy {
         punkty: List<List<Double>>,
         parametry: Map<String, String>,
         czasMs: Long,
+        nogos: String = "",
     ): String {
         require(punkty.size >= 2) { "Trasa potrzebuje co najmniej dwóch punktów" }
         require(File(profil).isFile) { "Brak profilu tras: $profil" }
@@ -41,6 +43,12 @@ object Trasy {
         kontekst.localFunction = profil
         // przed RoutingEngine: konstruktor czyta profil razem z tymi parametrami
         if (parametry.isNotEmpty()) zbieracz.setProfileParams(kontekst, parametry)
+        if (nogos.isNotEmpty()) {
+            // jak RoutingParamCollector.setParams dla parametru „nogos”
+            val lista = zbieracz.readNogoList(nogos)
+            RoutingContext.prepareNogoPoints(lista)
+            kontekst.nogopoints = lista
+        }
 
         val silnik = RoutingEngine(null, null, File(segmenty), waypointy, kontekst)
         silnik.quite = true

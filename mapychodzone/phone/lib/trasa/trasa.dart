@@ -22,7 +22,13 @@ class OdcinekAzymutu {
 
 /// Wyznaczona trasa z BRoutera i liczby, które pokazujemy: długość, podejścia, zejścia, czas.
 class Trasa {
-  Trasa(this.punkty, {this.trudnyTeren = const {}, this.uwagi = const [], this.azymuty = const []})
+  Trasa(
+    this.punkty, {
+    this.trudnyTeren = const {},
+    this.uwagi = const [],
+    this.azymuty = const [],
+    this.przelaj = const [],
+  })
       : dlugosc = punkty.isEmpty ? 0 : punkty.last.odStartu,
         _przewyzszenia = sumaPrzewyzszen([
           for (final p in punkty)
@@ -40,6 +46,9 @@ class Trasa {
 
   /// Trasa na przełaj: kolejne odcinki proste z azymutem (pusta dla tras z BRoutera).
   final List<OdcinekAzymutu> azymuty;
+
+  /// Kawałki trasy na przełaj: indeksy w [punkty] (od, do, włącznie). Na mapie linia przerywana.
+  final List<(int, int)> przelaj;
 
   /// Metry.
   final double dlugosc;
@@ -84,6 +93,25 @@ class Trasa {
         ],
       };
 
+  /// Kawałki na przełaj ([przelaj]) jako osobne linie, do przerywanej warstwy na mapie.
+  Map<String, dynamic> get geojsonPrzelaj => {
+        'type': 'FeatureCollection',
+        'features': [
+          for (final (od, do_) in przelaj)
+            if (od >= 0 && do_ < punkty.length && do_ > od)
+              {
+                'type': 'Feature',
+                'properties': <String, dynamic>{},
+                'geometry': {
+                  'type': 'LineString',
+                  'coordinates': [
+                    for (final p in punkty.sublist(od, do_ + 1)) [p.lon, p.lat],
+                  ],
+                },
+              },
+        ],
+      };
+
   /// Trasa tam i z powrotem dokładnie tą samą drogą: do śladu dochodzi ten sam ślad w odwrotnej
   /// kolejności (bez drugiego liczenia w BRouterze, więc powrót na pewno idzie tędy samo).
   Trasa zPowrotem() {
@@ -98,6 +126,11 @@ class Trasa {
       trudnyTeren: {for (final e in trudnyTeren.entries) e.key: e.value * 2},
       uwagi: uwagi,
       azymuty: [...azymuty, for (final o in azymuty.reversed) o.odwrotny],
+      // punkt i powrotu ma indeks 2n − 2 − i
+      przelaj: [
+        ...przelaj,
+        for (final (od, do_) in przelaj.reversed) (2 * punkty.length - 2 - do_, 2 * punkty.length - 2 - od),
+      ],
     );
   }
 
@@ -122,6 +155,55 @@ class Trasa {
     final komunikaty = wlasciwosci is Map ? wlasciwosci['messages'] : null;
     return Trasa(punkty, trudnyTeren: komunikaty is List ? trudnyTerenZKomunikatow(komunikaty) : const {});
   }
+}
+
+/// Kolejne kawałki trasy (np. szlakiem, na przełaj, znowu szlakiem) sklejone w jedną trasę.
+/// Gdy kawałek nie zaczyna się dokładnie tam, gdzie skończył poprzedni (BRouter przyciąga
+/// punkty do drogi), łączy je prosty odcinek. Ostrzeżenia bez powtórzeń.
+Trasa polaczTrasy(List<Trasa> czesci) {
+  if (czesci.length == 1) return czesci.single;
+  final punkty = <PunktTrasy>[];
+  final trudny = <int, double>{};
+  final uwagi = <String>[];
+  final azymuty = <OdcinekAzymutu>[];
+  final przelaj = <(int, int)>[];
+  for (final t in czesci) {
+    if (t.punkty.isEmpty) continue;
+    var przesuniecie = 0; // indeks w sklejonej trasie = indeks w kawałku + przesunięcie
+    var odStartu = 0.0;
+    var pomin = 0;
+    if (punkty.isNotEmpty) {
+      final ost = punkty.last, pierwszy = t.punkty.first;
+      final przerwa = odlegloscM(ost.lat, ost.lon, pierwszy.lat, pierwszy.lon);
+      odStartu = ost.odStartu + przerwa;
+      if (przerwa < 0.5) {
+        // ten sam punkt na styku: bez powtórzenia
+        pomin = 1;
+        odStartu = ost.odStartu;
+      }
+      przesuniecie = punkty.length - pomin;
+      // łącznik między kawałkami należy do kawałka na przełaj (z prawej albo z lewej strony)
+      if (pomin == 0 && przelaj.isNotEmpty && przelaj.last.$2 == punkty.length - 1) {
+        przelaj.last = (przelaj.last.$1, punkty.length);
+      }
+    }
+    final odLacznika = pomin == 0 && punkty.isNotEmpty ? -1 : 0;
+    final baza = t.punkty.first.odStartu;
+    for (final p in t.punkty.skip(pomin)) {
+      punkty.add(PunktTrasy(p.lon, p.lat, p.wysokosc, odStartu + p.odStartu - baza));
+    }
+    for (final e in t.trudnyTeren.entries) {
+      trudny[e.key] = (trudny[e.key] ?? 0) + e.value;
+    }
+    for (final u in t.uwagi) {
+      if (!uwagi.contains(u)) uwagi.add(u);
+    }
+    azymuty.addAll(t.azymuty);
+    for (final (od, do_) in t.przelaj) {
+      przelaj.add(((od == 0 ? odLacznika : od) + przesuniecie, do_ + przesuniecie));
+    }
+  }
+  return Trasa(punkty, trudnyTeren: trudny, uwagi: uwagi, azymuty: azymuty, przelaj: przelaj);
 }
 
 /// Stopień trudności SAC (1–6) z tagu OSM `sac_scale`; null dla nieznanych.
@@ -177,20 +259,54 @@ double odlegloscM(double lat1, double lon1, double lat2, double lon2) {
 
 /// Suma podejść i zejść z histerezą: zmiana kierunku liczy się dopiero po [prog] metrach,
 /// więc szum danych wysokościowych nie zawyża wyniku.
+///
+/// Liczy od dołka do szczytu (i odwrotnie) w całości: pamięta skrajną wysokość w bieżącym
+/// kierunku i dolicza ją, gdy teren zawróci o co najmniej [prog]. Na końcu dolicza rozpoczęty
+/// odcinek do jego skrajnej wysokości; ostatnie wahnięcie poniżej progu pomija.
 (double, double) sumaPrzewyzszen(List<double> wysokosci, {double prog = 5}) {
   if (wysokosci.length < 2) return (0, 0);
   double gora = 0, dol = 0;
-  var odniesienie = wysokosci.first;
+  // przed pierwszym ruchem o [prog]: najniższa i najwyższa wysokość od startu
+  var min = wysokosci.first, max = min;
+  var kierunek = 0; // 1 – w górę, -1 – w dół
+  var odniesienie = min; // ostatni dołek albo szczyt
+  var skrajna = min; // najdalej w bieżącym kierunku
   for (final h in wysokosci.skip(1)) {
-    final roznica = h - odniesienie;
-    if (roznica >= prog) {
-      gora += roznica;
-      odniesienie = h;
-    } else if (roznica <= -prog) {
-      dol -= roznica;
-      odniesienie = h;
+    switch (kierunek) {
+      case 0:
+        if (h < min) min = h;
+        if (h > max) max = h;
+        if (h - min >= prog) {
+          kierunek = 1;
+          odniesienie = min;
+          skrajna = h;
+        } else if (max - h >= prog) {
+          kierunek = -1;
+          odniesienie = max;
+          skrajna = h;
+        }
+      case 1:
+        if (h > skrajna) {
+          skrajna = h;
+        } else if (skrajna - h >= prog) {
+          gora += skrajna - odniesienie;
+          odniesienie = skrajna;
+          skrajna = h;
+          kierunek = -1;
+        }
+      default:
+        if (h < skrajna) {
+          skrajna = h;
+        } else if (h - skrajna >= prog) {
+          dol += odniesienie - skrajna;
+          odniesienie = skrajna;
+          skrajna = h;
+          kierunek = 1;
+        }
     }
   }
+  if (kierunek == 1) gora += skrajna - odniesienie;
+  if (kierunek == -1) dol += odniesienie - skrajna;
   return (gora, dol);
 }
 

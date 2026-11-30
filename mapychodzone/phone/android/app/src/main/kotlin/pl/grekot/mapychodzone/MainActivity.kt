@@ -137,13 +137,14 @@ class MainActivity : FlutterActivity() {
                     val punkty = call.argument<List<List<Double>>>("punkty")
                     val parametry = call.argument<Map<String, String>>("parametry") ?: emptyMap()
                     val czasMs = (call.argument<Int>("czasMs") ?: 60_000).toLong()
+                    val nogos = call.argument<String>("nogos") ?: ""
                     if (segmenty == null || profil == null || punkty == null) {
                         result.error("argumenty", "Brak segmentów, profilu albo punktów", null)
                         return@setMethodCallHandler
                     }
                     watekTras.execute {
                         try {
-                            val geojson = Trasy.oblicz(segmenty, profil, punkty, parametry, czasMs)
+                            val geojson = Trasy.oblicz(segmenty, profil, punkty, parametry, czasMs, nogos)
                             glowny.post { result.success(geojson) }
                         } catch (e: Throwable) {
                             glowny.post { result.error("brouter", e.message ?: e.javaClass.simpleName, null) }

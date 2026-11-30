@@ -351,6 +351,14 @@ class _EkranMapyState extends State<EkranMapy> {
       const LineLayerProperties(lineColor: _kolorTrasy, lineWidth: 5, lineJoin: 'round', lineCap: 'round'),
       enableInteraction: false,
     );
+    // kawałki na przełaj: białe kreski na linii trasy
+    await c.addGeoJsonSource('trasa-przelaj', _pustyGeojson);
+    await c.addLineLayer(
+      'trasa-przelaj',
+      'trasa-przelaj-linia',
+      const LineLayerProperties(lineColor: '#ffffff', lineWidth: 2, lineDasharray: [2, 2.5], lineJoin: 'round'),
+      enableInteraction: false,
+    );
     // pod punktami: obwódka punktu wskazanego na liście
     // nagrywany albo zapisany ślad wędrówki
     await c.addGeoJsonSource('slad', _pustyGeojson);
@@ -525,6 +533,7 @@ class _EkranMapyState extends State<EkranMapy> {
     if (c == null || !_stylGotowy) return;
     await _odswiezPunkty();
     await c.setGeoJsonSource('trasa', _trasa?.geojson ?? _pustyGeojson);
+    await c.setGeoJsonSource('trasa-przelaj', _trasa?.geojsonPrzelaj ?? _pustyGeojson);
   }
 
   /// Stawia przenoszony punkt [i] w miejscu [p] (przyciąga się do nazwanego obiektu w pobliżu).
@@ -551,6 +560,13 @@ class _EkranMapyState extends State<EkranMapy> {
   }
 
   void _ustawPlan(PlanTrasy plan) {
+    // podświetlenie zostaje tylko przy tym samym punkcie na tym samym miejscu listy
+    // (np. po dodaniu punktu na końcu); usunięty, przeniesiony albo przesunięty w kolejności znika
+    final i = _podswietlony;
+    if (i != null &&
+        !(i < plan.dlugosc && i < _plan.dlugosc && identical(plan.punkty[i], _plan.punkty[i]))) {
+      _podswietl(null);
+    }
     setState(() {
       _plan = plan;
       _przenoszony = null;
@@ -833,6 +849,17 @@ class _EkranMapyState extends State<EkranMapy> {
                 subtitle: const Text('Bez przystanku i odliczania'),
                 onTap: () => Navigator.pop(ctx, 'przez'),
               ),
+            if (i > 0 && _tryb.poDrogach)
+              ListTile(
+                leading: Icon(p.naPrzelaj ? Icons.route : Icons.explore_outlined),
+                title: Text(p.naPrzelaj ? 'Dojście tutaj szlakami i drogami' : 'Dojście tutaj na przełaj'),
+                subtitle: Text(
+                  p.naPrzelaj
+                      ? 'Od poprzedniego punktu znowu po ścieżkach z mapy.'
+                      : 'Od poprzedniego punktu na azymut, z omijaniem urwisk, wody i stromizn.',
+                ),
+                onTap: () => Navigator.pop(ctx, 'przelaj'),
+              ),
             ListTile(
               leading: const Icon(Icons.delete_outline),
               title: const Text('Usuń punkt'),
@@ -851,6 +878,8 @@ class _EkranMapyState extends State<EkranMapy> {
         _przenies(i);
       case 'usun':
         _ustawPlan(_plan.usun(i));
+      case 'przelaj':
+        _ustawPlan(_plan.ustawPrzelaj(i, !p.naPrzelaj));
     }
   }
 
@@ -1710,6 +1739,7 @@ class _EkranMapyState extends State<EkranMapy> {
   }
 
   void _wyczysc() {
+    _podswietl(null);
     _numerObliczenia++;
     setState(() {
       _plan = const PlanTrasy();
@@ -1780,6 +1810,22 @@ class _EkranMapyState extends State<EkranMapy> {
     );
   }
 
+  /// Trasa szlakami i drogami z kawałkami na przełaj (punkty z [PunktPlanu.naPrzelaj]):
+  /// każdy kawałek liczony swoim sposobem, potem sklejone.
+  Future<Trasa> _trasaMieszana(PlanTrasy plan) async {
+    final wsp = plan.wspolrzedne;
+    final czesci = <Trasa>[];
+    for (final c in plan.czesci) {
+      final punkty = wsp.sublist(c.od, c.do_ + 1);
+      czesci.add(
+        c.przelaj
+            ? await _trasaNaPrzelaj(punkty)
+            : await widget.dane.trasownik.oblicz(punkty, tryb: _tryb, unikajStromych: _unikajStromych),
+      );
+    }
+    return polaczTrasy(czesci);
+  }
+
   Future<void> _przelicz() async {
     final numer = ++_numerObliczenia;
     await _odswiezWarstwy();
@@ -1787,9 +1833,11 @@ class _EkranMapyState extends State<EkranMapy> {
     setState(() => _liczy = true);
     final plan = _plan;
     try {
-      final trasa = _tryb.poDrogach
-          ? await widget.dane.trasownik.oblicz(plan.wspolrzedne, tryb: _tryb, unikajStromych: _unikajStromych)
-          : await _trasaNaPrzelaj(plan.wspolrzedne);
+      final trasa = !_tryb.poDrogach
+          ? await _trasaNaPrzelaj(plan.wspolrzedne)
+          : plan.maPrzelaj
+          ? await _trasaMieszana(plan)
+          : await widget.dane.trasownik.oblicz(plan.wspolrzedne, tryb: _tryb, unikajStromych: _unikajStromych);
       if (numer != _numerObliczenia || !mounted) return;
       setState(() {
         _ustawTrase(trasa);
@@ -1984,6 +2032,7 @@ class _EkranMapyState extends State<EkranMapy> {
 
   /// Pokazuje zapisaną trasę bez ponownego liczenia (ślad jest w zapisie).
   Future<void> _otworz(ZapisanaTrasa t) async {
+    _podswietl(null);
     setState(() => _wczytajZapisana(t));
     await _odswiezWarstwy();
     await _pokazCalaTrase();
@@ -2355,6 +2404,9 @@ class _EkranMapyState extends State<EkranMapy> {
                           podswietlony: _podswietlony,
                           onPodswietl: _podswietl,
                           onPokazPunkt: (i) => _podswietl(i, przesun: true),
+                          onNaPrzelaj: _tryb.poDrogach
+                              ? (i) => _ustawPlan(_plan.ustawPrzelaj(i, !_plan.punkty[i].naPrzelaj))
+                              : null,
                           onProwadz: _rozpocznijNawigacje,
                           onGpx: _eksportGpx,
                           onZdjeciaOffline: kIsWeb ? null : _pobierzZdjeciaTrasy,

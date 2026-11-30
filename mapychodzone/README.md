@@ -3,7 +3,12 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.15** (30.11.2026): wskazywanie miejsca z profilu także w nawigacji, wyszukiwanie po czeskich
+Stan: **0.0.16** (30.11.2026): odcinek na przełaj między dwoma punktami trasy prowadzonej szlakami (kompas
+w wierszu punktu albo menu punktu; linia przerywana, części liczone osobno i sklejane), trasa najpierw przez
+punkt „przez”, potem do celu (odcinki z omijaniem dalszych punktów, nogos BRoutera), przewyższenia liczone
+od dołka do szczytu w całości (dawniej ginęło do 5 m na każdej zmianie kierunku), podświetlenie punktu
+znika po jego usunięciu i po „Wyczyść”.
+0.0.15 (30.11.2026): wskazywanie miejsca z profilu także w nawigacji, wyszukiwanie po czeskich
 i słowackich nazwach (litery bez znaków, nazwa oryginalna „o” z danych), prośba o pracę w tle bez ograniczeń
 baterii, wysokość z barometru w nagraniach, mapa offline wzdłuż trasy (menu ⋮ trasy), mapa startuje bez
 czekania na Firebase.

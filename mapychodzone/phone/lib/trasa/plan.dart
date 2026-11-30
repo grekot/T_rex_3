@@ -10,7 +10,7 @@ import 'trasa.dart';
 enum RodzajPunktu { start, przez, przystanek, cel }
 
 class PunktPlanu {
-  const PunktPlanu(this.lon, this.lat, this.rodzaj, {this.nazwa});
+  const PunktPlanu(this.lon, this.lat, this.rodzaj, {this.nazwa, this.naPrzelaj = false});
 
   final double lon;
   final double lat;
@@ -19,10 +19,20 @@ class PunktPlanu {
   /// Nazwa z mapy (np. „Schronisko PTTK na Turbaczu”), jeśli punkt leży przy nazwanym obiekcie.
   final String? nazwa;
 
+  /// Dojście do tego punktu od poprzedniego idzie na przełaj (azymut), choć reszta trasy
+  /// prowadzi szlakami i drogami. Dla startu bez znaczenia.
+  final bool naPrzelaj;
+
   bool get jestCelem => rodzaj != RodzajPunktu.przez;
 
-  PunktPlanu jako(RodzajPunktu r) => PunktPlanu(lon, lat, r, nazwa: nazwa);
+  PunktPlanu jako(RodzajPunktu r) => PunktPlanu(lon, lat, r, nazwa: nazwa, naPrzelaj: naPrzelaj);
+
+  PunktPlanu zPrzelajem(bool przelaj) => PunktPlanu(lon, lat, rodzaj, nazwa: nazwa, naPrzelaj: przelaj);
 }
+
+/// Kawałek planu liczony jednym sposobem: punkty od [od] do [do_] (indeksy planu, włącznie),
+/// po drogach (BRouter) albo na przełaj.
+typedef CzescPlanu = ({int od, int do_, bool przelaj});
 
 /// Jak BRouter ma prowadzić trasę.
 enum TrybTrasy {
@@ -156,7 +166,11 @@ class PlanTrasy {
   PlanTrasy wstaw(double lon, double lat, RodzajPunktu rodzaj, {String? nazwa}) {
     assert(rodzaj == RodzajPunktu.przez || rodzaj == RodzajPunktu.przystanek);
     if (punkty.length < 2) return dodajNaKoncu(lon, lat, nazwa: nazwa);
-    final nowe = [...punkty]..insert(_miejsceNajmniejszyObjazd(lon, lat), PunktPlanu(lon, lat, rodzaj, nazwa: nazwa));
+    final miejsce = _miejsceNajmniejszyObjazd(lon, lat);
+    // punkt wstawiony w odcinek na przełaj: obie połowy dalej na przełaj
+    final przelaj = punkty[miejsce].naPrzelaj;
+    final nowe = [...punkty]
+      ..insert(miejsce, PunktPlanu(lon, lat, rodzaj, nazwa: nazwa, naPrzelaj: przelaj));
     return PlanTrasy(nowe);
   }
 
@@ -210,8 +224,35 @@ class PlanTrasy {
   PlanTrasy przesun(int indeks, double lon, double lat, {String? nazwa}) {
     if (indeks < 0 || indeks >= punkty.length) return this;
     final nowe = [...punkty];
-    nowe[indeks] = PunktPlanu(lon, lat, punkty[indeks].rodzaj, nazwa: nazwa);
+    nowe[indeks] = PunktPlanu(lon, lat, punkty[indeks].rodzaj, nazwa: nazwa, naPrzelaj: punkty[indeks].naPrzelaj);
     return PlanTrasy(nowe);
+  }
+
+  /// Dojście do punktu [indeks] (od poprzedniego) na przełaj albo szlakami i drogami.
+  PlanTrasy ustawPrzelaj(int indeks, bool przelaj) {
+    if (indeks <= 0 || indeks >= punkty.length) return this;
+    final nowe = [...punkty];
+    nowe[indeks] = nowe[indeks].zPrzelajem(przelaj);
+    return PlanTrasy(nowe);
+  }
+
+  /// Czy któryś odcinek idzie na przełaj (start się nie liczy).
+  bool get maPrzelaj => punkty.skip(1).any((p) => p.naPrzelaj);
+
+  /// Plan podzielony na kawałki liczone jednym sposobem: kolejne odcinki po drogach razem
+  /// (jedno zapytanie do BRoutera), kolejne odcinki na przełaj razem. Sąsiednie kawałki
+  /// mają wspólny punkt.
+  List<CzescPlanu> get czesci {
+    final wynik = <CzescPlanu>[];
+    for (var i = 1; i < punkty.length; i++) {
+      final przelaj = punkty[i].naPrzelaj;
+      if (wynik.isNotEmpty && wynik.last.przelaj == przelaj) {
+        wynik.last = (od: wynik.last.od, do_: i, przelaj: przelaj);
+      } else {
+        wynik.add((od: i - 1, do_: i, przelaj: przelaj));
+      }
+    }
+    return wynik;
   }
 
   /// Zmiana punktu pośredniego między „przez” a „przystanek”. Start i cel zostają.

@@ -11,7 +11,20 @@ void main() {
     });
 
     test('pomija szum poniżej progu', () {
-      expect(sumaPrzewyzszen([100, 102, 99, 103, 100, 104]), (0.0, 0.0));
+      expect(sumaPrzewyzszen([100, 102, 99, 102, 100, 103]), (0.0, 0.0));
+    });
+
+    test('liczy całe podejście od dołka do szczytu (trasa Gnojnik, 30.11.2026)', () {
+      // zejście 269,8 → 241,8 i podejście do 259,5; dawniej wychodziło 11 m w górę i 24 m w dół,
+      // bo przy każdej zmianie kierunku ginęło do 5 m
+      final (gora, dol) = sumaPrzewyzszen(
+          [269.8, 264.8, 259.3, 255.3, 251.0, 245.5, 242.0, 241.8, 243.0, 245.0, 250.8, 255.5, 256.8, 259.5, 256.8]);
+      expect(gora, closeTo(17.7, 0.01));
+      expect(dol, closeTo(28.0, 0.01));
+    });
+
+    test('wiele fal: każda liczy się w całości', () {
+      expect(sumaPrzewyzszen([100, 108, 101, 109, 100, 110]), (26.0, 16.0));
     });
 
     test('powolny wzrost małymi krokami też się liczy', () {

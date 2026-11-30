@@ -54,6 +54,7 @@ class PanelTrasy extends StatefulWidget {
     this.podswietlony,
     this.onPodswietl,
     this.onPokazPunkt,
+    this.onNaPrzelaj,
     this.onKolejnosc,
     this.onProwadz,
     this.onGpx,
@@ -105,6 +106,10 @@ class PanelTrasy extends StatefulWidget {
 
   /// Przycisk „pokaż na mapie” w wierszu punktu: podświetla punkt i przesuwa do niego mapę.
   final ValueChanged<int>? onPokazPunkt;
+
+  /// Przełącza dojście do punktu (od poprzedniego) między szlakami a przełajem; null w trybie
+  /// azymutu (tam cała trasa jest na przełaj).
+  final ValueChanged<int>? onNaPrzelaj;
 
   /// Przeciągnięcie punktu na liście za uchwyt: z miejsca na miejsce (indeks po przeniesieniu).
   final void Function(int z, int na)? onKolejnosc;
@@ -245,6 +250,7 @@ class _PanelTrasyState extends State<PanelTrasy> {
             podswietlony: w.podswietlony == i,
             onTap: () => w.onPodswietl?.call(w.podswietlony == i ? null : i),
             onPokaz: w.onPokazPunkt == null ? null : () => w.onPokazPunkt!(i),
+            onNaPrzelaj: w.onNaPrzelaj == null || i == 0 ? null : () => w.onNaPrzelaj!(i),
             onPrzenies: () => w.onPrzenies(i),
             onUsun: () => w.onUsun(i),
             przeciaganie: w.onKolejnosc != null,
@@ -529,6 +535,7 @@ class _WierszPunktu extends StatelessWidget {
     required this.onPrzenies,
     required this.onUsun,
     this.onPokaz,
+    this.onNaPrzelaj,
     this.przeciaganie = false,
   });
 
@@ -548,12 +555,16 @@ class _WierszPunktu extends StatelessWidget {
   /// Pokaż punkt na mapie (przesunięcie mapy do niego).
   final VoidCallback? onPokaz;
 
+  /// Przełącza dojście do punktu na przełaj i z powrotem (null: start albo tryb azymutu).
+  final VoidCallback? onNaPrzelaj;
+
   /// Uchwyt ☰ do przeciągania (wiersz w ReorderableListView).
   final bool przeciaganie;
 
   @override
   Widget build(BuildContext context) {
     final kolory = Theme.of(context).colorScheme;
+    final przelaj = indeks > 0 && plan.punkty[indeks].naPrzelaj;
     final (ikona, kolor) = switch (plan.punkty[indeks].rodzaj) {
       RodzajPunktu.start => (Icons.trip_origin, const Color(0xFF2E7D32)),
       RodzajPunktu.cel => (Icons.place, const Color(0xFFC62828)),
@@ -585,6 +596,19 @@ class _WierszPunktu extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (onNaPrzelaj != null)
+                IconButton(
+                  icon: Icon(
+                    przelaj ? Icons.explore : Icons.explore_outlined,
+                    color: przelaj ? const Color(0xFFE65100) : null,
+                  ),
+                  tooltip: przelaj
+                      ? 'Dojście tutaj na przełaj (kliknij: szlakami i drogami)'
+                      : 'Dojście tutaj na przełaj, od poprzedniego punktu',
+                  isSelected: przelaj,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onNaPrzelaj,
+                ),
               if (onPokaz != null)
                 IconButton(
                   icon: const Icon(Icons.center_focus_strong_outlined),
