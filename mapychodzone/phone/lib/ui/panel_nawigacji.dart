@@ -18,6 +18,7 @@ class PanelNawigacji extends StatelessWidget {
     this.liczyDoTrasy = false,
     this.jestDoTrasy = false,
     this.symulacja = false,
+    this.onProfil,
   });
 
   final Trasa trasa;
@@ -37,6 +38,9 @@ class PanelNawigacji extends StatelessWidget {
 
   /// Pozycja symulowana (test w przeglądarce, --dart-define=SYMULACJA=true).
   final bool symulacja;
+
+  /// Miejsce wskazane na profilu wysokości (metry od startu; null = puszczone): kółko na trasie.
+  final ValueChanged<double?>? onProfil;
 
   @override
   Widget build(BuildContext context) {
@@ -142,7 +146,7 @@ class PanelNawigacji extends StatelessWidget {
                 ),
             ],
             const SizedBox(height: 6),
-            ProfilWysokosci(trasa: trasa, wysokosc: 56, pozycja: s?.odStartu),
+            ProfilWysokosci(trasa: trasa, wysokosc: 56, pozycja: s?.odStartu, onWskazanie: onProfil),
           ],
         ),
       ),

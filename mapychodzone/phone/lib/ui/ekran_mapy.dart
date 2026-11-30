@@ -2098,6 +2098,7 @@ class _EkranMapyState extends State<EkranMapy> {
                         liczyDoTrasy: _liczyDoTrasy,
                         jestDoTrasy: _doTrasy != null,
                         symulacja: _symulacja,
+                        onProfil: _wskazNaTrasie,
                       ),
                     ),
                   ),
