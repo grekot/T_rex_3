@@ -3,7 +3,12 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.13** (30.11.2026): jedna mapa ze wszystkich regionów, bez wybierania regionu – region pobrany
+Stan: **0.0.14** (30.11.2026): mapa tła dla całej Polski, Słowacji i Czech (`tlo.pmtiles` do z12, online),
+kafelki z kilku regionów czytane równocześnie, punkty trasy także poza regionami, miejsce z profilu
+wysokości pokazane na trasie, w szerokim oknie panel trasy po prawej i profil na dole, punkt z listy
+wybierany kliknięciem („Pokaż na mapie” osobną ikonką), pierwszy punkt jako start albo cel
+(dane `dane-2026-11-30b`).
+0.0.13 (30.11.2026): jedna mapa ze wszystkich regionów, bez wybierania regionu – region pobrany
 czytany z telefonu, niepobrany (z internetem) z serwera kawałkami (`mapychodzone.web.app/dane`; telefon:
 lokalny serwer kafelków `lib/dane/serwer_kafli.dart`, strona: protokół `mozaika://` w `web/index.html`),
 szlaki na granicach regionów łączone, punkty i wyszukiwanie ze wszystkich regionów, trasy offline albo
