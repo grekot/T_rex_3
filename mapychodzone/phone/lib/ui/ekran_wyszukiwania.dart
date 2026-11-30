@@ -116,7 +116,7 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
                       final o = z.obiekt;
                       return ListTile(
                         leading: Icon(_ikona(o.typ)),
-                        title: Text(o.nazwa),
+                        title: Text(o.oryginalna == null ? o.nazwa : '${o.nazwa} (${o.oryginalna})'),
                         subtitle: Text(
                           [
                             nazwaRodzaju(o.typ),

@@ -1,9 +1,11 @@
 import 'punkty_nazwane.dart';
 
-/// Tekst do porównań: małe litery, bez polskich znaków i interpunkcji („Ćwilin” → „cwilin”).
+/// Tekst do porównań: małe litery, bez znaków diakrytycznych i interpunkcji („Ćwilin” → „cwilin”,
+/// „Lysá hora” → „lysa hora”, „Kráľova hoľa” → „kralova hola”).
 String doSzukania(String s) {
-  const z = 'ąćęłńóśźż';
-  const na = 'acelnoszz';
+  // polskie, czeskie, słowackie, niemieckie i węgierskie litery
+  const z = 'ąćęłńóśźżáäčďéěíĺľňôŕřšťúůýžöüőűß';
+  const na = 'acelnoszzaacdeeillnorrstuuyzouous';
   final b = StringBuffer();
   for (final ch in s.toLowerCase().split('')) {
     final i = z.indexOf(ch);
@@ -33,8 +35,10 @@ List<Znaleziony> szukaj(String fraza, Map<String, PunktyNazwane> regiony, {int l
   final byly = <String>{};
   for (final MapEntry(key: region, value: punkty) in regiony.entries) {
     for (final o in punkty.obiekty) {
-      final n = doSzukania(o.nazwa);
-      if (!slowa.every(n.contains)) continue;
+      // nazwa polska albo oryginalna (czeska, słowacka…): pasuje ta, która zawiera wszystkie słowa
+      final nazwy = [doSzukania(o.nazwa), if (o.oryginalna case final org?) doSzukania(org)];
+      final n = nazwy.where((n) => slowa.every(n.contains)).firstOrNull;
+      if (n == null) continue;
       // ten sam obiekt w dwóch regionach: nazwa i położenie z dokładnością ok. 100 m
       final klucz = '${o.nazwa}|${(o.lat * 1000).round()}|${(o.lon * 1000).round()}';
       if (!byly.add(klucz)) continue;

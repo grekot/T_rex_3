@@ -18,6 +18,21 @@ void main() {
   ]);
   final regiony = {'wyspowy-gorce': gorce, 'tatry-pieniny': tatry};
 
+  test('czeskie i słowackie litery, nazwa oryginalna', () {
+    expect(doSzukania('Lysá hora'), 'lysa hora');
+    expect(doSzukania('Kráľova hoľa'), 'kralova hola');
+    expect(doSzukania('Sněžka, Řip'), 'snezka rip');
+    final beskidy = {
+      'beskidy-morawskie': PunktyNazwane(const [
+        ObiektNaMapie('szczyt', 'Łysa Góra', 18.44727, 49.54598, 1324, ranga: 1, oryginalna: 'Lysá hora'),
+        ObiektNaMapie('szczyt', 'Lysá hora', 18.1, 49.3, 577, ranga: 3),
+      ]),
+    };
+    // po czesku i po polsku; najwyższa (ranga 1) pierwsza
+    expect(szukaj('Lysá hora', beskidy).map((z) => z.obiekt.wysokosc), [1324, 577]);
+    expect(szukaj('lysa gora', beskidy).single.obiekt.wysokosc, 1324);
+  });
+
   test('bez polskich znaków i wielkości liter', () {
     expect(doSzukania('Ćwilin (1072 m)'), 'cwilin 1072 m');
     expect(szukaj('cwilin', regiony).map((z) => z.obiekt.nazwa), ['Ćwilin', 'Źródło pod Ćwilinem']);
