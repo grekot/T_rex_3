@@ -470,6 +470,25 @@ void main() {
       expect((conn.sent.last['theme'] as Map)['name'], k);
     }
     expect(find.text('Babie lato'), findsOneWidget);
+    // Szkło - tylko zegar salonowy (bez radia)
+    expect(find.byKey(const Key('clockTheme-glass')), findsNothing);
+    hub.dispose();
+  });
+
+  testWidgets('motyw Szkło: tylko zegar salonowy (bez radia)', (tester) async {
+    final (hub, conns, _) = await _home(clock: FakeClock(withRadio: false));
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockThemePage(controller: c, loadIndex: () async => [])));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('clockTheme-glass')));
+    await tester.pumpAndSettle();
+    expect(find.text('Szkło'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('clockTheme-glass')));
+    await tester.pumpAndSettle();
+    expect((conn.sent.last['theme'] as Map)['name'], 'glass');
+    expect(clockThemeLabel('glass', const []), 'Szkło');
     hub.dispose();
   });
 

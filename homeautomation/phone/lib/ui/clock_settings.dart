@@ -1143,12 +1143,13 @@ class _ClockThemePageState extends State<ClockThemePage> with _ClockConfig, _Clo
         childAspectRatio: 1.1,
         children: [
           for (final MapEntry(key: k, value: th) in clockThemes.entries)
-            _ThemeTile(
-              key: Key('clockTheme-$k'),
-              theme: th,
-              selected: k == chosen,
-              onTap: () => _setTheme({'name': k}),
-            ),
+            if (clockThemeOffered(k, cfg))
+              _ThemeTile(
+                key: Key('clockTheme-$k'),
+                theme: th,
+                selected: k == chosen,
+                onTap: () => _setTheme({'name': k}),
+              ),
         ],
       ),
       if (packs)

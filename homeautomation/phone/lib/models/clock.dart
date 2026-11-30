@@ -178,7 +178,19 @@ const clockThemes = <String, ClockTheme>{
     ink: 0xFFFFF6E2,
     tiles: [0xFF4A1A1F, 0xFF1F4A33, 0xFF4A3B14, 0xFF5E1A22],
   ),
+  // Szkło (kierunek B2, nodes/salonclock/makiety/nowoczesny): rozmyta zorza, kafle z matowego szkła, ikony 3D.
+  // Na razie tylko zegar salonowy (clockThemeOffered) - biurkowy pokazuje go jak Ciemny.
+  'glass': (
+    label: 'Szkło',
+    bg: 0xFF1C2344,
+    card: 0xFF3A4672,
+    ink: 0xFFF6F8FC,
+    tiles: [0xFF3B3F6A, 0xFF2E4E74, 0xFF453F6E, 0xFF4A4660],
+  ),
 };
+
+/// Motyw na liście w aplikacji: `glass` tylko dla zegara salonowego (bez radia w Config).
+bool clockThemeOffered(String name, Map<String, dynamic>? cfg) => name != 'glass' || !clockHasRadio(cfg);
 
 /// Format daty na ekranie (`clock.dateFormat`).
 const clockDateFormats = {'long': 'środa, 4 listopada', 'short': 'śr 04.11'};
