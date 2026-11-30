@@ -3,7 +3,10 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.16** (30.11.2026): odcinek na przełaj między dwoma punktami trasy prowadzonej szlakami (kompas
+Stan: **0.0.17** (30.11.2026): przyciąganie punktu do nazwanego obiektu w promieniu zależnym od
+powiększenia (ok. 36 px, najwyżej 150 m; dawniej zawsze 150 m, więc z bliska punkt wskakiwał na szczyt
+obok) i nigdy do obiektu, na którym stoi już punkt trasy.
+0.0.16 (30.11.2026): odcinek na przełaj między dwoma punktami trasy prowadzonej szlakami (kompas
 w wierszu punktu albo menu punktu; linia przerywana, części liczone osobno i sklejane), trasa najpierw przez
 punkt „przez”, potem do celu (odcinki z omijaniem dalszych punktów, nogos BRoutera), przewyższenia liczone
 od dołka do szczytu w całości (dawniej ginęło do 5 m na każdej zmianie kierunku), podświetlenie punktu

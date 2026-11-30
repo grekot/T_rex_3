@@ -540,18 +540,29 @@ class _EkranMapyState extends State<EkranMapy> {
   void _postawPunkt(int i, LatLng p) {
     setState(() => _przenoszony = null);
     if (i >= _plan.dlugosc) return;
-    final (x, y, nazwa) = _przyciagnij(p);
+    final (x, y, nazwa) = _przyciagnij(p, przenoszony: i);
     _ustawPlan(_plan.przesun(i, x, y, nazwa: nazwa));
   }
 
   void _przenies(int i) => setState(() => _przenoszony = i);
 
   /// Przy nazwanym obiekcie (np. schronisku) punkt trafia dokładnie w niego i dostaje jego nazwę.
-  (double, double, String?) _przyciagnij(LatLng p) {
+  /// Promień zależy od powiększenia (ok. 36 px na ekranie, najwyżej 150 m): z bliska punkt staje
+  /// tam, gdzie kliknięto, choćby szczyt był 100 m obok (Zawadzka, 30.11).
+  ///
+  /// Obiekt, na którym stoi już punkt trasy, nie przyciąga (poza punktem [przenoszony], który
+  /// właśnie zmienia miejsce i może wrócić tam, gdzie był).
+  (double, double, String?) _przyciagnij(LatLng p, {int? przenoszony}) {
     ObiektNaMapie? obiekt;
     var najblizej = double.infinity;
+    final zoom = _mapa?.cameraPosition?.zoom;
+    final promien = zoom == null ? 150.0 : PunktyNazwane.promienPrzyciagania(p.latitude, zoom);
+    final zajete = [
+      for (final (i, q) in _plan.punkty.indexed)
+        if (i != przenoszony) (q.lon, q.lat),
+    ];
     for (final punkty in _punktyRegionow.values) {
-      final o = punkty.najblizszy(p.longitude, p.latitude);
+      final o = punkty.najblizszy(p.longitude, p.latitude, promienM: promien, zajete: zajete);
       if (o == null) continue;
       final d = odlegloscM(p.latitude, p.longitude, o.lat, o.lon);
       if (d < najblizej) (obiekt, najblizej) = (o, d);

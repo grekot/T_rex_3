@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import '../trasa/trasa.dart';
 
@@ -45,14 +46,31 @@ class PunktyNazwane {
     ]);
   }
 
+  /// Promień przyciągania kliknięcia do nazwanego obiektu (m): ok. [piksele] na ekranie przy
+  /// powiększeniu [zoom] (MapLibre, kafelki 512 px), najwyżej [maks]. Z bliska (zdjęcia, z17)
+  /// to kilkanaście metrów, więc punkt staje tam, gdzie kliknięto, a nie na szczycie obok.
+  static double promienPrzyciagania(double lat, double zoom, {double piksele = 36, double maks = 150}) {
+    final mNaPiksel = 78271.517 * math.cos(lat * math.pi / 180) / math.pow(2, zoom);
+    return math.min(maks, piksele * mNaPiksel);
+  }
+
   /// Najbliższy obiekt w promieniu [promienM] (szczyty, schroniska i przełęcze mają pierwszeństwo
   /// przed wiatami czy źródłami w tej samej odległości ±30 m).
-  ObiektNaMapie? najblizszy(double lon, double lat, {double promienM = 150}) {
+  ///
+  /// [zajete]: miejsca (lon, lat), w których stoją już punkty trasy; obiektu pod takim punktem
+  /// nie bierzemy, żeby nowy punkt nie wskoczył na istniejący (np. „przez” na cel obok).
+  ObiektNaMapie? najblizszy(
+    double lon,
+    double lat, {
+    double promienM = 150,
+    List<(double, double)> zajete = const [],
+  }) {
     ObiektNaMapie? wynik;
     var najlepiej = double.infinity;
     for (final o in obiekty) {
       final d = odlegloscM(lat, lon, o.lat, o.lon);
       if (d > promienM) continue;
+      if (zajete.any((z) => odlegloscM(z.$2, z.$1, o.lat, o.lon) < 2)) continue;
       final kara = const {'szczyt', 'schronisko', 'przelecz', 'chatka'}.contains(o.typ) ? 0 : 30;
       if (d + kara < najlepiej) {
         najlepiej = d + kara;
