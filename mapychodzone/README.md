@@ -3,7 +3,11 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.14** (30.11.2026): mapa tła dla całej Polski, Słowacji i Czech (`tlo.pmtiles` do z12, online),
+Stan: **0.0.15** (30.11.2026): wskazywanie miejsca z profilu także w nawigacji, wyszukiwanie po czeskich
+i słowackich nazwach (litery bez znaków, nazwa oryginalna „o” z danych), prośba o pracę w tle bez ograniczeń
+baterii, wysokość z barometru w nagraniach, mapa offline wzdłuż trasy (menu ⋮ trasy), mapa startuje bez
+czekania na Firebase.
+0.0.14 (30.11.2026): mapa tła dla całej Polski, Słowacji i Czech (`tlo.pmtiles` do z12, online),
 kafelki z kilku regionów czytane równocześnie, punkty trasy także poza regionami, miejsce z profilu
 wysokości pokazane na trasie, w szerokim oknie panel trasy po prawej i profil na dole, punkt z listy
 wybierany kliknięciem („Pokaż na mapie” osobną ikonką), pierwszy punkt jako start albo cel
