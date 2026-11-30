@@ -151,7 +151,7 @@ class _EkranRegionowState extends State<EkranRegionow> {
     await _m.ustawAktywny(r.id);
     if (!mounted) return;
     Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-      builder: (_) => EkranMapy(dane: _m, katalog: k, region: r),
+      builder: (_) => EkranMapy(dane: _m, katalog: k, naStart: r),
     ));
   }
 
@@ -173,16 +173,15 @@ class _EkranRegionowState extends State<EkranRegionow> {
     if (mounted) setState(() {});
   }
 
-  /// „Wstecz”: mapa aktywnego (albo innego kompletnego) regionu, jeśli jest na telefonie.
+  /// „Wstecz”: mapa (ostatni widok). Z internetem działa zawsze, bez niego – gdy jest pobrany region.
   void _wstecz() {
-    final k = _m.wczytajKatalog();
-    final r = _m.gotowyRegion();
-    if (k == null || r == null) {
+    final k = _zSieci ? _katalog : _m.wczytajKatalog();
+    if (k == null || !k.aktualny || (!_zSieci && _m.gotoweRegiony(k).isEmpty)) {
       Navigator.of(context).maybePop();
       return;
     }
     Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-      builder: (_) => EkranMapy(dane: _m, katalog: k, region: r),
+      builder: (_) => EkranMapy(dane: _m, katalog: k),
     ));
   }
 
@@ -204,8 +203,9 @@ class _EkranRegionowState extends State<EkranRegionow> {
               widget.aktualizacja
                   ? 'Ta wersja aplikacji ma nowe warstwy mapy (poziomice i cieniowanie terenu). Zaktualizuj region: pobiorą się tylko '
                       'zmienione pliki.'
-                  : 'Mapa działa bez internetu. Pobierz regiony, w które się wybierasz: mapę, szlaki i dane do '
-                      'wyznaczania tras. To od kilkudziesięciu do kilkuset MB, najlepiej przez Wi-Fi.',
+                  : 'Z internetem mapa pokazuje wszystkie regiony bez pobierania. Pobierz te, w które się '
+                      'wybierasz: wtedy mapa, szlaki i wyznaczanie tras działają też bez zasięgu. To od '
+                      'kilkudziesięciu do kilkuset MB, najlepiej przez Wi-Fi.',
               style: teksty.bodyMedium,
             ),
             const SizedBox(height: 16),

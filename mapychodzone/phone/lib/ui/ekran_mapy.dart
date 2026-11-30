@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,8 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../dane/katalog.dart';
 import '../dane/magazyn.dart';
+import '../dane/mozaika.dart';
+import '../dane/serwer_kafli.dart';
 import '../dane/zrodlo.dart';
 import '../eksport/udostepnij.dart';
 import '../konto/konto.dart';
@@ -20,7 +23,6 @@ import '../mapa/wyszukiwanie.dart';
 import '../mapa/kafle_trasy.dart';
 import '../mapa/zdjecia.dart';
 import '../mapa/zdjecia_offline.dart';
-import '../mapa/styl.dart';
 import '../teren/model_terenu.dart';
 import '../teren/pmtiles.dart';
 import '../trasa/brouter.dart';
@@ -59,14 +61,17 @@ class EkranMapy extends StatefulWidget {
     super.key,
     required this.dane,
     required this.katalog,
-    required this.region,
+    this.naStart,
     this.otworz,
     this.pokaz,
   });
 
   final ZrodloDanych dane;
   final Katalog katalog;
-  final RegionPaczki region;
+
+  /// Region, na którym mapa ma się otworzyć (np. po pobraniu); bez niego – ostatni widok.
+  /// Mapa nie jest przywiązana do regionu: pokazuje wszystkie, pobrane i z serwera.
+  final RegionPaczki? naStart;
 
   /// Zapisana trasa do pokazania od razu (otwarta z „Moich tras” w innym regionie).
   final ZapisanaTrasa? otworz;
@@ -85,7 +90,18 @@ class _EkranMapyState extends State<EkranMapy> {
   bool _stylGotowy = false;
   bool _lokalizacja = false;
   bool _sledzi = false;
-  PunktyNazwane? _nazwane;
+
+  /// Wszystkie regiony jako jedna mapa (kafelki, punkty, model terenu).
+  late final Mozaika _mozaika = Mozaika(widget.katalog, lokalny: widget.dane.lokalny);
+  late final CameraPosition _startKamery = _poczatkowaKamera();
+
+  /// Środek mapy po ostatnim ruchu; region pod nim to „bieżący” (wyszukiwanie, menu).
+  late LatLng _srodek = _startKamery.target;
+  RegionPaczki? get _region => _mozaika.regionW(_srodek.longitude, _srodek.latitude);
+
+  /// Cechy GeoJSON punktów (szczyty, schroniska…) wczytanych regionów; na mapie wszystkie razem.
+  final Map<String, List<Object?>> _cechyPunktow = {};
+  final Map<String, Future<void>> _wczytywaniePunktow = {};
 
   PlanTrasy _plan = const PlanTrasy();
   TrybTrasy _tryb = TrybTrasy.szlakami;
@@ -136,7 +152,7 @@ class _EkranMapyState extends State<EkranMapy> {
 
   static const _idZdjecOffline = 'zdjecia-offline';
 
-  /// Punkty nazwane innych regionów do wyszukiwania (wczytywane przy pierwszym szukaniu).
+  /// Punkty nazwane regionów: przyciąganie punktów trasy i wyszukiwanie.
   final Map<String, PunktyNazwane> _punktyRegionow = {};
   TrasyWChmurze? _repo;
 
@@ -192,7 +208,6 @@ class _EkranMapyState extends State<EkranMapy> {
       _dopasujKamere = true;
     }
     _wczytajStyl();
-    _wczytajPunkty();
     // w przeglądarce pytanie o lokalizację dopiero po dotknięciu „moja pozycja”
     if (!kIsWeb) _zapytajOLokalizacje();
     // usługa mogła nagrywać, gdy aplikacja była zamknięta: wracamy do nagrania
@@ -203,21 +218,22 @@ class _EkranMapyState extends State<EkranMapy> {
     try {
       final d = widget.dane;
       final szablon = await d.tekst(widget.katalog.styl.plik);
-      final punkty = widget.region.punkty;
+      final String Function(Warstwa) kafle;
+      if (d case final Magazyn m) {
+        final serwer = await SerwerKafli.uruchom(m);
+        serwer
+          ..mozaika = _mozaika
+          ..zapomnijArchiwa();
+        kafle = serwer.szablon;
+      } else {
+        ustawRegionyWww(_mozaika.jsonDlaStrony(d.adres));
+        kafle = (w) => 'mozaika://${w.name}/{z}/{x}/{y}';
+      }
       setState(() {
-        _styl = przygotujStyl(
+        _styl = stylMozaiki(
           szablon,
-          paczka: d.adres(widget.region.mapa.plik),
-          szlaki: d.adres(widget.region.szlaki.plik),
-          punkty: punkty == null ? null : d.adres(punkty.plik),
-          poziomice: switch (widget.region.poziomice) {
-            final p? => d.adres(p.plik),
-            null => null,
-          },
-          teren: switch (widget.region.teren) {
-            final p? => d.adres(p.plik),
-            null => null,
-          },
+          kafle: kafle,
+          granice: _mozaika.granice,
           glify: d.adresGlifow,
           sprite: d.adresSprite,
         );
@@ -227,15 +243,76 @@ class _EkranMapyState extends State<EkranMapy> {
     }
   }
 
-  Future<void> _wczytajPunkty() async {
-    final p = widget.region.punkty;
-    if (p == null) return;
-    try {
-      final tekst = await widget.dane.tekst(p.plik);
-      _nazwane = PunktyNazwane.zGeojson(tekst);
-    } on Object {
-      // bez nazw przystanki dostaną tylko numery
+  /// Widok na starcie: wskazany region, ostatni widok, pobrany region albo Tatry.
+  CameraPosition _poczatkowaKamera() {
+    if (widget.naStart case final r?) return CameraPosition(target: LatLng(r.srodekLat, r.srodekLon), zoom: 11);
+    final zapis = switch (widget.dane) {
+      final Magazyn m => m.kamera,
+      _ => odczytajUstawienie('kamera'),
+    };
+    final l = zapis?.split(',').map(double.tryParse).toList();
+    if (l != null && l.length == 3 && !l.contains(null) && _mozaika.regionW(l[1]!, l[0]!) != null) {
+      return CameraPosition(target: LatLng(l[0]!, l[1]!), zoom: l[2]!);
     }
+    final k = widget.katalog;
+    final r = k.regiony.where(_mozaika.regionLokalny).firstOrNull ?? k.region('tatry-pieniny') ?? k.regiony.first;
+    return CameraPosition(target: LatLng(r.srodekLat, r.srodekLon), zoom: 11);
+  }
+
+  /// Po ruchu mapy: zapamiętuje widok i dokłada punkty regionów, które weszły w kadr.
+  void _poRuchuMapy() {
+    final p = _mapa?.cameraPosition;
+    if (p == null) return;
+    _srodek = p.target;
+    final zapis = '${p.target.latitude.toStringAsFixed(5)},${p.target.longitude.toStringAsFixed(5)},'
+        '${p.zoom.toStringAsFixed(2)}';
+    if (widget.dane case final Magazyn m) {
+      m.zapiszKamere(zapis);
+    } else {
+      zapiszUstawienie('kamera', zapis);
+    }
+    // punkty styl pokazuje od z9; przy oddaleniu nie wczytujemy ich dla całego kraju
+    if (p.zoom >= 9) _punktyWidoku();
+  }
+
+  Future<void> _punktyWidoku() async {
+    final c = _mapa;
+    if (c == null || !_stylGotowy) return;
+    final b = await c.getVisibleRegion();
+    final widok = [b.southwest.longitude, b.southwest.latitude, b.northeast.longitude, b.northeast.latitude];
+    final nowe = [
+      for (final r in _mozaika.regionyW(widok))
+        if (r.punkty != null && !_cechyPunktow.containsKey(r.id)) r,
+    ];
+    if (nowe.isEmpty) return;
+    await Future.wait(nowe.map(_punktyRegionu));
+    await _pokazPunktyRegionow();
+  }
+
+  /// Wczytuje punkty regionu (z telefonu albo z serwera), raz; po błędzie (np. brak sieci) spróbujemy później.
+  Future<void> _punktyRegionu(RegionPaczki r) {
+    final p = r.punkty;
+    if (p == null || _cechyPunktow.containsKey(r.id)) return Future.value();
+    return _wczytywaniePunktow[r.id] ??= () async {
+      try {
+        final tekst = await widget.dane.tekst(p.plik);
+        _punktyRegionow[r.id] = PunktyNazwane.zGeojson(tekst);
+        _cechyPunktow[r.id] = (jsonDecode(tekst) as Map<String, dynamic>)['features'] as List<Object?>;
+      } on Object {
+        // bez punktów tego regionu
+      } finally {
+        _wczytywaniePunktow.remove(r.id);
+      }
+    }();
+  }
+
+  Future<void> _pokazPunktyRegionow() async {
+    final c = _mapa;
+    if (c == null || !_stylGotowy || !mounted) return;
+    await c.setGeoJsonSource('punkty', {
+      'type': 'FeatureCollection',
+      'features': [for (final l in _cechyPunktow.values) ...l],
+    });
   }
 
   Future<void> _zapytajOLokalizacje() async {
@@ -382,6 +459,7 @@ class _EkranMapyState extends State<EkranMapy> {
     );
     setState(() => _stylGotowy = true);
     await _odswiezWarstwy();
+    unawaited(_punktyWidoku());
     if (_dopasujKamere) await _pokazCalaTrase();
     if (widget.pokaz case final o?) await _pokazMiejsce(o);
     if (_zdjecia) await _ustawZdjecia(true);
@@ -435,8 +513,8 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Stawia przenoszony punkt [i] w miejscu [p] (przyciąga się do nazwanego obiektu w pobliżu).
   void _postawPunkt(int i, LatLng p) {
     setState(() => _przenoszony = null);
-    if (!widget.region.zawiera(p.longitude, p.latitude)) {
-      _komunikat('Ten punkt leży poza pobranym regionem.');
+    if (_mozaika.regionW(p.longitude, p.latitude) == null) {
+      _komunikat(_pozaMapa);
       return;
     }
     if (i >= _plan.dlugosc) return;
@@ -448,7 +526,14 @@ class _EkranMapyState extends State<EkranMapy> {
 
   /// Przy nazwanym obiekcie (np. schronisku) punkt trafia dokładnie w niego i dostaje jego nazwę.
   (double, double, String?) _przyciagnij(LatLng p) {
-    final obiekt = _nazwane?.najblizszy(p.longitude, p.latitude);
+    ObiektNaMapie? obiekt;
+    var najblizej = double.infinity;
+    for (final punkty in _punktyRegionow.values) {
+      final o = punkty.najblizszy(p.longitude, p.latitude);
+      if (o == null) continue;
+      final d = odlegloscM(p.latitude, p.longitude, o.lat, o.lon);
+      if (d < najblizej) (obiekt, najblizej) = (o, d);
+    }
     return obiekt == null ? (p.longitude, p.latitude, null) : (obiekt.lon, obiekt.lat, obiekt.opis);
   }
 
@@ -601,8 +686,8 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Menu podręczne w miejscu kliknięcia (przeglądarka) albo przytrzymania palca (telefon):
   /// najpierw kółko w tym miejscu (przyciągnięte do nazwanego obiektu), potem rodzaj punktu.
   Future<void> _menuMapy(Point<double> ekran, LatLng p) async {
-    if (!widget.region.zawiera(p.longitude, p.latitude)) {
-      _komunikat('Ten punkt leży poza regionem mapy.');
+    if (_mozaika.regionW(p.longitude, p.latitude) == null) {
+      _komunikat(_pozaMapa);
       return;
     }
     final (x, y, nazwa) = _przyciagnij(p);
@@ -1080,7 +1165,7 @@ class _EkranMapyState extends State<EkranMapy> {
       final w = Wedrowka(
         id: '${punkty.first.czas.millisecondsSinceEpoch}',
         nazwa: nazwa,
-        region: widget.region.id,
+        region: _mozaika.regionW(punkty.first.lon, punkty.first.lat)?.id ?? '',
         punkty: punkty,
       );
       await (await _magazynWedrowek).zapisz(w);
@@ -1154,20 +1239,14 @@ class _EkranMapyState extends State<EkranMapy> {
 
   // ---- wyszukiwanie ----
 
-  /// Punkty pozostałych dostępnych regionów: w telefonie pobranych, w przeglądarce z tej samej grupy
-  /// (nie ściągamy punktów całej Europy przy każdym wyszukiwaniu).
+  /// Punkty pozostałych regionów (pobranych i z serwera; bez internetu tylko pobranych).
   Future<Map<String, PunktyNazwane>> _punktyPozostalych() async {
-    for (final r in _inneRegiony) {
-      if (widget.dane is! Magazyn && r.grupa != widget.region.grupa) continue;
-      final p = r.punkty;
-      if (p == null || _punktyRegionow.containsKey(r.id)) continue;
-      try {
-        _punktyRegionow[r.id] = PunktyNazwane.zGeojson(await widget.dane.tekst(p.plik));
-      } on Object {
-        // region bez pliku punktów (np. niepełny): pomijamy
-      }
-    }
-    return _punktyRegionow;
+    await Future.wait(widget.katalog.regiony.map(_punktyRegionu));
+    unawaited(_pokazPunktyRegionow());
+    return {
+      for (final e in _punktyRegionow.entries)
+        if (e.key != _region?.id) e.key: e.value,
+    };
   }
 
   Future<void> _szukaj() async {
@@ -1175,8 +1254,8 @@ class _EkranMapyState extends State<EkranMapy> {
       () => Navigator.of(context).push<Znaleziony>(
         MaterialPageRoute(
           builder: (_) => EkranWyszukiwania(
-            biezacy: widget.region.id,
-            punktyBiezace: _nazwane,
+            biezacy: _region?.id ?? '',
+            punktyBiezace: _punktyRegionow[_region?.id],
             nazwyRegionow: {for (final r in widget.katalog.regiony) r.id: r.nazwa},
             pozostale: _punktyPozostalych(),
           ),
@@ -1184,15 +1263,10 @@ class _EkranMapyState extends State<EkranMapy> {
       ),
     );
     if (z == null || !mounted) return;
-    if (z.region == widget.region.id) {
-      // po zamknięciu ekranu wyszukiwania trwa jeszcze animacja przejścia: w przeglądarce element mapy
-      // ma wtedy chwilowo inny rozmiar i lot kamery kończył się obok celu
-      await Future<void>.delayed(const Duration(milliseconds: 450));
-      if (mounted) await _pokazMiejsce(z.obiekt);
-      return;
-    }
-    final r = widget.katalog.region(z.region);
-    if (r != null) await _przelaczRegion(r, pokaz: z.obiekt);
+    // po zamknięciu ekranu wyszukiwania trwa jeszcze animacja przejścia: w przeglądarce element mapy
+    // ma wtedy chwilowo inny rozmiar i lot kamery kończył się obok celu
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (mounted) await _pokazMiejsce(z.obiekt);
   }
 
   /// Leci do miejsca z wyszukiwania i zaznacza je kółkiem; „Dodaj do trasy” otwiera menu punktu.
@@ -1469,9 +1543,16 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Model terenu i przeszkody regionu do trasy na przełaj (wczytywane przy pierwszym użyciu).
   ModelTerenu? _model;
   Przeszkody? _przeszkody;
+  String? _regionModelu;
 
   Future<Trasa> _trasaNaPrzelaj(List<(double, double)> punkty) async {
-    final r = widget.region;
+    final r = _mozaika.regionW(punkty.first.$1, punkty.first.$2);
+    if (r == null) throw BladPrzelaju(_pozaMapa);
+    if (r.id != _regionModelu) {
+      _model = null;
+      _przeszkody = null;
+      _regionModelu = r.id;
+    }
     final teren = r.teren;
     if (teren == null) {
       throw BladPrzelaju('Ten region nie ma jeszcze modelu terenu. Zaktualizuj go w „Regionach map”.');
@@ -1546,60 +1627,7 @@ class _EkranMapyState extends State<EkranMapy> {
       ..showSnackBar(SnackBar(content: Text(tekst)));
   }
 
-  /// Regiony, na które można przełączyć mapę: w telefonie pobrane, w przeglądarce wszystkie z serwera.
-  List<RegionPaczki> get _inneRegiony => [
-    for (final r in switch (widget.dane) {
-      final Magazyn m => m.gotoweRegiony(widget.katalog),
-      _ => widget.katalog.regiony,
-    })
-      if (r.id != widget.region.id) r,
-  ];
-
-  /// Lista regionów do przełączenia, pogrupowana (Polska, Alpy, Karpaty…); grupa obecnego regionu rozwinięta.
-  Future<void> _wybierzRegion() async {
-    final grupy = <String, List<RegionPaczki>>{};
-    for (final r in _inneRegiony) {
-      (grupy[r.grupa] ??= []).add(r);
-    }
-    final wybrany = await _arkusz<RegionPaczki>(
-      (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(title: Text('Zmień region', style: Theme.of(ctx).textTheme.titleMedium)),
-              for (final MapEntry(key: grupa, value: regiony) in grupy.entries)
-                ExpansionTile(
-                  title: Text(grupa),
-                  initiallyExpanded: grupa == widget.region.grupa,
-                  children: [
-                    for (final r in regiony)
-                      ListTile(
-                        dense: true,
-                        title: Text(r.nazwa),
-                        subtitle: r.opis.isEmpty ? null : Text(r.opis, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        onTap: () => Navigator.pop(ctx, r),
-                      ),
-                  ],
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (wybrany != null) await _przelaczRegion(wybrany);
-  }
-
-  Future<void> _przelaczRegion(RegionPaczki r, {ZapisanaTrasa? otworz, ObiektNaMapie? pokaz}) async {
-    if (widget.dane case final Magazyn m) await m.ustawAktywny(r.id);
-    zapiszUstawienie('region', r.id);
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => EkranMapy(dane: widget.dane, katalog: widget.katalog, region: r, otworz: otworz, pokaz: pokaz),
-      ),
-    );
-  }
+  static const _pozaMapa = 'Ten punkt leży poza obszarem map (Polska, Słowacja, Czechy).';
 
   // ---- konto i zapisane trasy ----
 
@@ -1653,7 +1681,7 @@ class _EkranMapyState extends State<EkranMapy> {
     final t = ZapisanaTrasa(
       id: jakoNowa ? null : z?.id,
       nazwa: nazwa,
-      region: widget.region.id,
+      region: _mozaika.regionW(_plan.punkty.first.lon, _plan.punkty.first.lat)?.id ?? '',
       plan: _plan,
       tryb: _tryb,
       powrot: _powrot,
@@ -1689,15 +1717,7 @@ class _EkranMapyState extends State<EkranMapy> {
       return;
     }
     if (t == null || !mounted) return;
-    if (t.region == widget.region.id) return _otworz(t);
-    final r = widget.katalog.region(t.region);
-    if (r == null) {
-      _komunikat('Trasa „${t.nazwa}” jest z regionu, którego nie ma w katalogu map.');
-    } else if (!_inneRegiony.any((x) => x.id == r.id)) {
-      _komunikat('Trasa „${t.nazwa}” leży w regionie ${r.nazwa}. Pobierz go w „Regionach map”.');
-    } else {
-      await _przelaczRegion(r, otworz: t);
-    }
+    _otworz(t);
   }
 
   void _wczytajZapisana(ZapisanaTrasa t) {
@@ -1757,8 +1777,8 @@ class _EkranMapyState extends State<EkranMapy> {
             children: [
               ListTile(
                 leading: const Icon(Icons.map_outlined),
-                title: Text(widget.region.nazwa),
-                subtitle: Text('Dane OSM z ${widget.katalog.daneOsm}'),
+                title: Text(_region?.nazwa ?? 'Poza obszarem map'),
+                subtitle: Text('${widget.katalog.regiony.length} regionów map · dane OSM z ${widget.katalog.daneOsm}'),
               ),
               if (Konto.dostepne) ...[
                 if (Konto.uzytkownik case final u?) ...[
@@ -1791,27 +1811,6 @@ class _EkranMapyState extends State<EkranMapy> {
                     },
                   ),
               ],
-              // kilka regionów: od razu w menu; więcej (przeglądarka: cała Europa) – osobna lista z grupami
-              if (_inneRegiony.length <= 3)
-                for (final inny in _inneRegiony)
-                  ListTile(
-                    leading: const Icon(Icons.swap_horiz),
-                    title: Text('Przełącz na: ${inny.nazwa}'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _przelaczRegion(inny);
-                    },
-                  )
-              else
-                ListTile(
-                  leading: const Icon(Icons.swap_horiz),
-                  title: const Text('Zmień region'),
-                  subtitle: Text('Teraz: ${widget.region.nazwa}'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _wybierzRegion();
-                  },
-                ),
               if (widget.dane case final Magazyn magazyn)
                 ListTile(
                   leading: const Icon(Icons.download),
@@ -1871,7 +1870,6 @@ class _EkranMapyState extends State<EkranMapy> {
   @override
   Widget build(BuildContext context) {
     final styl = _styl;
-    final r = widget.region;
     return Scaffold(
       body: Builder(
         builder: (context) {
@@ -1884,7 +1882,9 @@ class _EkranMapyState extends State<EkranMapy> {
               if (styl != null)
                 MapLibreMap(
                   styleString: styl,
-                  initialCameraPosition: CameraPosition(target: LatLng(r.srodekLat, r.srodekLon), zoom: 11),
+                  initialCameraPosition: _startKamery,
+                  trackCameraPosition: true,
+                  onCameraIdle: _poRuchuMapy,
                   minMaxZoomPreference: const MinMaxZoomPreference(7, 18),
                   // w przeglądarce kompas MapLibre wchodził pod przycisk pozycji (bez marginesów na webie)
                   compassEnabled: !kIsWeb,

@@ -87,13 +87,44 @@ class BRouterOnline extends Trasownik {
     try {
       odp = await _klient.get(adresBRouteraOnline(punkty, parametry)).timeout(const Duration(seconds: 60));
     } on Object {
-      throw BladTrasy('Brak połączenia z serwerem tras (brouter.de).');
+      throw BladTrasy(bladBrakSerwera);
     }
     final tekst = utf8.decode(odp.bodyBytes, allowMalformed: true);
     if (odp.statusCode != 200) throw BladTrasy(opisBleduBRoutera(tekst.trim()));
     return tekst;
   }
 }
+
+/// Telefon: BRouter offline, gdy są pobrane dane tras dla punktów ([maDane]); inaczej, albo gdy
+/// trasa wychodzi poza pobrane dane, publiczny serwer (wymaga internetu).
+class TrasownikMieszany extends Trasownik {
+  TrasownikMieszany(this.offline, this.online, this.maDane);
+
+  final Trasownik offline;
+  final Trasownik online;
+  final bool Function(List<(double, double)> punkty) maDane;
+
+  @override
+  Future<String> geojson(List<(double, double)> punkty, Map<String, String> parametry) async {
+    if (maDane(punkty)) {
+      try {
+        return await offline.geojson(punkty, parametry);
+      } on BladTrasy catch (e) {
+        if (e.komunikat != bladPozaDanymi) rethrow;
+      }
+    }
+    try {
+      return await online.geojson(punkty, parametry);
+    } on BladTrasy catch (e) {
+      if (e.komunikat != bladBrakSerwera) rethrow;
+      throw BladTrasy('Tu nie ma pobranych danych tras, a bez internetu trasy nie policzę. '
+          'Pobierz region w „Regionach map”.');
+    }
+  }
+}
+
+const bladPozaDanymi = 'Punkt leży poza pobranymi danymi tras.';
+const bladBrakSerwera = 'Brak połączenia z serwerem tras (brouter.de).';
 
 /// Zapytanie do brouter.de: parametry profilu jako `profile:nazwa=wartość`.
 Uri adresBRouteraOnline(List<(double, double)> punkty, Map<String, String> parametry) {
@@ -112,7 +143,7 @@ Uri adresBRouteraOnline(List<(double, double)> punkty, Map<String, String> param
 String opisBleduBRoutera(String komunikat) {
   final k = komunikat.toLowerCase();
   if (k.contains('not mapped') || (k.contains('datafile') && k.contains('not found')) || k.contains('segment')) {
-    return 'Punkt leży poza pobranymi danymi tras.';
+    return bladPozaDanymi;
   }
   if (k.contains('no track found') || k.contains('nie znaleziono')) {
     return 'Nie da się dojść między tymi punktami po ścieżkach z mapy.';

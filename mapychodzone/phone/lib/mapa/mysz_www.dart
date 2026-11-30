@@ -13,3 +13,10 @@ void ustawNakladki(List<Rect> prostokaty, {required bool okno}) {
     ].toJS,
   );
 }
+
+/// Regiony mapy dla protokołu `mozaika://` w web/index.html (JSON z [Mozaika.jsonDlaStrony]).
+void ustawRegionyWww(String json) {
+  final stan = globalContext.getProperty<JSObject?>('mapyChodzone'.toJS);
+  final parse = (globalContext.getProperty<JSObject>('JSON'.toJS)).getProperty<JSFunction>('parse'.toJS);
+  stan?.setProperty('regiony'.toJS, parse.callAsFunction(null, json.toJS));
+}

@@ -6,13 +6,12 @@ import 'package:flutter/material.dart';
 import '../dane/katalog.dart';
 import '../dane/magazyn.dart';
 import '../dane/zrodlo.dart';
-import '../pamiec/pamiec.dart';
 import '../urzadzenie.dart';
 import 'ekran_mapy.dart';
 import 'ekran_regionow.dart';
 
-/// Przygotowuje pliki aplikacji i otwiera mapę albo pobieranie regionu.
-/// W przeglądarce czyta katalog z serwera i od razu otwiera mapę.
+/// Przygotowuje pliki aplikacji i otwiera mapę wszystkich regionów (pobranych i z serwera).
+/// Ekran pobierania regionów tylko wtedy, gdy telefon nie ma ani internetu, ani pobranego regionu.
 class EkranStartowy extends StatefulWidget {
   const EkranStartowy({super.key});
 
@@ -35,11 +34,17 @@ class _EkranStartowyState extends State<EkranStartowy> {
       final magazyn = Magazyn(await Urzadzenie.katalog());
       await magazyn.przygotujZasoby();
       if (!mounted) return;
-      final katalog = magazyn.wczytajKatalog();
-      final region = magazyn.gotowyRegion();
-      final Widget cel = (katalog != null && region != null)
-          ? EkranMapy(dane: magazyn, katalog: katalog, region: region)
-          : EkranRegionow(magazyn: magazyn, aktualizacja: katalog != null && !katalog.aktualny);
+      final lokalny = magazyn.wczytajKatalog();
+      // katalog z serwera jest nowszy (regiony, których jeszcze nie ma w telefonie); bez internetu – zapisany
+      final online = await magazyn.katalogOnline();
+      final katalog = online ?? lokalny;
+      if (!mounted) return;
+      final mapaDziala = katalog != null &&
+          katalog.aktualny &&
+          (online != null || magazyn.gotoweRegiony(katalog).isNotEmpty);
+      final Widget cel = mapaDziala
+          ? EkranMapy(dane: magazyn, katalog: katalog)
+          : EkranRegionow(magazyn: magazyn, aktualizacja: lokalny != null && !lokalny.aktualny);
       Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => cel));
     } on Object catch (e) {
       setState(() => _blad = '$e');
@@ -51,12 +56,9 @@ class _EkranStartowyState extends State<EkranStartowy> {
     final katalog = Katalog.zJson(jsonDecode(await dane.tekst('katalog.json')) as Map<String, dynamic>);
     if (katalog.regiony.isEmpty) throw Exception('Katalog na serwerze nie ma regionów');
     if (!mounted) return;
-    // Pierwsza wizyta: Tatry (mała paczka, najczęściej oglądane) zamiast pierwszych w katalogu Sudetów.
-    final region = katalog.region(odczytajUstawienie('region') ?? '') ??
-        katalog.region('tatry-pieniny') ??
-        katalog.regiony.first;
+    // widok: ostatni oglądany (EkranMapy), przy pierwszej wizycie Tatry
     Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-      builder: (_) => EkranMapy(dane: dane, katalog: katalog, region: region),
+      builder: (_) => EkranMapy(dane: dane, katalog: katalog),
     ));
   }
 

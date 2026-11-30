@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import '../trasa/brouter.dart';
 import 'katalog.dart';
@@ -16,6 +17,20 @@ import 'zrodlo.dart';
 ///   brouter/profile/*.brf, lookups.dat  (kopia z assets)
 ///   zasoby/glify/<font>/<zakres>.pbf, zasoby/sprite/light*.json|png  (kopia z assets)
 /// ```
+/// Brak połączenia z serwerem danych (telefon bez internetu).
+class BrakSieci implements Exception {
+  BrakSieci(this.opis);
+  final String opis;
+  @override
+  String toString() => 'Brak internetu ($opis)';
+}
+
+/// Plik danych tras BRoutera (kwadrat 5×5°, np. `E15_N45`) z punktem (jak plikiRd5 w katalog.mjs).
+String nazwaRd5(double lon, double lat) {
+  final x = (lon / 5).floor() * 5, y = (lat / 5).floor() * 5;
+  return '${x < 0 ? 'W' : 'E'}${x.abs()}_${y < 0 ? 'S' : 'N'}${y.abs()}';
+}
+
 class Magazyn implements ZrodloDanych {
   Magazyn(this.katalog);
 
@@ -39,11 +54,28 @@ class Magazyn implements ZrodloDanych {
   String plikMapy(String nazwa) => '$mapy/$nazwa';
   String plikRd5(String nazwa) => '$segmenty/$nazwa.rd5';
 
+  /// Paczki regionów na serwerze (te same pliki co w wydaniu danych; czyta je też strona).
+  /// Region niepobrany mapa czyta stąd, kawałkami, gdy telefon ma internet.
+  static final adresDanychOnline = Uri.parse('https://mapychodzone.web.app/dane/');
+
+  final http.Client _klient = http.Client();
+
+  /// Plik paczki leży w telefonie.
   @override
-  Future<String> tekst(String plik) => File(plikMapy(plik)).readAsString();
+  bool lokalny(String plik) => File(plikMapy(plik)).existsSync();
+
+  /// Treść pliku: z telefonu, a gdy go nie ma – z serwera.
+  @override
+  Future<String> tekst(String plik) async {
+    if (lokalny(plik)) return File(plikMapy(plik)).readAsString();
+    return utf8.decode(await _zSieci(plik));
+  }
 
   @override
-  Future<Uint8List> zakres(String plik, int od, int dlugosc) async {
+  Future<Uint8List> zakres(String plik, int od, int dlugosc) =>
+      lokalny(plik) ? zakresZTelefonu(plik, od, dlugosc) : zakresZSieci(plik, od, dlugosc);
+
+  Future<Uint8List> zakresZTelefonu(String plik, int od, int dlugosc) async {
     final f = await File(plikMapy(plik)).open();
     try {
       await f.setPosition(od);
@@ -52,6 +84,37 @@ class Magazyn implements ZrodloDanych {
       await f.close();
     }
   }
+
+  Future<Uint8List> zakresZSieci(String plik, int od, int dlugosc) =>
+      _zSieci(plik, naglowki: {'Range': 'bytes=$od-${od + dlugosc - 1}'}, od: od, dlugosc: dlugosc);
+
+  Future<Uint8List> _zSieci(String plik, {Map<String, String>? naglowki, int? od, int? dlugosc}) async {
+    final http.Response odp;
+    try {
+      odp = await _klient.get(adresDanychOnline.resolve(plik), headers: naglowki).timeout(const Duration(seconds: 20));
+    } on Object catch (e) {
+      throw BrakSieci('$e');
+    }
+    if (odp.statusCode == 206) return odp.bodyBytes;
+    if (odp.statusCode == 200) {
+      return od == null ? odp.bodyBytes : Uint8List.sublistView(odp.bodyBytes, od, od + dlugosc!);
+    }
+    throw Exception('Brak pliku $plik na serwerze (HTTP ${odp.statusCode})');
+  }
+
+  /// Katalog regionów z serwera (nowszy niż zapisany przy pobieraniu); null bez internetu.
+  Future<Katalog?> katalogOnline() async {
+    try {
+      final odp = await _klient.get(adresDanychOnline.resolve('katalog.json')).timeout(const Duration(seconds: 6));
+      if (odp.statusCode != 200) return null;
+      return Katalog.zJson(jsonDecode(utf8.decode(odp.bodyBytes)) as Map<String, dynamic>);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Czy w telefonie są dane tras BRoutera dla wszystkich punktów.
+  bool maDaneTras(List<(double, double)> punkty) => punkty.every((p) => File(plikRd5(nazwaRd5(p.$1, p.$2))).existsSync());
 
   // MapLibre Native czyta pliki przez file:///… (ścieżki bezwzględne)
   @override
@@ -66,8 +129,9 @@ class Magazyn implements ZrodloDanych {
   @override
   bool get pobieranieRegionow => true;
 
+  /// Offline, gdy w telefonie są dane tras dla punktów; inaczej (i gdy punkt jest poza nimi) brouter.de.
   @override
-  late final Trasownik trasownik = BRouter(this);
+  late final Trasownik trasownik = TrasownikMieszany(BRouter(this), BRouterOnline(klient: _klient), maDaneTras);
 
   /// Kopiuje fonty, sprite'y i profil BRoutera z assets do katalogu aplikacji,
   /// bo MapLibre i BRouter czytają zwykłe pliki (file://), nie assets APK.
@@ -131,6 +195,24 @@ class Magazyn implements ZrodloDanych {
   String? get aktywnyRegion {
     final f = File(plikAktywnego);
     return f.existsSync() ? f.readAsStringSync().trim() : null;
+  }
+
+  /// Ostatni widok mapy („lat,lon,zoom”), żeby po uruchomieniu wrócić w to samo miejsce.
+  String get plikKamery => '$mapy/kamera.txt';
+
+  String? get kamera {
+    final f = File(plikKamery);
+    return f.existsSync() ? f.readAsStringSync().trim() : null;
+  }
+
+  void zapiszKamere(String zapis) {
+    try {
+      File(plikKamery)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(zapis);
+    } on Object {
+      // nie zapamiętamy widoku – nic złego
+    }
   }
 
   Future<void> ustawAktywny(String id) async {

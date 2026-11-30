@@ -12,16 +12,26 @@ class PMTiles {
   PMTiles(this._czytaj);
 
   final CzytajZakres _czytaj;
-  _Naglowek? _naglowek;
-  final Map<int, List<WpisKatalogu>> _katalogi = {};
 
-  Future<_Naglowek> _wczytajNaglowek() async {
-    final n = _naglowek;
-    if (n != null) return n;
+  // Przyszłe wyniki, nie gotowe wartości: mapa prosi o kilkanaście kafelków naraz i wszystkie
+  // potrzebują tego samego nagłówka i katalogu – czytamy je raz (ważne przy odczycie z sieci).
+  Future<_Naglowek>? _naglowek;
+  final Map<int, Future<List<WpisKatalogu>>> _katalogi = {};
+
+  Future<_Naglowek> _wczytajNaglowek() {
+    final n = _naglowek ??= _naglowekZPliku();
+    // nieudany odczyt (np. brak sieci) nie zostaje w pamięci: następna próba czyta od nowa
+    n.then<void>((_) {}, onError: (Object _) {
+      if (identical(_naglowek, n)) _naglowek = null;
+    });
+    return n;
+  }
+
+  Future<_Naglowek> _naglowekZPliku() async {
     final b = ByteData.sublistView(await _czytaj(0, 127));
     final magia = String.fromCharCodes(Uint8List.sublistView(b, 0, 7));
     if (magia != 'PMTiles' || b.getUint8(7) != 3) throw const FormatException('To nie jest PMTiles v3');
-    return _naglowek = _Naglowek(
+    return _Naglowek(
       katalogOd: _u64(b, 8),
       katalogDl: _u64(b, 16),
       liscieOd: _u64(b, 40),
@@ -35,10 +45,12 @@ class PMTiles {
 
   Future<int> get maxZoom async => (await _wczytajNaglowek()).maxZoom;
 
-  Future<List<WpisKatalogu>> _katalog(int od, int dl, int kompresja) async {
-    final gotowy = _katalogi[od];
-    if (gotowy != null) return gotowy;
-    return _katalogi[od] = katalogZBajtow(_rozpakuj(await _czytaj(od, dl), kompresja));
+  Future<List<WpisKatalogu>> _katalog(int od, int dl, int kompresja) {
+    final k = _katalogi[od] ??= _czytaj(od, dl).then((b) => katalogZBajtow(_rozpakuj(b, kompresja)));
+    k.then<void>((_) {}, onError: (Object _) {
+      if (identical(_katalogi[od], k)) _katalogi.remove(od);
+    });
+    return k;
   }
 
   /// Dane kafelka z/x/y albo null, gdy go nie ma (poza regionem).

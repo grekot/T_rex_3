@@ -49,7 +49,148 @@
     import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.4.1/dist/maplibre-gl.mjs';
     maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
 
-    const stan = (globalThis.mapyChodzone = { okno: false, prostokaty: [], mapa: null });
+    const stan = (globalThis.mapyChodzone = { okno: false, prostokaty: [], mapa: null, regiony: [] });
+
+    // Mozaika regionów (jak lib/dane/mozaika.dart i serwer_kafli.dart w telefonie): styl ma jedno
+    // źródło na warstwę z adresem mozaika://<warstwa>/{z}/{x}/{y}, a kafelek bierzemy z regionu,
+    // który go obejmuje (najpierw ten ze środkiem kafelka). Szlaki z kilku regionów łączymy.
+    // Regiony (granice i adresy plików) podaje aplikacja: mapyChodzone.regiony.
+    const ZOOMY = { mapa: [0, 15], szlaki: [8, 14], poziomice: [11, 12], teren: [8, 12] };
+    const archiwa = new Map();
+    const archiwum = (adres) => {
+      if (!archiwa.has(adres)) archiwa.set(adres, new pmtiles.PMTiles(adres));
+      return archiwa.get(adres);
+    };
+    const granicaKafelka = (z, x, y) => {
+      const n = 2 ** z;
+      const lon = (x) => (x / n) * 360 - 180;
+      const lat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+      return [lon(x), lat(y + 1), lon(x + 1), lat(y)];
+    };
+    const nachodzi = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    const zawiera = (b, lon, lat) => lon >= b[0] && lon <= b[2] && lat >= b[1] && lat <= b[3];
+
+    function plikiKafelka(warstwa, z, x, y) {
+      const [zMin, zMax] = ZOOMY[warstwa] ?? [99, 0];
+      if (z < zMin || z > zMax) return [];
+      const b = granicaKafelka(z, x, y);
+      const lon = (b[0] + b[2]) / 2, lat = (b[1] + b[3]) / 2;
+      const k = stan.regiony
+        .filter((r) => r[warstwa] && nachodzi(r.bbox, b))
+        .map((r) => [zawiera(r.bbox, lon, lat) ? 0 : 1, r[warstwa]]);
+      k.sort((a, b) => a[0] - b[0]);
+      return [...new Set(k.map((e) => e[1]))];
+    }
+
+    // --- łączenie kafelków MVT: warstwy o tej samej nazwie w jedną (jak lib/mapa/mvt.dart) ---
+    function* pola(b) {
+      let i = 0;
+      const varint = () => {
+        let w = 0, m = 1;
+        for (;;) {
+          const x = b[i++];
+          w += (x & 0x7f) * m;
+          if (x < 0x80) return w;
+          m *= 128;
+        }
+      };
+      while (i < b.length) {
+        const start = i;
+        const klucz = varint();
+        const numer = Math.floor(klucz / 8), typ = klucz & 7;
+        let liczba = 0, dane = null;
+        if (typ === 0) liczba = varint();
+        else if (typ === 2) { const dl = varint(); dane = b.subarray(i, i + dl); i += dl; }
+        else if (typ === 1) i += 8;
+        else if (typ === 5) i += 4;
+        else throw new Error('protobuf: typ ' + typ);
+        yield { numer, liczba, dane, surowe: b.subarray(start, i) };
+      }
+    }
+    class Pisarz {
+      constructor() { this.b = []; }
+      varint(v) { while (v >= 0x80) { this.b.push((v % 128) | 0x80); v = Math.floor(v / 128); } this.b.push(v); }
+      liczba(n, v) { this.varint(n * 8); this.varint(v); }
+      bajty(n, d) { this.varint(n * 8 + 2); this.varint(d.length); for (const x of d) this.b.push(x); }
+      surowe(d) { for (const x of d) this.b.push(x); }
+      wynik() { return Uint8Array.from(this.b); }
+    }
+    function przesunTagi(cecha, dk, dw) {
+      const p = new Pisarz();
+      for (const pole of pola(cecha)) {
+        if (pole.numer === 2 && pole.dane) {
+          const d = pole.dane, t = new Pisarz();
+          let i = 0, j = 0;
+          while (i < d.length) {
+            let v = 0, m = 1;
+            for (;;) { const x = d[i++]; v += (x & 0x7f) * m; if (x < 0x80) break; m *= 128; }
+            t.varint(v + (j++ % 2 === 0 ? dk : dw));
+          }
+          p.bajty(2, t.wynik());
+        } else p.surowe(pole.surowe);
+      }
+      return p.wynik();
+    }
+    function polaczKafle(kafle) {
+      if (kafle.length === 1) return kafle[0];
+      const warstwy = new Map();
+      for (const kafel of kafle) {
+        for (const pole of pola(kafel)) {
+          if (pole.numer !== 3) continue;
+          const w = { nazwa: '', wersja: 2, extent: 4096, cechy: [], klucze: [], wartosci: [] };
+          for (const p of pola(pole.dane)) {
+            if (p.numer === 1) w.nazwa = new TextDecoder().decode(p.dane);
+            else if (p.numer === 2) w.cechy.push(p.dane);
+            else if (p.numer === 3) w.klucze.push(p.dane);
+            else if (p.numer === 4) w.wartosci.push(p.dane);
+            else if (p.numer === 5) w.extent = p.liczba;
+            else if (p.numer === 15) w.wersja = p.liczba;
+          }
+          const jest = warstwy.get(w.nazwa);
+          if (!jest) { warstwy.set(w.nazwa, w); continue; }
+          const dk = jest.klucze.length, dw = jest.wartosci.length;
+          jest.klucze.push(...w.klucze);
+          jest.wartosci.push(...w.wartosci);
+          for (const c of w.cechy) jest.cechy.push(przesunTagi(c, dk, dw));
+        }
+      }
+      const wyj = new Pisarz();
+      for (const w of warstwy.values()) {
+        const p = new Pisarz();
+        p.liczba(15, w.wersja);
+        p.bajty(1, new TextEncoder().encode(w.nazwa));
+        for (const c of w.cechy) p.bajty(2, c);
+        for (const k of w.klucze) p.bajty(3, k);
+        for (const v of w.wartosci) p.bajty(4, v);
+        p.liczba(5, w.extent);
+        wyj.bajty(3, p.wynik());
+      }
+      return wyj.wynik();
+    }
+
+    maplibregl.addProtocol('mozaika', async (params, abort) => {
+      const m = params.url.match(/^mozaika:\/\/(\w+)\/(\d+)\/(\d+)\/(\d+)/);
+      const [warstwa, z, x, y] = [m[1], +m[2], +m[3], +m[4]];
+      const znalezione = [];
+      for (const adres of plikiKafelka(warstwa, z, x, y)) {
+        let t;
+        try {
+          t = await archiwum(adres).getZxy(z, x, y, abort.signal);
+        } catch (e) {
+          if (abort.signal.aborted) throw e;
+          continue;
+        }
+        if (!t?.data?.byteLength) continue;
+        znalezione.push(new Uint8Array(t.data));
+        if (warstwa !== 'szlaki') break;
+      }
+      if (!znalezione.length) {
+        // brak cieniowania: błąd 404 MapLibre przemilcza (pusty PNG to błąd dekodowania obrazu)
+        if (warstwa === 'teren') throw Object.assign(new Error('Brak kafelka'), { status: 404 });
+        return { data: new Uint8Array(0) };
+      }
+      return { data: polaczKafle(znalezione) };
+    });
     const nadNakladka = (e) =>
       stan.okno || stan.prostokaty.some(([l, t, r, b]) => e.clientX >= l && e.clientX <= r && e.clientY >= t && e.clientY <= b);
 

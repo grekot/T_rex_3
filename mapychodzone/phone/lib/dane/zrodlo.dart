@@ -17,6 +17,9 @@ abstract class ZrodloDanych {
   /// Fragment pliku z paczki (bajty od [od], [dlugosc] sztuk), np. kafelek modelu terenu.
   Future<Uint8List> zakres(String plik, int od, int dlugosc);
 
+  /// Czy plik paczki leży w urządzeniu (pobrany region); w przeglądarce nigdy.
+  bool lokalny(String plik);
+
   /// Adres pliku z paczki do wstawienia w styl mapy (`file:///…` albo `https://…`).
   String adres(String plik);
 
@@ -63,6 +66,9 @@ class ZrodloWww implements ZrodloDanych {
     if (odp.statusCode == 200) return Uint8List.sublistView(odp.bodyBytes, od, od + dlugosc);
     throw Exception('Brak pliku $plik na serwerze (HTTP ${odp.statusCode})');
   }
+
+  @override
+  bool lokalny(String plik) => false;
 
   @override
   String adres(String plik) => _dane.resolve(plik).toString();
