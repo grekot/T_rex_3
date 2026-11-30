@@ -42,7 +42,6 @@ class PanelTrasy extends StatefulWidget {
     required this.onPowrot,
     required this.onUnikajStromych,
     required this.przenoszony,
-    required this.onPunkt,
     required this.onPrzenies,
     required this.onUsun,
     required this.onAnulujPrzenoszenie,
@@ -54,6 +53,7 @@ class PanelTrasy extends StatefulWidget {
     this.onZwin,
     this.podswietlony,
     this.onPodswietl,
+    this.onPokazPunkt,
     this.onKolejnosc,
     this.onProwadz,
     this.onGpx,
@@ -81,8 +81,6 @@ class PanelTrasy extends StatefulWidget {
   /// Indeks punktu czekającego na nowe miejsce (null = żaden).
   final int? przenoszony;
 
-  /// Dotknięcie punktu na liście: menu punktu (rodzaj, przeniesienie, usunięcie).
-  final ValueChanged<int> onPunkt;
   final ValueChanged<int> onPrzenies;
   final ValueChanged<int> onUsun;
   final VoidCallback onAnulujPrzenoszenie;
@@ -99,9 +97,13 @@ class PanelTrasy extends StatefulWidget {
   final bool zwiniety;
   final ValueChanged<bool>? onZwin;
 
-  /// Punkt wskazany kursorem na liście (przeglądarka); [onPodswietl] z null, gdy kursor zszedł z listy.
+  /// Punkt wybrany na liście (kliknięciem): podświetlony na liście i na mapie, mapa się nie przesuwa.
+  /// [onPodswietl] dostaje indeks albo null (drugie kliknięcie w ten sam punkt zdejmuje wybór).
   final int? podswietlony;
   final ValueChanged<int?>? onPodswietl;
+
+  /// Przycisk „pokaż na mapie” w wierszu punktu: podświetla punkt i przesuwa do niego mapę.
+  final ValueChanged<int>? onPokazPunkt;
 
   /// Przeciągnięcie punktu na liście za uchwyt: z miejsca na miejsce (indeks po przeniesieniu).
   final void Function(int z, int na)? onKolejnosc;
@@ -237,10 +239,10 @@ class _PanelTrasyState extends State<PanelTrasy> {
             powrot: w.powrot,
             przenoszony: w.przenoszony == i,
             podswietlony: w.podswietlony == i,
-            onTap: () => w.onPunkt(i),
+            onTap: () => w.onPodswietl?.call(w.podswietlony == i ? null : i),
+            onPokaz: w.onPokazPunkt == null ? null : () => w.onPokazPunkt!(i),
             onPrzenies: () => w.onPrzenies(i),
             onUsun: () => w.onUsun(i),
-            onKursor: w.onPodswietl == null ? null : (nad) => w.onPodswietl!(nad ? i : null),
             przeciaganie: w.onKolejnosc != null,
           ),
         ),
@@ -505,7 +507,7 @@ class _WierszPunktu extends StatelessWidget {
     required this.onTap,
     required this.onPrzenies,
     required this.onUsun,
-    this.onKursor,
+    this.onPokaz,
     this.przeciaganie = false,
   });
 
@@ -514,14 +516,16 @@ class _WierszPunktu extends StatelessWidget {
   final bool powrot;
   final bool przenoszony;
 
-  /// Kursor nad tym wierszem: punkt podświetlony też na mapie.
+  /// Punkt wybrany kliknięciem: podświetlony też na mapie.
   final bool podswietlony;
+
+  /// Kliknięcie wiersza: wybór punktu (albo zdjęcie wyboru).
   final VoidCallback onTap;
   final VoidCallback onPrzenies;
   final VoidCallback onUsun;
 
-  /// Kursor wszedł na wiersz (true) albo z niego zszedł (false).
-  final ValueChanged<bool>? onKursor;
+  /// Pokaż punkt na mapie (przesunięcie mapy do niego).
+  final VoidCallback? onPokaz;
 
   /// Uchwyt ☰ do przeciągania (wiersz w ReorderableListView).
   final bool przeciaganie;
@@ -535,9 +539,8 @@ class _WierszPunktu extends StatelessWidget {
       RodzajPunktu.przystanek => (Icons.flag_outlined, const Color(0xFFD81B60)),
       RodzajPunktu.przez => (Icons.alt_route, kolory.onSurfaceVariant),
     };
-    return MouseRegion(
-      onEnter: onKursor == null ? null : (_) => onKursor!(true),
-      onExit: onKursor == null ? null : (_) => onKursor!(false),
+    return Material(
+      type: MaterialType.transparency,
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -561,6 +564,13 @@ class _WierszPunktu extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (onPokaz != null)
+                IconButton(
+                  icon: const Icon(Icons.center_focus_strong_outlined),
+                  tooltip: 'Pokaż na mapie',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onPokaz,
+                ),
               IconButton(
                 icon: const Icon(Icons.edit_location_alt_outlined),
                 tooltip: 'Postaw w nowym miejscu',

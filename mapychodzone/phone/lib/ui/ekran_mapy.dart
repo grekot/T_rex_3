@@ -738,11 +738,11 @@ class _EkranMapyState extends State<EkranMapy> {
     _dodajPunkt(wybor, x, y, nazwa);
   }
 
-  /// Wskazanie punktu na liście: podświetla go na mapie, a gdy jest poza widokiem (albo pod
-  /// panelem) – przesuwa mapę tak, żeby był widać.
-  Future<void> _podswietl(int? i) async {
-    if (_podswietlony == i) return;
-    _podswietlony = i;
+  /// Wybór punktu na liście: podświetla go na liście i na mapie. Z [przesun] (przycisk „pokaż
+  /// na mapie”), gdy punkt jest poza widokiem albo pod panelem, mapa przesuwa się tak, żeby był widać.
+  Future<void> _podswietl(int? i, {bool przesun = false}) async {
+    if (_podswietlony == i && !przesun) return;
+    if (mounted) setState(() => _podswietlony = i);
     final c = _mapa;
     if (c == null || !_stylGotowy) return;
     final punkt = (i == null || i >= _plan.dlugosc) ? null : _plan.punkty[i];
@@ -764,7 +764,7 @@ class _EkranMapyState extends State<EkranMapy> {
               ],
             },
     );
-    if (punkt == null || !mounted || _podswietlony != i) return;
+    if (punkt == null || !przesun || !mounted || _podswietlony != i) return;
     // w telefonie współrzędne ekranu są w pikselach fizycznych, w przeglądarce w logicznych
     final skala = kIsWeb ? 1.0 : MediaQuery.devicePixelRatioOf(context);
     final naEkranie = await c.toScreenLocation(LatLng(punkt.lat, punkt.lon));
@@ -2129,7 +2129,6 @@ class _EkranMapyState extends State<EkranMapy> {
                           onPowrot: _zmienPowrot,
                           onUnikajStromych: _zmienUnikanieStromych,
                           przenoszony: _przenoszony,
-                          onPunkt: _menuPunktu,
                           onPrzenies: _przenies,
                           onUsun: (i) => _ustawPlan(_plan.usun(i)),
                           onAnulujPrzenoszenie: () => setState(() => _przenoszony = null),
@@ -2148,6 +2147,7 @@ class _EkranMapyState extends State<EkranMapy> {
                           },
                           podswietlony: _podswietlony,
                           onPodswietl: _podswietl,
+                          onPokazPunkt: (i) => _podswietl(i, przesun: true),
                           onProwadz: _rozpocznijNawigacje,
                           onGpx: _eksportGpx,
                           onZdjeciaOffline: kIsWeb ? null : _pobierzZdjeciaTrasy,
