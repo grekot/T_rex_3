@@ -3,7 +3,10 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.11** (29.11.2026): „Prowadź do trasy” w nawigacji po zejściu z trasy (dojście BRouterem, linia
+Stan: **0.0.12** (30.11.2026): zwarty panel trasy (tryb z rozwijanej listy, powrót i unikanie stromych jako
+ikony-przełączniki: jeden wiersz zamiast dwóch), regiony pogrupowane (Polska, Słowacja, Czechy; pole `grupa`
+w katalogu), „Zmień region” z listą w grupach.
+0.0.11 (29.11.2026): „Prowadź do trasy” w nawigacji po zejściu z trasy (dojście BRouterem, linia
 przerywana), szlaki jako kafelki PMTiles (mniejsze paczki, strona czyta tylko widoczny fragment), przełęcze od z13,
 strona przy pierwszej wizycie otwiera Tatry (dane `dane-2026-11-29b`).
 0.0.10: wyszukiwanie szczytów, schronisk i przełęczy (🔍), zdjęcia lotnicze online
