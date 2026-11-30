@@ -104,6 +104,19 @@ class PlanTrasy {
   bool get pusty => punkty.isEmpty;
   int get dlugosc => punkty.length;
 
+  /// Na razie tylko cel (pierwszy punkt postawiony jako cel); następny punkt to start.
+  bool get tylkoCel => punkty.length == 1 && punkty.first.rodzaj == RodzajPunktu.cel;
+
+  /// Plan zaczęty od celu: start dojdzie później ([dodajStart]).
+  factory PlanTrasy.odCelu(double lon, double lat, {String? nazwa}) =>
+      PlanTrasy([PunktPlanu(lon, lat, RodzajPunktu.cel, nazwa: nazwa)]);
+
+  /// Start przed samym celem ([tylkoCel]); w innym planie jak [dodajNaKoncu].
+  PlanTrasy dodajStart(double lon, double lat, {String? nazwa}) {
+    if (!tylkoCel) return dodajNaKoncu(lon, lat, nazwa: nazwa);
+    return PlanTrasy([PunktPlanu(lon, lat, RodzajPunktu.start, nazwa: nazwa), punkty.first]);
+  }
+
   /// Punkty, do których prowadzi nawigacja i na których dzielą się odcinki (bez startu).
   List<int> get indeksyCelow => [
     for (var i = 1; i < punkty.length; i++)
@@ -124,6 +137,8 @@ class PlanTrasy {
   /// dotychczasowy cel staje się przystankiem.
   PlanTrasy dodajNaKoncu(double lon, double lat, {String? nazwa}) {
     if (punkty.isEmpty) return PlanTrasy([PunktPlanu(lon, lat, RodzajPunktu.start, nazwa: nazwa)]);
+    // sam cel: nowy punkt na końcu jest nowym celem, a dotychczasowy cel – startem
+    if (tylkoCel) return PlanTrasy([punkty.first.jako(RodzajPunktu.start), PunktPlanu(lon, lat, RodzajPunktu.cel, nazwa: nazwa)]);
     final nowe = [...punkty];
     if (nowe.length >= 2) nowe[nowe.length - 1] = nowe.last.jako(RodzajPunktu.przystanek);
     nowe.add(PunktPlanu(lon, lat, RodzajPunktu.cel, nazwa: nazwa));

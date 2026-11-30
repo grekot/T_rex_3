@@ -359,7 +359,11 @@ class _PanelTrasyState extends State<PanelTrasy> {
                       )
                     else if (plan.dlugosc == 1 && !w.liczy)
                       Text(
-                        kIsWeb
+                        plan.tylkoCel
+                            ? (kIsWeb
+                                  ? 'Cel ustawiony. Kliknij prawym przyciskiem w miejscu startu.'
+                                  : 'Cel ustawiony. $gestDodawania na mapie w miejscu startu.')
+                            : kIsWeb
                             ? 'Start ustawiony. Kliknij prawym przyciskiem w miejscu celu.'
                             : 'Start ustawiony. $gestDodawania na mapie w miejscu celu.',
                         style: teksty.bodyMedium,

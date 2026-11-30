@@ -21,6 +21,24 @@ Trasa trasaProsta(int n) {
 
 void main() {
   group('PlanTrasy', () {
+    test('pierwszy punkt jako cel: następny punkt to start przed nim', () {
+      final cel = PlanTrasy.odCelu(20.0, 49.2, nazwa: 'Schronisko');
+      expect(cel.tylkoCel, isTrue);
+      expect(cel.punkty.single.rodzaj, RodzajPunktu.cel);
+      final p = cel.dodajStart(19.9, 49.3);
+      expect(p.tylkoCel, isFalse);
+      expect([for (final q in p.punkty) q.rodzaj], [RodzajPunktu.start, RodzajPunktu.cel]);
+      expect(p.punkty.last.nazwa, 'Schronisko');
+      expect(p.punkty.first.lon, 19.9);
+      // dodanie „na końcu” do samego celu: dawny cel startem, nowy punkt celem
+      final q = cel.dodajNaKoncu(20.1, 49.25);
+      expect([for (final x in q.punkty) x.rodzaj], [RodzajPunktu.start, RodzajPunktu.cel]);
+      expect(q.punkty.first.nazwa, 'Schronisko');
+      // zwykły start: dodajStart działa jak dodajNaKoncu
+      expect(const PlanTrasy().dodajStart(19.9, 49.3).punkty.single.rodzaj, RodzajPunktu.start);
+      expect(cel.cofnij().pusty, isTrue);
+    });
+
     test('start, cel, a kolejny punkt przedłuża trasę (stary cel = przystanek)', () {
       var plan = const PlanTrasy().dodajNaKoncu(20.0, 49.5);
       expect(plan.punkty.single.rodzaj, RodzajPunktu.start);

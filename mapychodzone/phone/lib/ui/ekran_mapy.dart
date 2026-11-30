@@ -637,7 +637,9 @@ class _EkranMapyState extends State<EkranMapy> {
     _ustawPlan(switch (wybor) {
       'przez' => _plan.wstaw(x, y, RodzajPunktu.przez, nazwa: nazwa),
       'przystanek' => _plan.wstaw(x, y, RodzajPunktu.przystanek, nazwa: nazwa),
-      'nowyStart' => _plan.przesun(0, x, y, nazwa: nazwa),
+      'nowyStart' || 'nowyCel' => _plan.przesun(0, x, y, nazwa: nazwa),
+      'start' => _plan.dodajStart(x, y, nazwa: nazwa),
+      'celPierwszy' => PlanTrasy.odCelu(x, y, nazwa: nazwa),
       _ => _plan.dodajNaKoncu(x, y, nazwa: nazwa),
     });
   }
@@ -703,8 +705,15 @@ class _EkranMapyState extends State<EkranMapy> {
     await _pokazKandydata((x, y));
     if (!mounted) return;
     final opcje = <(String, IconData, String)>[
-      if (_plan.pusty) ('cel', Icons.trip_origin, 'Start trasy'),
-      if (_plan.dlugosc == 1) ...[
+      // pierwszy punkt: start albo cel (np. cel wybrany na mapie, start dopiero potem)
+      if (_plan.pusty) ...[
+        ('start', Icons.trip_origin, 'Start trasy'),
+        ('celPierwszy', Icons.place_outlined, 'Cel trasy'),
+      ],
+      if (_plan.tylkoCel) ...[
+        ('start', Icons.trip_origin, 'Start trasy'),
+        ('nowyCel', Icons.place_outlined, 'Przenieś cel tutaj'),
+      ] else if (_plan.dlugosc == 1) ...[
         ('cel', Icons.place_outlined, 'Cel trasy'),
         ('nowyStart', Icons.trip_origin, 'Przenieś start tutaj'),
       ],
