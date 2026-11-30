@@ -76,26 +76,35 @@ class SerwerKafli {
   /// Z sieci każdy plik to 2–3 zapytania (katalogi archiwum, kafelek), więc regiony czytamy naraz,
   /// nie po kolei: szlaki ze wszystkich, inne warstwy najpierw z pierwszego (zwykle ma kafelek),
   /// a dopiero gdy go nie ma – z pozostałych równocześnie.
-  Future<Uint8List?> kafelek(Mozaika m, Warstwa w, int z, int x, int y) async {
-    final pliki = m.plikiKafelka(w, z, x, y, online: _siecDostepna);
+  ///
+  /// Najpierw mapa trasy offline (pas wokół pobranych tras). Z [bladSieci] (pobieranie tego pasa)
+  /// brak internetu kończy się wyjątkiem [BrakSieci], a nie pustym kafelkiem.
+  Future<Uint8List?> kafelek(Mozaika m, Warstwa w, int z, int x, int y, {bool bladSieci = false}) async {
+    if (!bladSieci) {
+      if (_dane.trasyOffline.kafelek(w, z, x, y) case final zPasa?) return zPasa.isEmpty ? null : zPasa;
+    }
+    final pliki = m.plikiKafelka(w, z, x, y, online: bladSieci || _siecDostepna);
     if (pliki.isEmpty) return null;
     if (w.laczona) {
-      final wszystkie = [for (final d in await Future.wait(pliki.map((p) => _czytaj(m, p, z, x, y)))) ?d];
+      final wszystkie = [
+        for (final d in await Future.wait(pliki.map((p) => _czytaj(m, p, z, x, y, bladSieci: bladSieci)))) ?d,
+      ];
       return wszystkie.isEmpty ? null : polaczKafleMvt(wszystkie);
     }
-    final pierwszy = await _czytaj(m, pliki.first, z, x, y);
+    final pierwszy = await _czytaj(m, pliki.first, z, x, y, bladSieci: bladSieci);
     if (pierwszy != null) return pierwszy;
-    final reszta = await Future.wait(pliki.skip(1).map((p) => _czytaj(m, p, z, x, y)));
+    final reszta = await Future.wait(pliki.skip(1).map((p) => _czytaj(m, p, z, x, y, bladSieci: bladSieci)));
     return reszta.nonNulls.firstOrNull;
   }
 
   /// Kafelek z jednego pliku; null, gdy go tam nie ma albo nie da się przeczytać.
-  Future<Uint8List?> _czytaj(Mozaika m, String plik, int z, int x, int y) async {
+  Future<Uint8List?> _czytaj(Mozaika m, String plik, int z, int x, int y, {bool bladSieci = false}) async {
     try {
       final dane = await _archiwum(plik, lokalny: m.lokalny(plik)).kafelek(z, x, y);
       return dane == null || dane.isEmpty ? null : dane;
     } on BrakSieci {
       _bezSieciDo = DateTime.now().add(const Duration(seconds: 20));
+      if (bladSieci) rethrow;
       return null;
     } on Object {
       return null; // uszkodzony albo niepełny plik

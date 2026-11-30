@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../trasa/brouter.dart';
 import 'katalog.dart';
+import 'mapa_trasy_offline.dart';
 import 'zrodlo.dart';
 
 /// Pliki aplikacji w prywatnym katalogu telefonu:
@@ -60,14 +61,19 @@ class Magazyn implements ZrodloDanych {
 
   final http.Client _klient = http.Client();
 
+  /// Mapa pobrana tylko wzdłuż tras (kafelki i punkty), bez całych regionów.
+  late final MapaTrasyOffline trasyOffline = MapaTrasyOffline(katalog);
+
   /// Plik paczki leży w telefonie.
   @override
   bool lokalny(String plik) => File(plikMapy(plik)).existsSync();
 
-  /// Treść pliku: z telefonu, a gdy go nie ma – z serwera.
+  /// Treść pliku: z pobranego regionu, z mapy trasy offline, a gdy go nie ma – z serwera.
   @override
   Future<String> tekst(String plik) async {
     if (lokalny(plik)) return File(plikMapy(plik)).readAsString();
+    final zTrasy = trasyOffline.plikDanych(plik);
+    if (zTrasy.existsSync()) return zTrasy.readAsString();
     return utf8.decode(await _zSieci(plik));
   }
 

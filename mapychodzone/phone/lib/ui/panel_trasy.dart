@@ -58,6 +58,7 @@ class PanelTrasy extends StatefulWidget {
     this.onProwadz,
     this.onGpx,
     this.onZdjeciaOffline,
+    this.onMapaOffline,
     this.onProfil,
     this.boczny = false,
   });
@@ -116,6 +117,9 @@ class PanelTrasy extends StatefulWidget {
 
   /// Pobranie zdjęć lotniczych wzdłuż trasy do telefonu (tylko telefon).
   final VoidCallback? onZdjeciaOffline;
+
+  /// Pobranie mapy (kafelki, szlaki, cieniowanie, punkty) w pasie wzdłuż trasy (tylko telefon).
+  final VoidCallback? onMapaOffline;
 
   /// Miejsce wskazane na profilu wysokości (metry od startu; null = puszczone): mapa pokazuje je na trasie.
   final ValueChanged<double?>? onProfil;
@@ -277,12 +281,16 @@ class _PanelTrasyState extends State<PanelTrasy> {
                   Expanded(
                     child: Text(_tytul, style: teksty.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-                  if (w.onGpx != null || w.onZdjeciaOffline != null)
+                  if (w.onGpx != null || w.onZdjeciaOffline != null || w.onMapaOffline != null)
                     PopupMenuButton<String>(
-                      tooltip: 'Więcej: plik GPX, zdjęcia offline',
+                      tooltip: 'Więcej: plik GPX, mapa i zdjęcia offline',
                       enabled: t != null && !w.liczy && w.blad == null,
                       icon: const Icon(Icons.more_vert),
-                      onSelected: (wybor) => wybor == 'gpx' ? w.onGpx?.call() : w.onZdjeciaOffline?.call(),
+                      onSelected: (wybor) => switch (wybor) {
+                        'gpx' => w.onGpx?.call(),
+                        'mapa' => w.onMapaOffline?.call(),
+                        _ => w.onZdjeciaOffline?.call(),
+                      },
                       itemBuilder: (_) => [
                         if (w.onGpx != null)
                           PopupMenuItem(
@@ -291,6 +299,15 @@ class _PanelTrasyState extends State<PanelTrasy> {
                               leading: const Icon(Icons.ios_share),
                               title: const Text('Plik GPX'),
                               subtitle: Text(kIsWeb ? 'Pobierz plik trasy' : 'Np. na zegarek przez Zepp'),
+                            ),
+                          ),
+                        if (w.onMapaOffline != null)
+                          const PopupMenuItem(
+                            value: 'mapa',
+                            child: ListTile(
+                              leading: Icon(Icons.download_for_offline_outlined),
+                              title: Text('Mapa offline wzdłuż trasy'),
+                              subtitle: Text('Pas ok. 500 m: mapa, szlaki, cieniowanie, bez pobierania regionu'),
                             ),
                           ),
                         if (w.onZdjeciaOffline != null)

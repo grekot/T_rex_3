@@ -9,6 +9,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../dane/katalog.dart';
 import '../dane/magazyn.dart';
+import '../dane/mapa_trasy_offline.dart';
 import '../dane/mozaika.dart';
 import '../dane/serwer_kafli.dart';
 import '../dane/zrodlo.dart';
@@ -1525,6 +1526,154 @@ class _EkranMapyState extends State<EkranMapy> {
     }
   }
 
+  /// Mapa offline w pasie wzdłuż trasy: kafelki wszystkich warstw (z pobranego regionu albo z sieci)
+  /// i punkty regionów, przez które trasa biegnie. Potem mapa w tym pasie działa bez internetu.
+  Future<void> _pobierzMapeTrasy() async {
+    final t = _trasa, m = widget.dane;
+    if (t == null || m is! Magazyn) return;
+    final offline = m.trasyOffline;
+    final punkty = [for (final p in t.punkty) (p.lon, p.lat)];
+    final kafle = offline.kafle(punkty);
+    final brak = offline.brakujace(kafle);
+    if (!mounted) return;
+    final mb = (MapaTrasyOffline.szacowanyRozmiar(brak) / 1e6).toStringAsFixed(1).replaceAll('.', ',');
+    if (brak.isNotEmpty) {
+      final tak = await _okno(
+        () => showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Mapa offline wzdłuż trasy'),
+            content: Text(
+              'Pobrać mapę, szlaki, poziomice i cieniowanie w pasie ok. 500 m z każdej strony trasy? '
+              'Na trasie mapa będzie działać bez internetu, także poza pobranymi regionami.\n\n'
+              '${brak.length} kafelków, ok. $mb MB'
+              '${brak.length < kafle.length ? ' (${kafle.length - brak.length} już jest w telefonie)' : ''}.\n\n'
+              'Bez internetu trasę da się prowadzić, ale nie przeliczyć (to wymaga pobranego regionu).',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Pobierz')),
+            ],
+          ),
+        ),
+      );
+      if (tak != true || !mounted) return;
+    }
+    // punkty (nazwy szczytów i schronisk) regionów wzdłuż trasy
+    var s = t.punkty.first.lat, n = s, w = t.punkty.first.lon, e = w;
+    for (final p in t.punkty) {
+      s = min(s, p.lat);
+      n = max(n, p.lat);
+      w = min(w, p.lon);
+      e = max(e, p.lon);
+    }
+    for (final r in _mozaika.regionyW([w, s, e, n])) {
+      final p = r.punkty;
+      if (p == null || m.lokalny(p.plik) || offline.plikDanych(p.plik).existsSync()) continue;
+      try {
+        await offline.zapiszDane(p.plik, await m.tekst(p.plik));
+      } on Object {
+        // bez punktów tego regionu offline – mapa i tak działa
+      }
+    }
+    if (brak.isEmpty) {
+      if (mounted) _komunikat('Mapa tej trasy jest już w telefonie (${kafle.length} kafelków).');
+      return;
+    }
+    final serwer = await SerwerKafli.uruchom(m);
+    var anuluj = false;
+    PostepZdjec? ostatni;
+    Object? blad;
+    final postep = ValueNotifier<PostepZdjec?>(null);
+    final koniec = Completer<void>();
+    final sub = offline
+        .pobierz(
+          brak,
+          zrodlo: (w, z, x, y) => serwer.kafelek(_mozaika, w, z, x, y, bladSieci: true),
+          anulowano: () => anuluj,
+        )
+        .listen((p) => postep.value = ostatni = p, onError: (Object e) => blad = e, onDone: koniec.complete);
+    if (!mounted) return;
+    final okno = _okno(
+      () => showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Pobieram mapę trasy'),
+          content: ValueListenableBuilder<PostepZdjec?>(
+            valueListenable: postep,
+            builder: (_, p, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(value: p == null ? null : p.gotowe / p.wszystkie),
+                const SizedBox(height: 8),
+                Text(
+                  p == null
+                      ? 'Zaczynam…'
+                      : '${p.gotowe} z ${p.wszystkie} kafelków · ${(p.bajty / 1e6).toStringAsFixed(1).replaceAll('.', ',')} MB',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                anuluj = true;
+                Navigator.pop(ctx);
+              },
+              child: const Text('Przerwij'),
+            ),
+          ],
+        ),
+      ),
+    );
+    await koniec.future;
+    await sub.cancel();
+    if (!anuluj && mounted) Navigator.of(context).pop();
+    await okno;
+    postep.dispose();
+    if (!mounted) return;
+    final p = ostatni;
+    if (blad != null) {
+      _komunikat('Pobieranie przerwane: $blad. Pobrane kafelki zostają, można dokończyć później.');
+    } else if (p != null) {
+      final mbPobrane = (p.bajty / 1e6).toStringAsFixed(1).replaceAll('.', ',');
+      _komunikat(
+        '${anuluj ? 'Przerwano' : 'Gotowe'}: mapa trasy w telefonie ($mbPobrane MB).'
+        '${p.brak > 0 ? ' Bez internetu nie pobrało się ${p.brak} kafelków – spróbuj ponownie.' : ''}',
+      );
+    }
+  }
+
+  Future<void> _usunMapyTras() async {
+    final m = widget.dane;
+    if (m is! Magazyn) return;
+    final (pliki, bajty) = await m.trasyOffline.zajete();
+    if (!mounted) return;
+    if (pliki == 0) {
+      _komunikat('W telefonie nie ma map tras offline.');
+      return;
+    }
+    final mb = (bajty / 1e6).toStringAsFixed(1).replaceAll('.', ',');
+    final tak = await _okno(
+      () => showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Usunąć mapy tras offline?'),
+          content: Text('$pliki plików, $mb MB. Pobrane regiony zostają, mapa z internetu dalej działa.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Usuń')),
+          ],
+        ),
+      ),
+    );
+    if (tak != true) return;
+    await m.trasyOffline.usunWszystkie();
+    if (mounted) _komunikat('Usunięto mapy tras offline ($mb MB).');
+  }
+
   Future<void> _usunZdjeciaOffline() async {
     final z = await _zdjeciaOffline;
     final (pliki, bajty) = await z.zajete();
@@ -1937,6 +2086,15 @@ class _EkranMapyState extends State<EkranMapy> {
                   },
                 ),
                 ListTile(
+                  leading: const Icon(Icons.download_for_offline_outlined),
+                  title: const Text('Mapy tras offline'),
+                  subtitle: const Text('Rozmiar i usuwanie (pobiera się je w menu ⋮ trasy)'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _usunMapyTras();
+                  },
+                ),
+                ListTile(
                   leading: const Icon(Icons.satellite_alt),
                   title: const Text('Zdjęcia lotnicze offline'),
                   subtitle: const Text('Rozmiar i usuwanie (pobiera się je w menu ⋮ trasy)'),
@@ -2193,6 +2351,7 @@ class _EkranMapyState extends State<EkranMapy> {
                           onProwadz: _rozpocznijNawigacje,
                           onGpx: _eksportGpx,
                           onZdjeciaOffline: kIsWeb ? null : _pobierzZdjeciaTrasy,
+                          onMapaOffline: kIsWeb ? null : _pobierzMapeTrasy,
                           onProfil: _wskazNaTrasie,
                         ),
                       ),
