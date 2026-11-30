@@ -192,8 +192,14 @@ class _EkranMapyState extends State<EkranMapy> {
 
   Future<MagazynWedrowek> get _magazynWedrowek async => _wedrowki ??= MagazynWedrowek(await Urzadzenie.katalog());
 
+  /// Konto wczytuje się w tle (main.dart): po nim pokazujemy „Zapisz” i logowanie.
+  void _kontoGotowe() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    Konto.gotowe.removeListener(_kontoGotowe);
     _subPozycji?.cancel();
     _zegarSymulacji?.cancel();
     if (_nawiguje) Urzadzenie.ekranWlaczony(false);
@@ -208,6 +214,7 @@ class _EkranMapyState extends State<EkranMapy> {
       _dopasujKamere = true;
     }
     _wczytajStyl();
+    Konto.gotowe.addListener(_kontoGotowe);
     // w przeglądarce pytanie o lokalizację dopiero po dotknięciu „moja pozycja”
     if (!kIsWeb) _zapytajOLokalizacje();
     // usługa mogła nagrywać, gdy aplikacja była zamknięta: wracamy do nagrania

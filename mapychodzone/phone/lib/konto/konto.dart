@@ -20,9 +20,21 @@ class Konto {
   /// Czy w tej wersji da się zalogować (jest konfiguracja Firebase i się wczytała).
   static bool get dostepne => _dostepne;
 
+  /// Koniec [inicjuj] (udany albo nie): mapa startuje bez czekania na Firebase, a przycisk
+  /// „Zapisz” i logowanie pojawiają się, gdy konto jest gotowe.
+  static final ValueNotifier<bool> gotowe = ValueNotifier(false);
+
   static const _emulator = String.fromEnvironment('EMULATOR');
 
   static Future<void> inicjuj() async {
+    try {
+      await _inicjuj();
+    } finally {
+      gotowe.value = true;
+    }
+  }
+
+  static Future<void> _inicjuj() async {
     try {
       if (_emulator.isNotEmpty) {
         await Firebase.initializeApp(

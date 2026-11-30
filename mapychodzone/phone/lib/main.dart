@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -9,8 +11,10 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // przeglądarka: web/index.html sam ładuje MapLibre GL JS i rejestruje protokół pmtiles://
   if (kIsWeb) MapLibreMap.webLibrarySource = const MapLibreJsSource.preloaded();
-  // konto do zapisywania tras (dobrowolne; bez konfiguracji albo bez sieci mapa działa bez niego)
-  await Konto.inicjuj();
+  // konto do zapisywania tras (dobrowolne; bez konfiguracji albo bez sieci mapa działa bez niego).
+  // Bez czekania: w przeglądarce Firebase ściąga biblioteki z sieci (do kilkunastu sekund), a mapa
+  // nie potrzebuje konta – „Zapisz” i logowanie pojawią się, gdy będzie gotowe (Konto.gotowe).
+  unawaited(Konto.inicjuj());
   runApp(const MapyChodzone());
 }
 

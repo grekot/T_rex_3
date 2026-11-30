@@ -14,8 +14,13 @@
     Strona ładuje je sama (MapLibreJsSource.preloaded w main.dart), żeby przed utworzeniem mapy
     zarejestrować protokół pmtiles://: mapa czyta paczkę regionu kawałkami (nagłówek Range).
   -->
+  <!-- szybszy start: połączenia z serwerami bibliotek od razu, MapLibre pobierany równolegle z resztą -->
+  <link rel="preconnect" href="https://unpkg.com" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="modulepreload" href="https://unpkg.com/maplibre-gl@6.4.1/dist/maplibre-gl.mjs">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.4.1/dist/maplibre-gl.css">
-  <script src="https://unpkg.com/pmtiles@4.3.0/dist/pmtiles.js"></script>
+  <!-- defer: nie wstrzymuje wczytywania strony; wykona się przed skryptem modułu niżej (kolejność dokumentu) -->
+  <script src="https://unpkg.com/pmtiles@4.3.0/dist/pmtiles.js" defer></script>
   <!--
     Mysz na mapie (jak w programach do map na komputerze):
     - kursor to zwykła strzałka,
