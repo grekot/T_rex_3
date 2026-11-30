@@ -39,6 +39,13 @@ class _ProfilWysokosciState extends State<ProfilWysokosci> {
     widget.onWskazanie?.call(m);
   }
 
+  // profil znika (zmiana układu, koniec trasy), gdy coś wskazywał: kółko na mapie też znika
+  @override
+  void dispose() {
+    if (_wskazane != null) widget.onWskazanie?.call(null);
+    super.dispose();
+  }
+
   void _pusc() {
     if (_wskazane == null) return;
     setState(() => _wskazane = null);

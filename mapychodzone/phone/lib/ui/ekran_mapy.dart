@@ -57,14 +57,7 @@ const _pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features':
 /// opcjonalnie omijając strome podejścia.
 /// Po zalogowaniu trasę można zapisać na koncie i otworzyć w telefonie albo w przeglądarce („Moje trasy”).
 class EkranMapy extends StatefulWidget {
-  const EkranMapy({
-    super.key,
-    required this.dane,
-    required this.katalog,
-    this.naStart,
-    this.otworz,
-    this.pokaz,
-  });
+  const EkranMapy({super.key, required this.dane, required this.katalog, this.naStart, this.otworz, this.pokaz});
 
   final ZrodloDanych dane;
   final Katalog katalog;
@@ -134,6 +127,12 @@ class _EkranMapyState extends State<EkranMapy> {
   int? _podswietlony;
 
   final _kluczPanelu = GlobalKey();
+  final _kluczProfilu = GlobalKey();
+
+  /// Szerokie okno (komputer, tablet poziomo): panel trasy po prawej, profil wysokości na dole.
+  static const _szerokoscPanelu = 380.0;
+  bool get _szeroki => MediaQuery.sizeOf(context).width >= 900;
+  bool get _panelBoczny => _szeroki && !_plan.pusty && !(_nawiguje && _trasa != null);
   final _kluczMenu = GlobalKey();
   final _kluczPozycji = GlobalKey();
   final _kluczPodpowiedzi = GlobalKey();
@@ -265,7 +264,8 @@ class _EkranMapyState extends State<EkranMapy> {
     final p = _mapa?.cameraPosition;
     if (p == null) return;
     _srodek = p.target;
-    final zapis = '${p.target.latitude.toStringAsFixed(5)},${p.target.longitude.toStringAsFixed(5)},'
+    final zapis =
+        '${p.target.latitude.toStringAsFixed(5)},${p.target.longitude.toStringAsFixed(5)},'
         '${p.zoom.toStringAsFixed(2)}';
     if (widget.dane case final Magazyn m) {
       m.zapiszKamere(zapis);
@@ -363,12 +363,7 @@ class _EkranMapyState extends State<EkranMapy> {
     await c.addLineLayer(
       'do-trasy',
       'do-trasy-linia',
-      const LineLayerProperties(
-        lineColor: '#ff6f00',
-        lineWidth: 4,
-        lineDasharray: [1.5, 1.2],
-        lineJoin: 'round',
-      ),
+      const LineLayerProperties(lineColor: '#ff6f00', lineWidth: 4, lineDasharray: [1.5, 1.2], lineJoin: 'round'),
       enableInteraction: false,
     );
     await c.addGeoJsonSource('punkt-podswietlony', _pustyGeojson);
@@ -590,7 +585,15 @@ class _EkranMapyState extends State<EkranMapy> {
   void _odswiezNakladki() {
     if (!kIsWeb || !mounted) return;
     final prostokaty = [
-      for (final k in [_kluczPanelu, _kluczMenu, _kluczSzukania, _kluczPozycji, _kluczWarstw, _kluczPodpowiedzi])
+      for (final k in [
+        _kluczPanelu,
+        _kluczProfilu,
+        _kluczMenu,
+        _kluczSzukania,
+        _kluczPozycji,
+        _kluczWarstw,
+        _kluczPodpowiedzi,
+      ])
         ?_prostokat(k),
     ];
     final okno = _otwarteOkna > 0;
@@ -767,14 +770,17 @@ class _EkranMapyState extends State<EkranMapy> {
     final naEkranie = await c.toScreenLocation(LatLng(punkt.lat, punkt.lon));
     if (!mounted || _podswietlony != i) return;
     final rozmiar = MediaQuery.sizeOf(context);
-    final panel = _kluczPanelu.currentContext?.findRenderObject();
+    // widoczna część mapy: nad panelem (wąskie okno) albo na lewo od panelu i nad profilem (szerokie)
+    final boczny = _panelBoczny;
+    final panel = (boczny ? _kluczProfilu : _kluczPanelu).currentContext?.findRenderObject();
     final gora = 72.0;
     final dol = rozmiar.height - (panel is RenderBox && panel.hasSize ? panel.size.height : 0) - 8;
+    final prawo = rozmiar.width - (boczny ? _szerokoscPanelu : 0);
     const margines = 40.0;
     final x = naEkranie.x / skala, y = naEkranie.y / skala;
-    if (x >= margines && x <= rozmiar.width - margines && y >= gora && y <= dol - margines) return;
-    // przesunięcie: punkt na środek widocznej części mapy (nad panelem)
-    final dx = x - rozmiar.width / 2, dy = y - (gora + dol) / 2;
+    if (x >= margines && x <= prawo - margines && y >= gora && y <= dol - margines) return;
+    // przesunięcie: punkt na środek widocznej części mapy
+    final dx = x - prawo / 2, dy = y - (gora + dol) / 2;
     final srodek = await c.toLatLng(Point((rozmiar.width / 2 + dx) * skala, (rozmiar.height / 2 + dy) * skala));
     if (!mounted || _podswietlony != i) return;
     await c.animateCamera(CameraUpdate.newLatLng(srodek), duration: const Duration(milliseconds: 300));
@@ -1671,7 +1677,8 @@ class _EkranMapyState extends State<EkranMapy> {
     }
   }
 
-  static const _pozaMapa = 'Trasa na przełaj działa tylko w regionach map (góry Polski, Słowacji i Czech), '
+  static const _pozaMapa =
+      'Trasa na przełaj działa tylko w regionach map (góry Polski, Słowacji i Czech), '
       'bo tam jest model terenu. Wybierz inny sposób wyznaczania trasy.';
 
   // ---- konto i zapisane trasy ----
@@ -1799,14 +1806,15 @@ class _EkranMapyState extends State<EkranMapy> {
       w = min(w, p.lon);
       e = max(e, p.lon);
     }
-    // panel trasy zajmuje do połowy ekranu od dołu
-    final dol = MediaQuery.sizeOf(context).height * 0.5 + 16;
+    // panel trasy zajmuje do połowy ekranu od dołu; w szerokim oknie prawą kolumnę i pasek profilu na dole
+    final boczny = _panelBoczny;
+    final dol = boczny ? 170.0 : MediaQuery.sizeOf(context).height * 0.5 + 16;
     await c.animateCamera(
       CameraUpdate.newLatLngBounds(
         LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e)),
         left: 40,
         top: 72,
-        right: 40,
+        right: boczny ? _szerokoscPanelu + 40 : 40,
         bottom: dol,
       ),
     );
@@ -1986,7 +1994,8 @@ class _EkranMapyState extends State<EkranMapy> {
                 child: Align(
                   alignment: Alignment.topRight,
                   child: Padding(
-                    padding: const EdgeInsets.all(12),
+                    // w szerokim oknie przyciski na lewo od panelu trasy
+                    padding: EdgeInsets.fromLTRB(12, 12, _panelBoczny ? _szerokoscPanelu + 12 : 12, 12),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -2084,53 +2093,71 @@ class _EkranMapyState extends State<EkranMapy> {
                     ),
                   ),
                 )
-              else if (!_plan.pusty)
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: SafeArea(
-                    // przeglądarka: kliknięcia w panel nie mogą trafiać do mapy pod nim
-                    child: _nakladka(
-                      _kluczPanelu,
-                      PanelTrasy(
-                        plan: _plan,
-                        trasa: _trasa,
-                        odcinki: _odcinki,
-                        tryb: _tryb,
-                        powrot: _powrot,
-                        unikajStromych: _unikajStromych,
-                        liczy: _liczy,
-                        blad: _bladTrasy,
-                        onTryb: _zmienTryb,
-                        onPowrot: _zmienPowrot,
-                        onUnikajStromych: _zmienUnikanieStromych,
-                        przenoszony: _przenoszony,
-                        onPunkt: _menuPunktu,
-                        onPrzenies: _przenies,
-                        onUsun: (i) => _ustawPlan(_plan.usun(i)),
-                        onAnulujPrzenoszenie: () => setState(() => _przenoszony = null),
-                        onKolejnosc: (z, na) {
-                          _podswietl(null);
-                          _ustawPlan(_plan.zmienKolejnosc(z, na));
-                        },
-                        onCofnij: () => _ustawPlan(_plan.cofnij()),
-                        onWyczysc: _wyczysc,
-                        nazwaZapisanej: _zapisana?.nazwa,
-                        onZapisz: Konto.dostepne ? _zapisz : null,
-                        zwiniety: _panelZwiniety,
-                        onZwin: (z) {
-                          setState(() => _panelZwiniety = z);
-                          _podswietl(null);
-                        },
-                        podswietlony: _podswietlony,
-                        onPodswietl: _podswietl,
-                        onProwadz: _rozpocznijNawigacje,
-                        onGpx: _eksportGpx,
-                        onZdjeciaOffline: kIsWeb ? null : _pobierzZdjeciaTrasy,
-                        onProfil: _wskazNaTrasie,
+              else if (!_plan.pusty) ...[
+                if (_panelBoczny && !_panelZwiniety && _trasa != null)
+                  Positioned(
+                    left: 0,
+                    right: _szerokoscPanelu,
+                    bottom: 0,
+                    child: SafeArea(
+                      child: _nakladka(_kluczProfilu, PasekProfilu(trasa: _trasa!, onWskazanie: _wskazNaTrasie)),
+                    ),
+                  ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  left: _panelBoczny ? null : 0,
+                  width: _panelBoczny ? _szerokoscPanelu : null,
+                  child: Align(
+                    alignment: _panelBoczny ? Alignment.topCenter : Alignment.bottomCenter,
+                    child: SafeArea(
+                      // przeglądarka: kliknięcia w panel nie mogą trafiać do mapy pod nim
+                      child: _nakladka(
+                        _kluczPanelu,
+                        PanelTrasy(
+                          boczny: _panelBoczny,
+                          plan: _plan,
+                          trasa: _trasa,
+                          odcinki: _odcinki,
+                          tryb: _tryb,
+                          powrot: _powrot,
+                          unikajStromych: _unikajStromych,
+                          liczy: _liczy,
+                          blad: _bladTrasy,
+                          onTryb: _zmienTryb,
+                          onPowrot: _zmienPowrot,
+                          onUnikajStromych: _zmienUnikanieStromych,
+                          przenoszony: _przenoszony,
+                          onPunkt: _menuPunktu,
+                          onPrzenies: _przenies,
+                          onUsun: (i) => _ustawPlan(_plan.usun(i)),
+                          onAnulujPrzenoszenie: () => setState(() => _przenoszony = null),
+                          onKolejnosc: (z, na) {
+                            _podswietl(null);
+                            _ustawPlan(_plan.zmienKolejnosc(z, na));
+                          },
+                          onCofnij: () => _ustawPlan(_plan.cofnij()),
+                          onWyczysc: _wyczysc,
+                          nazwaZapisanej: _zapisana?.nazwa,
+                          onZapisz: Konto.dostepne ? _zapisz : null,
+                          zwiniety: _panelZwiniety,
+                          onZwin: (z) {
+                            setState(() => _panelZwiniety = z);
+                            _podswietl(null);
+                          },
+                          podswietlony: _podswietlony,
+                          onPodswietl: _podswietl,
+                          onProwadz: _rozpocznijNawigacje,
+                          onGpx: _eksportGpx,
+                          onZdjeciaOffline: kIsWeb ? null : _pobierzZdjeciaTrasy,
+                          onProfil: _wskazNaTrasie,
+                        ),
                       ),
                     ),
                   ),
                 ),
+              ],
             ],
           );
         },

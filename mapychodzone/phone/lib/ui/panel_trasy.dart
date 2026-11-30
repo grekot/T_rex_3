@@ -59,6 +59,7 @@ class PanelTrasy extends StatefulWidget {
     this.onGpx,
     this.onZdjeciaOffline,
     this.onProfil,
+    this.boczny = false,
   });
 
   final PlanTrasy plan;
@@ -116,6 +117,10 @@ class PanelTrasy extends StatefulWidget {
 
   /// Miejsce wskazane na profilu wysokości (metry od startu; null = puszczone): mapa pokazuje je na trasie.
   final ValueChanged<double?>? onProfil;
+
+  /// Szerokie okno: panel jako kolumna po prawej, na całą wysokość, bez liczb i profilu
+  /// (te są w [PasekProfilu] na dole mapy) – więcej miejsca na odcinki i listę punktów.
+  final bool boczny;
 
   @override
   State<PanelTrasy> createState() => _PanelTrasyState();
@@ -253,13 +258,13 @@ class _PanelTrasyState extends State<PanelTrasy> {
     ];
 
     return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.55),
+      constraints: BoxConstraints(maxHeight: w.boczny ? double.infinity : MediaQuery.sizeOf(context).height * 0.55),
       child: Card(
-        margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        margin: w.boczny ? const EdgeInsets.fromLTRB(0, 8, 8, 8) : const EdgeInsets.fromLTRB(8, 0, 8, 8),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: w.boczny ? MainAxisSize.max : MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // nagłówek: nazwa i zwijanie
@@ -357,7 +362,7 @@ class _PanelTrasyState extends State<PanelTrasy> {
                             : 'Start ustawiony. $gestDodawania na mapie w miejscu celu.',
                         style: teksty.bodyMedium,
                       ),
-                    if (t != null) ...[
+                    if (t != null && !w.boczny) ...[
                       Wrap(
                         spacing: 16,
                         runSpacing: 4,
@@ -374,8 +379,11 @@ class _PanelTrasyState extends State<PanelTrasy> {
                   ],
                 ),
               ),
-              if (srodek.isNotEmpty)
+              if (srodek.isEmpty && w.boczny)
+                const Spacer()
+              else if (srodek.isNotEmpty)
                 Flexible(
+                  fit: w.boczny ? FlexFit.tight : FlexFit.loose,
                   child: Scrollbar(
                     controller: _przewijanie,
                     thumbVisibility: kIsWeb,
@@ -408,6 +416,46 @@ class _PanelTrasyState extends State<PanelTrasy> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pasek na dole mapy w szerokim oknie (panel trasy po prawej): liczby trasy i profil wysokości,
+/// na którym przesunięcie kursora pokazuje miejsce na trasie.
+class PasekProfilu extends StatelessWidget {
+  const PasekProfilu({super.key, required this.trasa, this.onWskazanie});
+
+  final Trasa trasa;
+  final ValueChanged<double?>? onWskazanie;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = trasa;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                _Liczba(Icons.straighten, opisDlugosci(t.dlugosc)),
+                _Liczba(Icons.schedule, opisCzasu(t.czas)),
+                _Liczba(Icons.north_east, '${t.podejscia.round()} m'),
+                _Liczba(Icons.south_east, '${t.zejscia.round()} m'),
+              ],
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: ProfilWysokosci(trasa: t, wysokosc: 110, onWskazanie: onWskazanie),
+            ),
+          ],
         ),
       ),
     );
@@ -687,16 +735,16 @@ class _WyborTrybu extends StatelessWidget {
       child: Container(
         height: 34,
         padding: const EdgeInsets.only(left: 10, right: 4),
-        decoration: BoxDecoration(
-          color: kolory.secondaryContainer,
-          borderRadius: BorderRadius.circular(17),
-        ),
+        decoration: BoxDecoration(color: kolory.secondaryContainer, borderRadius: BorderRadius.circular(17)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(ikona(tryb), size: 18, color: kolory.onSecondaryContainer),
             const SizedBox(width: 6),
-            Text(tryb.etykieta, style: TextStyle(color: kolory.onSecondaryContainer, fontWeight: FontWeight.w500)),
+            Text(
+              tryb.etykieta,
+              style: TextStyle(color: kolory.onSecondaryContainer, fontWeight: FontWeight.w500),
+            ),
             Icon(Icons.arrow_drop_down, color: kolory.onSecondaryContainer),
           ],
         ),
@@ -725,10 +773,12 @@ class _Opcja extends StatelessWidget {
         onZmiana(!wlaczona);
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(
-            content: Text('$opis: ${wlaczona ? 'wyłączone' : 'włączone'}'),
-            duration: const Duration(seconds: 2),
-          ));
+          ..showSnackBar(
+            SnackBar(
+              content: Text('$opis: ${wlaczona ? 'wyłączone' : 'włączone'}'),
+              duration: const Duration(seconds: 2),
+            ),
+          );
       },
     );
   }
