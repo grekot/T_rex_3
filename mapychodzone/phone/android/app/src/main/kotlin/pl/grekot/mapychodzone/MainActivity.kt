@@ -2,6 +2,9 @@ package pl.grekot.mapychodzone
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +49,27 @@ class MainActivity : FlutterActivity() {
                             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
                             KOD_LOKALIZACJA,
                         )
+                    }
+                }
+                "bateriaBezOgraniczen" -> {
+                    val pm = getSystemService(POWER_SERVICE) as PowerManager
+                    result.success(pm.isIgnoringBatteryOptimizations(packageName))
+                }
+                "poprosOBaterie" -> {
+                    // systemowe okno „Zezwolić na działanie w tle bez ograniczeń?”
+                    try {
+                        startActivity(
+                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+                        )
+                        result.success(true)
+                    } catch (e: Exception) {
+                        // telefon bez tego okna: lista aplikacji w ustawieniach baterii
+                        try {
+                            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            result.success(true)
+                        } catch (e2: Exception) {
+                            result.success(false)
+                        }
                     }
                 }
                 "ekranWlaczony" -> {

@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- nagrywanie wędrówki: usługa pierwszoplanowa z GPS i powiadomieniem -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- pytanie o pracę bez ograniczeń baterii (nagrywanie i nawigacja na długiej wędrówce) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- allowBackup=false: ślady i trasy zostają tylko na telefonie, kopia tylko przez ręczny eksport. -->

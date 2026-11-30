@@ -16,6 +16,27 @@ class Urzadzenie {
   static Future<bool> poprosOLokalizacje() async =>
       kIsWeb || ((await _kanal.invokeMethod<bool>('poprosOLokalizacje')) ?? false);
 
+  /// Czy Android pozwala aplikacji działać w tle bez ograniczeń baterii (bez usypiania).
+  /// W przeglądarce i przy starszym kanale: true (nie ma o co pytać).
+  static Future<bool> bateriaBezOgraniczen() async {
+    if (kIsWeb) return true;
+    try {
+      return (await _kanal.invokeMethod<bool>('bateriaBezOgraniczen')) ?? true;
+    } on Object {
+      return true;
+    }
+  }
+
+  /// Otwiera systemowe pytanie o pracę bez ograniczeń baterii. Zwraca, czy okno się otworzyło.
+  static Future<bool> poprosOBaterie() async {
+    if (kIsWeb) return false;
+    try {
+      return (await _kanal.invokeMethod<bool>('poprosOBaterie')) ?? false;
+    } on Object {
+      return false;
+    }
+  }
+
   static Future<void> ekranWlaczony(bool wlaczony) async {
     if (!kIsWeb) await _kanal.invokeMethod<void>('ekranWlaczony', wlaczony);
   }

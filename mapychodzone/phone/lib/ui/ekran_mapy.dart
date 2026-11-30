@@ -1064,6 +1064,36 @@ class _EkranMapyState extends State<EkranMapy> {
     }
   }
 
+  /// Pytanie raz na uruchomienie aplikacji (po „Nie teraz” nie wraca przy każdym nagrywaniu).
+  static bool _pytanoOBaterie = false;
+
+  /// Przed nagrywaniem (także tym od nawigacji): jeśli Android może usypiać aplikację, prosi
+  /// o pracę bez ograniczeń baterii – inaczej na długiej wędrówce ślad i nawigacja potrafią stanąć.
+  Future<void> _sprawdzBaterie() async {
+    if (_pytanoOBaterie || await Urzadzenie.bateriaBezOgraniczen() || !mounted) return;
+    _pytanoOBaterie = true;
+    final zgoda = await _okno(
+      () => showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Praca w tle bez ograniczeń'),
+          content: const Text(
+            'Android może usypiać MapyChodzone przy wygaszonym ekranie, a wtedy nagrywanie śladu '
+            'i nawigacja stają na dłuższej wędrówce. Zezwól aplikacji działać w tle bez ograniczeń '
+            'baterii (zużycie baterii zależy od GPS, nie od tego ustawienia).\n\n'
+            'Samsung: sprawdź też Ustawienia → Bateria → Limity użycia w tle, żeby MapyChodzone nie było '
+            'na liście aplikacji uśpionych.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Nie teraz')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Zezwól')),
+          ],
+        ),
+      ),
+    );
+    if (zgoda == true) await Urzadzenie.poprosOBaterie();
+  }
+
   /// Zaczyna nagrywanie śladu. Zwraca, czy usługa ruszyła.
   Future<bool> _zacznijNagrywanie({bool odNawigacji = false}) async {
     if (_nagrywa) return true;
@@ -1074,6 +1104,8 @@ class _EkranMapyState extends State<EkranMapy> {
         return false;
       }
     }
+    await _sprawdzBaterie();
+    if (!mounted) return false;
     await Rejestrator.wyczysc();
     final ruszylo = await Rejestrator.start();
     if (!mounted) return false;
