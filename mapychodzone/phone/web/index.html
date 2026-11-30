@@ -171,18 +171,24 @@
     maplibregl.addProtocol('mozaika', async (params, abort) => {
       const m = params.url.match(/^mozaika:\/\/(\w+)\/(\d+)\/(\d+)\/(\d+)/);
       const [warstwa, z, x, y] = [m[1], +m[2], +m[3], +m[4]];
-      const znalezione = [];
-      for (const adres of plikiKafelka(warstwa, z, x, y)) {
-        let t;
+      // Każdy plik to 2–3 zapytania (katalogi, kafelek), więc regiony czytamy naraz, nie po kolei:
+      // szlaki ze wszystkich, inne warstwy najpierw z pierwszego, a gdy go nie ma – z reszty równocześnie.
+      const czytaj = async (adres) => {
         try {
-          t = await archiwum(adres).getZxy(z, x, y, abort.signal);
+          const t = await archiwum(adres).getZxy(z, x, y, abort.signal);
+          return t?.data?.byteLength ? new Uint8Array(t.data) : null;
         } catch (e) {
           if (abort.signal.aborted) throw e;
-          continue;
+          return null;
         }
-        if (!t?.data?.byteLength) continue;
-        znalezione.push(new Uint8Array(t.data));
-        if (warstwa !== 'szlaki') break;
+      };
+      const pliki = plikiKafelka(warstwa, z, x, y);
+      let znalezione = [];
+      if (warstwa === 'szlaki') {
+        znalezione = (await Promise.all(pliki.map(czytaj))).filter(Boolean);
+      } else if (pliki.length) {
+        const pierwszy = await czytaj(pliki[0]);
+        znalezione = pierwszy ? [pierwszy] : (await Promise.all(pliki.slice(1).map(czytaj))).filter(Boolean).slice(0, 1);
       }
       if (!znalezione.length) {
         // brak cieniowania: błąd 404 MapLibre przemilcza (pusty PNG to błąd dekodowania obrazu)

@@ -72,25 +72,34 @@ class SerwerKafli {
   }
 
   /// Kafelek warstwy z regionów (rozpakowany); null, gdy żaden region go nie ma.
+  ///
+  /// Z sieci każdy plik to 2–3 zapytania (katalogi archiwum, kafelek), więc regiony czytamy naraz,
+  /// nie po kolei: szlaki ze wszystkich, inne warstwy najpierw z pierwszego (zwykle ma kafelek),
+  /// a dopiero gdy go nie ma – z pozostałych równocześnie.
   Future<Uint8List?> kafelek(Mozaika m, Warstwa w, int z, int x, int y) async {
     final pliki = m.plikiKafelka(w, z, x, y, online: _siecDostepna);
-    final znalezione = <Uint8List>[];
-    for (final plik in pliki) {
-      final Uint8List? dane;
-      try {
-        dane = await _archiwum(plik, lokalny: m.lokalny(plik)).kafelek(z, x, y);
-      } on BrakSieci {
-        _bezSieciDo = DateTime.now().add(const Duration(seconds: 20));
-        continue;
-      } on Object {
-        continue; // uszkodzony albo niepełny plik: próbujemy następnego regionu
-      }
-      if (dane == null || dane.isEmpty) continue;
-      if (!w.laczona) return dane;
-      znalezione.add(dane);
+    if (pliki.isEmpty) return null;
+    if (w.laczona) {
+      final wszystkie = [for (final d in await Future.wait(pliki.map((p) => _czytaj(m, p, z, x, y)))) ?d];
+      return wszystkie.isEmpty ? null : polaczKafleMvt(wszystkie);
     }
-    if (znalezione.isEmpty) return null;
-    return polaczKafleMvt(znalezione);
+    final pierwszy = await _czytaj(m, pliki.first, z, x, y);
+    if (pierwszy != null) return pierwszy;
+    final reszta = await Future.wait(pliki.skip(1).map((p) => _czytaj(m, p, z, x, y)));
+    return reszta.nonNulls.firstOrNull;
+  }
+
+  /// Kafelek z jednego pliku; null, gdy go tam nie ma albo nie da się przeczytać.
+  Future<Uint8List?> _czytaj(Mozaika m, String plik, int z, int x, int y) async {
+    try {
+      final dane = await _archiwum(plik, lokalny: m.lokalny(plik)).kafelek(z, x, y);
+      return dane == null || dane.isEmpty ? null : dane;
+    } on BrakSieci {
+      _bezSieciDo = DateTime.now().add(const Duration(seconds: 20));
+      return null;
+    } on Object {
+      return null; // uszkodzony albo niepełny plik
+    }
   }
 
   PMTiles _archiwum(String plik, {required bool lokalny}) => _archiwa.putIfAbsent(

@@ -513,10 +513,6 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Stawia przenoszony punkt [i] w miejscu [p] (przyciąga się do nazwanego obiektu w pobliżu).
   void _postawPunkt(int i, LatLng p) {
     setState(() => _przenoszony = null);
-    if (_mozaika.regionW(p.longitude, p.latitude) == null) {
-      _komunikat(_pozaMapa);
-      return;
-    }
     if (i >= _plan.dlugosc) return;
     final (x, y, nazwa) = _przyciagnij(p);
     _ustawPlan(_plan.przesun(i, x, y, nazwa: nazwa));
@@ -686,10 +682,6 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Menu podręczne w miejscu kliknięcia (przeglądarka) albo przytrzymania palca (telefon):
   /// najpierw kółko w tym miejscu (przyciągnięte do nazwanego obiektu), potem rodzaj punktu.
   Future<void> _menuMapy(Point<double> ekran, LatLng p) async {
-    if (_mozaika.regionW(p.longitude, p.latitude) == null) {
-      _komunikat(_pozaMapa);
-      return;
-    }
     final (x, y, nazwa) = _przyciagnij(p);
     await _pokazKandydata((x, y));
     if (!mounted) return;
@@ -1627,7 +1619,10 @@ class _EkranMapyState extends State<EkranMapy> {
       ..showSnackBar(SnackBar(content: Text(tekst)));
   }
 
-  static const _pozaMapa = 'Ten punkt leży poza obszarem map (Polska, Słowacja, Czechy).';
+  /// Trasa na przełaj potrzebuje modelu terenu i przeszkód, a te są tylko w regionach map.
+  /// (Po drogach trasę policzy BRouter wszędzie: offline z pobranych danych albo brouter.de.)
+  static const _pozaMapa = 'Trasa na przełaj działa tylko w regionach map (góry Polski, Słowacji i Czech), '
+      'bo tam jest model terenu. Wybierz inny sposób wyznaczania trasy.';
 
   // ---- konto i zapisane trasy ----
 
