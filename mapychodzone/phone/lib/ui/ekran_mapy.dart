@@ -431,6 +431,19 @@ class _EkranMapyState extends State<EkranMapy> {
       ),
       enableInteraction: false,
     );
+    // miejsce wskazane na profilu wysokości
+    await c.addGeoJsonSource('punkt-profilu', _pustyGeojson);
+    await c.addCircleLayer(
+      'punkt-profilu',
+      'punkt-profilu-kolo',
+      const CircleLayerProperties(
+        circleRadius: 7,
+        circleColor: '#ff6f00',
+        circleStrokeColor: '#ffffff',
+        circleStrokeWidth: 3,
+      ),
+      enableInteraction: false,
+    );
     // na wierzchu: kółko w miejscu przytrzymania palca (kliknięcia), zanim wybierze się rodzaj punktu
     await c.addGeoJsonSource('punkt-kandydat', _pustyGeojson);
     await c.addCircleLayer(
@@ -1622,6 +1635,42 @@ class _EkranMapyState extends State<EkranMapy> {
 
   /// Trasa na przełaj potrzebuje modelu terenu i przeszkód, a te są tylko w regionach map.
   /// (Po drogach trasę policzy BRouter wszędzie: offline z pobranych danych albo brouter.de.)
+  /// Miejsce z profilu wysokości na trasie (kółko); przy wielu ruchach rysujemy tylko ostatni.
+  (double, double)? _punktProfilu;
+  bool _rysujeProfil = false;
+
+  Future<void> _wskazNaTrasie(double? metry) async {
+    final t = _trasa;
+    _punktProfilu = metry == null || t == null ? null : punktNaTrasie(t, metry);
+    final c = _mapa;
+    if (c == null || !_stylGotowy || _rysujeProfil) return;
+    _rysujeProfil = true;
+    try {
+      (double, double)? narysowany;
+      do {
+        narysowany = _punktProfilu;
+        await c.setGeoJsonSource('punkt-profilu', switch (narysowany) {
+          null => _pustyGeojson,
+          (final lon, final lat) => {
+            'type': 'FeatureCollection',
+            'features': [
+              {
+                'type': 'Feature',
+                'properties': <String, dynamic>{},
+                'geometry': {
+                  'type': 'Point',
+                  'coordinates': [lon, lat],
+                },
+              },
+            ],
+          },
+        });
+      } while (narysowany != _punktProfilu);
+    } finally {
+      _rysujeProfil = false;
+    }
+  }
+
   static const _pozaMapa = 'Trasa na przełaj działa tylko w regionach map (góry Polski, Słowacji i Czech), '
       'bo tam jest model terenu. Wybierz inny sposób wyznaczania trasy.';
 
@@ -2077,6 +2126,7 @@ class _EkranMapyState extends State<EkranMapy> {
                         onProwadz: _rozpocznijNawigacje,
                         onGpx: _eksportGpx,
                         onZdjeciaOffline: kIsWeb ? null : _pobierzZdjeciaTrasy,
+                        onProfil: _wskazNaTrasie,
                       ),
                     ),
                   ),

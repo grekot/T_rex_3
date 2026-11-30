@@ -58,6 +58,7 @@ class PanelTrasy extends StatefulWidget {
     this.onProwadz,
     this.onGpx,
     this.onZdjeciaOffline,
+    this.onProfil,
   });
 
   final PlanTrasy plan;
@@ -112,6 +113,9 @@ class PanelTrasy extends StatefulWidget {
 
   /// Pobranie zdjęć lotniczych wzdłuż trasy do telefonu (tylko telefon).
   final VoidCallback? onZdjeciaOffline;
+
+  /// Miejsce wskazane na profilu wysokości (metry od startu; null = puszczone): mapa pokazuje je na trasie.
+  final ValueChanged<double?>? onProfil;
 
   @override
   State<PanelTrasy> createState() => _PanelTrasyState();
@@ -365,7 +369,7 @@ class _PanelTrasyState extends State<PanelTrasy> {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      ProfilWysokosci(trasa: t),
+                      ProfilWysokosci(trasa: t, onWskazanie: w.onProfil),
                     ],
                   ],
                 ),
