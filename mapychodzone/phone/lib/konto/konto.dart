@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -7,8 +9,8 @@ import '../firebase_options.dart';
 
 /// Konto Firebase (to samo co w Zakupach, Powrocie i Wadze) do zapisywania tras.
 ///
-/// Logowanie jest dobrowolne: mapa i trasy działają bez konta i bez internetu. Konto jest
-/// potrzebne tylko do „Moich tras”, wspólnych dla telefonu i przeglądarki.
+/// Konto jest potrzebne do mapy online (strona i niepobrane regiony w telefonie: dane czyta się
+/// z tokenem logowania) i do „Moich tras”. Pobrane regiony i trasy działają bez konta i internetu.
 ///
 /// Testy na komputerze bez prawdziwego projektu: `--dart-define=EMULATOR=localhost`
 /// łączy z emulatorami Firebase (Auth 9099, Firestore 8080) projektu demo-mapychodzone.
@@ -63,6 +65,35 @@ class Konto {
 
   static Stream<User?> get zmiany =>
       _dostepne ? FirebaseAuth.instance.authStateChanges() : Stream<User?>.value(null);
+
+  /// Zmiany użytkownika i odświeżenia jego tokenu (co ok. godzinę).
+  static Stream<User?> get zmianyTokenu =>
+      _dostepne ? FirebaseAuth.instance.idTokenChanges() : Stream<User?>.value(null);
+
+  /// Czeka na koniec [inicjuj] (najwyżej tyle, ile on trwa: do ok. 15 s bez internetu).
+  static Future<void> czekajNaGotowe() async {
+    if (gotowe.value) return;
+    final c = Completer<void>();
+    void sluchacz() {
+      if (gotowe.value && !c.isCompleted) c.complete();
+    }
+
+    gotowe.addListener(sluchacz);
+    await c.future;
+    gotowe.removeListener(sluchacz);
+  }
+
+  /// Token logowania Firebase (JWT) do danych map online (Worker przed R2); null bez logowania.
+  /// Firebase trzyma go w pamięci i sam odświeża, gdy zbliża się koniec ważności.
+  static Future<String?> token() async {
+    final u = uzytkownik;
+    if (u == null) return null;
+    try {
+      return await u.getIdToken();
+    } on Object {
+      return null;
+    }
+  }
 
   static Future<void> wyloguj() => FirebaseAuth.instance.signOut();
 }

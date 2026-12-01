@@ -37,6 +37,7 @@ import '../wedrowki/magazyn_wedrowek.dart';
 import '../wedrowki/rejestrator.dart';
 import '../wedrowki/slad.dart';
 import 'ekran_moich_tras.dart';
+import 'ekran_startowy.dart';
 import 'ekran_wedrowek.dart';
 import 'ekran_wyszukiwania.dart';
 import 'ekran_regionow.dart';
@@ -1969,7 +1970,16 @@ class _EkranMapyState extends State<EkranMapy> {
 
   Future<void> _wyloguj() async {
     await Konto.wyloguj();
-    if (mounted) _komunikat('Wylogowano. Zapisane trasy zostają na koncie.');
+    if (!mounted) return;
+    // w przeglądarce mapa wymaga logowania: z powrotem do ekranu startowego (logowanie)
+    if (kIsWeb) {
+      await Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => const EkranStartowy()),
+        (_) => false,
+      );
+      return;
+    }
+    _komunikat('Wylogowano. Pobrane regiony działają dalej, mapa online wymaga logowania.');
   }
 
   Future<void> _zapisz() async {

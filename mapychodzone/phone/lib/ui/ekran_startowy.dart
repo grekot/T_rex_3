@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -6,9 +7,23 @@ import 'package:flutter/material.dart';
 import '../dane/katalog.dart';
 import '../dane/magazyn.dart';
 import '../dane/zrodlo.dart';
+import '../konto/konto.dart';
+import '../mapa/mysz.dart';
 import '../urzadzenie.dart';
 import 'ekran_mapy.dart';
+import 'ekran_moich_tras.dart';
 import 'ekran_regionow.dart';
+
+/// Strona: aktualny token logowania dla PMTiles w web/index.html (po zalogowaniu, wylogowaniu
+/// i odświeżeniu tokenu; dodatkowo co 10 minut, gdyby odświeżenie nie dało znać).
+StreamSubscription<Object?>? _tokenStrony;
+
+void _wysylajTokenStronie() {
+  if (_tokenStrony != null) return;
+  Future<void> wyslij() async => ustawTokenWww(await Konto.token());
+  _tokenStrony = Konto.zmianyTokenu.listen((_) => wyslij());
+  Timer.periodic(const Duration(minutes: 10), (_) => wyslij());
+}
 
 /// Przygotowuje pliki aplikacji i otwiera mapę wszystkich regionów (pobranych i z serwera).
 /// Ekran pobierania regionów tylko wtedy, gdy telefon nie ma ani internetu, ani pobranego regionu.
@@ -33,6 +48,10 @@ class _EkranStartowyState extends State<EkranStartowy> {
       if (kIsWeb) return await _startWww();
       final magazyn = Magazyn(await Urzadzenie.katalog());
       await magazyn.przygotujZasoby();
+      // mapa online (regiony niepobrane) wymaga logowania; bez niego zostają pobrane regiony
+      await Konto.czekajNaGotowe();
+      if (!mounted) return;
+      if (Konto.dostepne && Konto.uzytkownik == null) await zaloguj(context);
       if (!mounted) return;
       final lokalny = magazyn.wczytajKatalog();
       // katalog z serwera jest nowszy (regiony, których jeszcze nie ma w telefonie); bez internetu – zapisany
@@ -52,6 +71,14 @@ class _EkranStartowyState extends State<EkranStartowy> {
   }
 
   Future<void> _startWww() async {
+    // dane map w przeglądarce czyta tylko zalogowany użytkownik (Worker przed R2)
+    await Konto.czekajNaGotowe();
+    if (!mounted) return;
+    if (!Konto.dostepne) throw Exception('Nie udało się połączyć z kontem (Firebase). Sprawdź internet i odśwież stronę.');
+    await zaloguj(context, opis: 'Zaloguj się, żeby zobaczyć mapę. $opisKonta', powrot: false);
+    if (!mounted) return;
+    _wysylajTokenStronie();
+    ustawTokenWww(await Konto.token());
     final dane = ZrodloWww();
     final katalog = Katalog.zJson(jsonDecode(await dane.tekst('katalog.json')) as Map<String, dynamic>);
     if (katalog.regiony.isEmpty) throw Exception('Katalog na serwerze nie ma regionów');

@@ -7,17 +7,24 @@ import '../konto/trasy_w_chmurze.dart';
 import '../konto/zapisana_trasa.dart';
 import '../trasa/trasa.dart';
 
+/// Opis na ekranie logowania: po co konto.
+const opisKonta = 'Konto jest potrzebne do mapy online (regiony niepobrane do telefonu) i do zapisywania '
+    'tras: zapisane w przeglądarce masz w telefonie i odwrotnie. Pobrane regiony działają bez konta.';
+
 /// Logowanie tym samym kontem co w Zakupach i Powrocie. Zwraca true, gdy użytkownik jest zalogowany.
-Future<bool> zaloguj(BuildContext context) async {
+/// Bez [powrot] ekran nie ma przycisku wstecz (strona: mapa wymaga logowania).
+Future<bool> zaloguj(BuildContext context, {String opis = opisKonta, bool powrot = true}) async {
   if (Konto.uzytkownik != null) return true;
   final wynik = await Navigator.of(context).push<bool>(
-    MaterialPageRoute(builder: (_) => const _EkranLogowania()),
+    MaterialPageRoute(builder: (_) => _EkranLogowania(opis: opis, powrot: powrot)),
   );
   return wynik == true;
 }
 
 class _EkranLogowania extends StatefulWidget {
-  const _EkranLogowania();
+  const _EkranLogowania({required this.opis, required this.powrot});
+  final String opis;
+  final bool powrot;
 
   @override
   State<_EkranLogowania> createState() => _EkranLogowaniaState();
@@ -36,19 +43,15 @@ class _EkranLogowaniaState extends State<_EkranLogowania> {
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        const LoginScreen(
-          appName: 'MapyChodzone',
-          icon: Icons.hiking,
-          description: 'Konto jest potrzebne tylko do zapisywania tras: zapisane w przeglądarce '
-              'masz w telefonie i odwrotnie. Mapa działa też bez konta.',
-        ),
+        LoginScreen(appName: 'MapyChodzone', icon: Icons.hiking, description: widget.opis),
         // ekran logowania z pakietu wspolne nie ma paska z powrotem (w innych aplikacjach jest pierwszy)
-        SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: BackButton(onPressed: () => Navigator.of(context).pop(false)),
+        if (widget.powrot)
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: BackButton(onPressed: () => Navigator.of(context).pop(false)),
+            ),
           ),
-        ),
       ],
     );
   }

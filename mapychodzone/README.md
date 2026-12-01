@@ -3,7 +3,11 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.17** (30.11.2026): przyciąganie punktu do nazwanego obiektu w promieniu zależnym od
+Stan: **0.0.18** (1.12.2026): dane mapy online (strona i niepobrane regiony w telefonie) z prywatnego
+bucketu Cloudflare R2 przez Workera, który wpuszcza tylko zalogowanych (token Firebase; bez niego 401
+i żadnego odczytu z R2). Strona wymaga logowania, telefon prosi o nie przy starcie (pobrane regiony
+działają bez konta, pobiera się je z GitHub Releases). Firebase Hosting ma już tylko kod strony.
+0.0.17 (30.11.2026): przyciąganie punktu do nazwanego obiektu w promieniu zależnym od
 powiększenia (ok. 36 px, najwyżej 150 m; dawniej zawsze 150 m, więc z bliska punkt wskakiwał na szczyt
 obok) i nigdy do obiektu, na którym stoi już punkt trasy.
 0.0.16 (30.11.2026): odcinek na przełaj między dwoma punktami trasy prowadzonej szlakami (kompas

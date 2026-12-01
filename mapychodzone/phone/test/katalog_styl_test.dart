@@ -63,7 +63,11 @@ void main() {
     });
 
     test('przeglądarka: adresy https:// względem strony', () {
-      final w = ZrodloWww(strona: Uri.parse('https://mapychodzone.web.app/'));
+      final w = ZrodloWww(
+        strona: Uri.parse('https://mapychodzone.web.app/'),
+        dane: Uri.parse('https://dane.example.workers.dev/'),
+        token: () async => null,
+      );
       final s = przygotujStyl(
         szablon,
         paczka: w.adres('r.pmtiles'),
@@ -73,7 +77,7 @@ void main() {
         sprite: w.adresSprite,
       );
       final j = jsonDecode(s) as Map<String, dynamic>;
-      expect(j['sources']['protomaps']['url'], 'pmtiles://https://mapychodzone.web.app/dane/r.pmtiles');
+      expect(j['sources']['protomaps']['url'], 'pmtiles://https://dane.example.workers.dev/r.pmtiles');
       expect(j['glyphs'], 'https://mapychodzone.web.app/assets/assets/mapa/glify/{fontstack}/{range}.pbf');
       expect(j['sprite'], 'https://mapychodzone.web.app/assets/assets/mapa/sprite/light');
       expect(w.pobieranieRegionow, isFalse);
@@ -176,12 +180,27 @@ void main() {
     expect(megabajty(7575725), '7,2 MB');
   });
 
-  test('przeglądarka: tekst z serwera jako UTF-8, nawet bez charset w nagłówku', () async {
+  test('przeglądarka: tekst z serwera danych jako UTF-8 (nawet bez charset), z tokenem logowania', () async {
     final klient = MockClient((req) async {
-      expect(req.url.toString(), 'https://x.web.app/dane/punkty.geojson');
+      expect(req.url.toString(), 'https://dane.example.workers.dev/punkty.geojson');
+      expect(req.headers['Authorization'], 'Bearer t-1');
       return http.Response.bytes(utf8.encode('Śnieżnica'), 200, headers: {'content-type': 'application/geo+json'});
     });
-    final w = ZrodloWww(strona: Uri.parse('https://x.web.app/'), klient: klient);
+    final w = ZrodloWww(
+      strona: Uri.parse('https://x.web.app/'),
+      dane: Uri.parse('https://dane.example.workers.dev/'),
+      klient: klient,
+      token: () async => 't-1',
+    );
     expect(await w.tekst('punkty.geojson'), 'Śnieżnica');
+  });
+
+  test('przeglądarka: bez logowania serwer danych odmawia – zrozumiały błąd', () async {
+    final w = ZrodloWww(
+      dane: Uri.parse('https://dane.example.workers.dev/'),
+      klient: MockClient((req) async => http.Response('Zaloguj się', 401)),
+      token: () async => null,
+    );
+    await expectLater(w.tekst('katalog.json'), throwsA(predicate((e) => '$e'.contains('Zaloguj się'))));
   });
 }

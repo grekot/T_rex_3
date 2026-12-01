@@ -65,8 +65,16 @@
     // osobne źródło „tlo” poza regionami. Regiony i tło podaje aplikacja: mapyChodzone.mozaika.
     const ZOOMY = { mapa: [0, 15], szlaki: [8, 14], poziomice: [11, 12], teren: [8, 12], tlo: [0, 12] };
     const archiwa = new Map();
+    // Dane map czyta się z tokenem logowania (Worker przed R2 wpuszcza tylko zalogowanych).
+    // Jeden wspólny obiekt nagłówków: FetchSource kopiuje go przy każdym zapytaniu, więc nowy
+    // token (Firebase odświeża go co godzinę; ustawia go aplikacja) działa od razu we wszystkich archiwach.
+    const naglowkiDanych = new Headers();
+    stan.ustawToken = (token) => {
+      if (token) naglowkiDanych.set('Authorization', `Bearer ${token}`);
+      else naglowkiDanych.delete('Authorization');
+    };
     const archiwum = (adres) => {
-      if (!archiwa.has(adres)) archiwa.set(adres, new pmtiles.PMTiles(adres));
+      if (!archiwa.has(adres)) archiwa.set(adres, new pmtiles.PMTiles(new pmtiles.FetchSource(adres, naglowkiDanych)));
       return archiwa.get(adres);
     };
     const granicaKafelka = (z, x, y) => {

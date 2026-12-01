@@ -14,6 +14,13 @@ void ustawNakladki(List<Rect> prostokaty, {required bool okno}) {
   );
 }
 
+/// Token logowania do danych map (Worker przed R2) dla PMTiles w web/index.html; null wylogowuje.
+void ustawTokenWww(String? token) {
+  final stan = globalContext.getProperty<JSObject?>('mapyChodzone'.toJS);
+  final ustaw = stan?.getProperty<JSFunction?>('ustawToken'.toJS);
+  ustaw?.callAsFunction(stan, token?.toJS);
+}
+
 /// Regiony i mapa tła dla protokołu `mozaika://` w web/index.html (JSON z [Mozaika.jsonDlaStrony]).
 void ustawRegionyWww(String json) {
   final stan = globalContext.getProperty<JSObject?>('mapyChodzone'.toJS);

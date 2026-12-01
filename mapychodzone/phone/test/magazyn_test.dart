@@ -97,4 +97,11 @@ void main() {
     expect(m.regionGotowy(k, gorce), isFalse);
     expect(m.regionCzesciowo(gorce), isTrue);
   });
+
+  test('mapa online bez logowania: BrakLogowania (jak brak sieci) i brak katalogu z serwera', () async {
+    final bez = Magazyn(Directory.systemTemp.path, token: () async => null);
+    await expectLater(bez.zakresZSieci('tlo.pmtiles', 0, 127), throwsA(isA<BrakLogowania>()));
+    expect(BrakLogowania(), isA<BrakSieci>());
+    expect(await bez.katalogOnline(), isNull);
+  });
 }

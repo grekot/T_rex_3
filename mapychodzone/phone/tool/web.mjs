@@ -5,7 +5,8 @@
 //   node tool/web.mjs serwer [port]              serwuje build/web na http://localhost:<port>/
 //
 // Pliki danych to wynik repozytorium mapychodzone-dane (np. ..\..\..\mapychodzone-dane\build)
-// albo pobrane zasoby wydania dane-RRRR-MM-DD. Na Firebase Hosting trafia cały build/web.
+// albo pobrane zasoby wydania dane-RRRR-MM-DD (do testów z --dart-define=DANE=http://localhost:<port>/dane/).
+// Na Firebase Hosting trafia build/web bez dane/: strona czyta dane z Workera przed R2.
 // Serwer obsługuje nagłówek Range, bo PMTiles czyta paczkę mapy kawałkami (jak Firebase Hosting).
 import { createHash } from 'node:crypto';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';

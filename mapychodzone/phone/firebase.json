@@ -4,29 +4,12 @@
     "public": "build/web",
     "ignore": [
       "firebase.json",
-      "**/.*"
+      "**/.*",
+      "dane/**"
     ],
     "headers": [
       {
         "source": "**",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "no-cache"
-          }
-        ]
-      },
-      {
-        "source": "/dane/**",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "public, max-age=3600"
-          }
-        ]
-      },
-      {
-        "source": "/dane/katalog.json",
         "headers": [
           {
             "key": "Cache-Control",

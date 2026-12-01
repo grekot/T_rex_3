@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../konto/konto.dart';
 import '../trasa/brouter.dart';
+import 'adres_danych.dart';
 import 'katalog.dart';
 import 'mapa_trasy_offline.dart';
 import 'zrodlo.dart';
@@ -26,6 +28,14 @@ class BrakSieci implements Exception {
   String toString() => 'Brak internetu ($opis)';
 }
 
+/// Mapa online bez logowania: serwer danych (Worker przed R2) wpuszcza tylko zalogowanych.
+/// Dla mapy działa jak brak internetu (zostają pobrane regiony i mapa tras offline).
+class BrakLogowania extends BrakSieci {
+  BrakLogowania() : super('mapa online wymaga logowania');
+  @override
+  String toString() => 'Zaloguj się, żeby oglądać mapę online (regiony niepobrane).';
+}
+
 /// Plik danych tras BRoutera (kwadrat 5×5°, np. `E15_N45`) z punktem (jak plikiRd5 w katalog.mjs).
 String nazwaRd5(double lon, double lat) {
   final x = (lon / 5).floor() * 5, y = (lat / 5).floor() * 5;
@@ -33,7 +43,10 @@ String nazwaRd5(double lon, double lat) {
 }
 
 class Magazyn implements ZrodloDanych {
-  Magazyn(this.katalog);
+  Magazyn(this.katalog, {Future<String?> Function()? token}) : _token = token ?? Konto.token;
+
+  /// Token logowania do danych online ([adresDanych]); null bez logowania.
+  final Future<String?> Function() _token;
 
   /// Zmienić, gdy zmienią się pliki w assets/brouter albo assets/mapa (wymusza ponowną kopię).
   static const wersjaZasobow = 1;
@@ -57,7 +70,7 @@ class Magazyn implements ZrodloDanych {
 
   /// Paczki regionów na serwerze (te same pliki co w wydaniu danych; czyta je też strona).
   /// Region niepobrany mapa czyta stąd, kawałkami, gdy telefon ma internet.
-  static final adresDanychOnline = Uri.parse('https://mapychodzone.web.app/dane/');
+  static final adresDanychOnline = Uri.parse(adresDanych);
 
   final http.Client _klient = http.Client();
 
@@ -95,12 +108,17 @@ class Magazyn implements ZrodloDanych {
       _zSieci(plik, naglowki: {'Range': 'bytes=$od-${od + dlugosc - 1}'}, od: od, dlugosc: dlugosc);
 
   Future<Uint8List> _zSieci(String plik, {Map<String, String>? naglowki, int? od, int? dlugosc}) async {
+    final token = await _token();
+    if (token == null) throw BrakLogowania();
     final http.Response odp;
     try {
-      odp = await _klient.get(adresDanychOnline.resolve(plik), headers: naglowki).timeout(const Duration(seconds: 20));
+      odp = await _klient
+          .get(adresDanychOnline.resolve(plik), headers: {...?naglowki, 'Authorization': 'Bearer $token'})
+          .timeout(const Duration(seconds: 20));
     } on Object catch (e) {
       throw BrakSieci('$e');
     }
+    if (odp.statusCode == 401 || odp.statusCode == 403) throw BrakLogowania();
     if (odp.statusCode == 206) return odp.bodyBytes;
     if (odp.statusCode == 200) {
       return od == null ? odp.bodyBytes : Uint8List.sublistView(odp.bodyBytes, od, od + dlugosc!);
@@ -108,10 +126,15 @@ class Magazyn implements ZrodloDanych {
     throw Exception('Brak pliku $plik na serwerze (HTTP ${odp.statusCode})');
   }
 
-  /// Katalog regionów z serwera (nowszy niż zapisany przy pobieraniu); null bez internetu.
+  /// Katalog regionów z serwera (nowszy niż zapisany przy pobieraniu); null bez internetu
+  /// albo bez logowania.
   Future<Katalog?> katalogOnline() async {
     try {
-      final odp = await _klient.get(adresDanychOnline.resolve('katalog.json')).timeout(const Duration(seconds: 6));
+      final token = await _token();
+      if (token == null) return null;
+      final odp = await _klient
+          .get(adresDanychOnline.resolve('katalog.json'), headers: {'Authorization': 'Bearer $token'})
+          .timeout(const Duration(seconds: 6));
       if (odp.statusCode != 200) return null;
       return Katalog.zJson(jsonDecode(utf8.decode(odp.bodyBytes)) as Map<String, dynamic>);
     } on Object {
