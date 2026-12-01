@@ -3,7 +3,10 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.18** (1.12.2026): dane mapy online (strona i niepobrane regiony w telefonie) z prywatnego
+Stan: **0.0.19** (1.12.2026): pasek „Szczyt: … / Dodaj do trasy” po wyszukaniu miejsca ma krzyżyk
+(zamyka go razem z kółkiem), znika po 8 s i po dotknięciu mapy (dawniej zostawał na stałe, bo pasek
+z przyciskiem we Flutterze domyślnie się nie chowa); tak samo pasek po pobraniu zdjęć lotniczych.
+0.0.18 (1.12.2026): dane mapy online (strona i niepobrane regiony w telefonie) z prywatnego
 bucketu Cloudflare R2 przez Workera, który wpuszcza tylko zalogowanych (token Firebase; bez niego 401
 i żadnego odczytu z R2). Strona wymaga logowania, telefon prosi o nie przy starcie (pobrane regiony
 działają bez konta, pobiera się je z GitHub Releases). Firebase Hosting ma już tylko kod strony.

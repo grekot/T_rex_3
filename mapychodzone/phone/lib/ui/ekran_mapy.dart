@@ -703,12 +703,16 @@ class _EkranMapyState extends State<EkranMapy> {
   Future<void> _klikniecie(Point<double> ekran, LatLng p) async {
     if (_klikDlaNakladki || _nawiguje) return;
     if (_przenoszony case final i?) return _postawPunkt(i, p);
-    // znacznik miejsca z wyszukiwania znika przy następnym dotknięciu mapy
+    // znacznik miejsca z wyszukiwania i jego pasek znikają przy następnym dotknięciu mapy
     _pokazKandydata(null);
+    if (_pasekMiejsca case final p?) p.close();
     final trafiony = await _punktPod(ekran);
     if (!mounted) return;
     if (trafiony != null) return _menuPunktu(trafiony);
   }
+
+  /// Pasek „Szczyt: … / Dodaj do trasy” po wyszukaniu miejsca (null = nie ma go na ekranie).
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _pasekMiejsca;
 
   /// Kółko w miejscu, gdzie stanie nowy punkt (null = schowaj).
   Future<void> _pokazKandydata((double, double)? miejsce) async {
@@ -1378,24 +1382,31 @@ class _EkranMapyState extends State<EkranMapy> {
     await c.animateCamera(CameraUpdate.newLatLngZoom(LatLng(o.lat, o.lon), 14.5));
     await _pokazKandydata((o.lon, o.lat));
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('${nazwaRodzaju(o.typ)}: ${o.opis}'),
-          duration: const Duration(seconds: 8),
-          action: _nawiguje
-              ? null
-              : SnackBarAction(
-                  label: 'Dodaj do trasy',
-                  onPressed: () async {
-                    final naEkranie = await c.toScreenLocation(LatLng(o.lat, o.lon));
-                    if (!mounted) return;
-                    await _menuMapy(Point(naEkranie.x.toDouble(), naEkranie.y.toDouble()), LatLng(o.lat, o.lon));
-                  },
-                ),
-        ),
-      );
+    final paski = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    final pasek = paski.showSnackBar(
+      SnackBar(
+        content: Text('${nazwaRodzaju(o.typ)}: ${o.opis}'),
+        duration: const Duration(seconds: 8),
+        // pasek z przyciskiem sam by nie znikał (persist): znika po 8 s, krzyżykiem albo dotknięciem mapy
+        persist: false,
+        showCloseIcon: true,
+        action: _nawiguje
+            ? null
+            : SnackBarAction(
+                label: 'Dodaj do trasy',
+                onPressed: () async {
+                  final naEkranie = await c.toScreenLocation(LatLng(o.lat, o.lon));
+                  if (!mounted) return;
+                  await _menuMapy(Point(naEkranie.x.toDouble(), naEkranie.y.toDouble()), LatLng(o.lat, o.lon));
+                },
+              ),
+      ),
+    );
+    _pasekMiejsca = pasek;
+    // zamknięty krzyżykiem: nie chcę tego miejsca, więc znika też kółko
+    final powod = await pasek.closed;
+    if (identical(_pasekMiejsca, pasek)) _pasekMiejsca = null;
+    if (powod == SnackBarClosedReason.dismiss && mounted) await _pokazKandydata(null);
   }
 
   /// Włącza albo wyłącza zdjęcia lotnicze (źródła dodawane przy pierwszym włączeniu).
@@ -1568,6 +1579,8 @@ class _EkranMapyState extends State<EkranMapy> {
               '${p.brak > 0 ? ' Bez zdjęć: ${p.brak} (poza Polską i Czechami albo błąd sieci).' : ''}',
             ),
             duration: const Duration(seconds: 8),
+            persist: false,
+            showCloseIcon: true,
             action: _zdjecia ? null : SnackBarAction(label: 'Pokaż zdjęcia', onPressed: () => _ustawZdjecia(true)),
           ),
         );
