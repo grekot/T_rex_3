@@ -28,10 +28,18 @@ class MapaTrasyOffline {
     Warstwa.szlaki: (8, 14),
     Warstwa.poziomice: (11, 12),
     Warstwa.teren: (8, 12),
+    // poza regionami (w regionie serwer kafelków daje pusty, więc nic nie zajmuje)
+    Warstwa.szlakiOnline: (8, 15),
   };
 
   /// Średni rozmiar kafelka (bajty) do szacunku przed pobraniem.
-  static const _sredniRozmiar = {Warstwa.mapa: 35000, Warstwa.szlaki: 4000, Warstwa.poziomice: 25000, Warstwa.teren: 30000};
+  static const _sredniRozmiar = {
+    Warstwa.mapa: 35000,
+    Warstwa.szlaki: 4000,
+    Warstwa.poziomice: 25000,
+    Warstwa.teren: 30000,
+    Warstwa.szlakiOnline: 8000,
+  };
 
   File plikKafla(Warstwa w, int z, int x, int y) => File('${_katalog.path}/${w.name}/$z/$x/$y');
 

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import '../dane/adres_danych.dart';
 import '../dane/katalog.dart';
 import '../dane/magazyn.dart';
 import '../dane/mapa_trasy_offline.dart';
@@ -87,7 +88,7 @@ class _EkranMapyState extends State<EkranMapy> {
   bool _sledzi = false;
 
   /// Wszystkie regiony jako jedna mapa (kafelki, punkty, model terenu).
-  late final Mozaika _mozaika = Mozaika(widget.katalog, lokalny: widget.dane.lokalny);
+  late final Mozaika _mozaika = Mozaika(widget.katalog, lokalny: widget.dane.lokalny, online: kafleOnline);
   late final CameraPosition _startKamery = _poczatkowaKamera();
 
   /// Środek mapy po ostatnim ruchu; region pod nim to „bieżący” (wyszukiwanie, menu).
@@ -243,6 +244,7 @@ class _EkranMapyState extends State<EkranMapy> {
           kafle: kafle,
           granice: _mozaika.granice,
           tlo: widget.katalog.tlo,
+          online: _mozaika.online != null,
           glify: d.adresGlifow,
           sprite: d.adresSprite,
         );
@@ -260,7 +262,8 @@ class _EkranMapyState extends State<EkranMapy> {
       _ => odczytajUstawienie('kamera'),
     };
     final l = zapis?.split(',').map(double.tryParse).toList();
-    if (l != null && l.length == 3 && !l.contains(null) && _mozaika.regionW(l[1]!, l[0]!) != null) {
+    // ostatni widok: w trybie online gdziekolwiek, bez niego tylko w regionie (poza nim pusta mapa)
+    if (l != null && l.length == 3 && !l.contains(null) && (_mozaika.online != null || _mozaika.regionW(l[1]!, l[0]!) != null)) {
       return CameraPosition(target: LatLng(l[0]!, l[1]!), zoom: l[2]!);
     }
     final k = widget.katalog;

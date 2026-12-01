@@ -215,6 +215,55 @@ void main() {
       expect(m.granice, [12.0, 47.7, 24.2, 54.9]);
     });
 
+    test('tryb online: adresy kafelków z sieci, szlaki online tylko poza regionami', () {
+      const online = KafleOnline(protomaps: 'https://w.example/protomaps');
+      final m = Mozaika(katalog, lokalny: (_) => false, online: online);
+      // Praga z14 (poza regionami)
+      expect(m.adresOnline(Warstwa.mapa, 14, 8848, 5550), 'https://w.example/protomaps/14/8848/5550.mvt');
+      expect(m.adresOnline(Warstwa.szlakiOnline, 14, 8848, 5550), '${KafleOnline.szlaki}/14/8848/5550.png');
+      expect(m.adresOnline(Warstwa.teren, 12, 2212, 1387), '${KafleOnline.teren}/12/2212/1387.png');
+      // Zakopane z13: w regionie bez szlaków online (są nasze), mapa online jako zapas
+      expect(m.adresOnline(Warstwa.szlakiOnline, 13, 4549, 2803), isNull);
+      expect(m.adresOnline(Warstwa.mapa, 13, 4549, 2803), isNotNull);
+      // poza zoomami i warstwy bez wersji online
+      expect(m.adresOnline(Warstwa.mapa, 16, 1, 1), isNull);
+      expect(m.adresOnline(Warstwa.poziomice, 12, 2212, 1387), isNull);
+      expect(m.plikiKafelka(Warstwa.szlakiOnline, 14, 8848, 5550), isEmpty);
+      // bez trybu online nic
+      expect(Mozaika(katalog, lokalny: (_) => false).adresOnline(Warstwa.mapa, 14, 8848, 5550), isNull);
+    });
+
+    test('styl online: świat zamiast granic regionów, bez tła, szlaki online pod naszymi', () {
+      final szablon = jsonEncode({
+        'version': 8,
+        'sources': {
+          'protomaps': {'type': 'vector', 'url': 'pmtiles://{PACZKA}'},
+          'szlaki': {'type': 'vector', 'url': 'pmtiles://{SZLAKI}'},
+          'teren': {'type': 'raster-dem', 'url': 'pmtiles://{TEREN}', 'encoding': 'terrarium'},
+        },
+        'layers': [
+          {'id': 'ziemia', 'type': 'fill', 'source': 'protomaps', 'source-layer': 'earth'},
+          {'id': 'szlak', 'type': 'line', 'source': 'szlaki', 'source-layer': 'szlaki'},
+        ],
+      });
+      final s = jsonDecode(stylMozaiki(
+        szablon,
+        kafle: (w) => 'mozaika://${w.name}/{z}/{x}/{y}',
+        granice: const [1, 2, 3, 4],
+        glify: 'https://x/glify',
+        sprite: 'https://x/sprite',
+        tlo: const TloMapy(plik: PlikPaczki(plik: 'tlo.pmtiles', rozmiar: 1, sha256: ''), bbox: [12, 47, 24, 55], maxZoom: 12),
+        online: true,
+      )) as Map<String, dynamic>;
+      final zrodla = s['sources'] as Map<String, dynamic>;
+      expect(zrodla.containsKey('tlo'), isFalse);
+      expect((zrodla['protomaps'] as Map)['bounds'], [-180.0, -85.05, 180.0, 85.05]);
+      expect((zrodla['teren'] as Map)['bounds'], [-180.0, -85.05, 180.0, 85.05]);
+      expect((zrodla['szlaki'] as Map)['bounds'], [1, 2, 3, 4]);
+      expect(zrodla['szlaki-online'], containsPair('tiles', ['mozaika://szlakiOnline/{z}/{x}/{y}']));
+      expect([for (final l in s['layers'] as List) (l as Map)['id']], ['ziemia', 'szlaki-online', 'szlak']);
+    });
+
     test('region w punkcie woli pobrany', () {
       final m = Mozaika(katalog, lokalny: (p) => p.startsWith('gorce'));
       expect(m.regionW(20.0, 49.5)?.id, 'gorce'); // zakładka obu regionów

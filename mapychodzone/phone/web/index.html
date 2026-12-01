@@ -63,7 +63,10 @@
     // który go obejmuje (najpierw ten ze środkiem kafelka). Szlaki z kilku regionów łączymy.
     // Mapa tła (tlo: całe kraje do niskiego zoomu) daje mapę bazową do jej najwyższego zoomu, a wyżej
     // osobne źródło „tlo” poza regionami. Regiony i tło podaje aplikacja: mapyChodzone.mozaika.
-    const ZOOMY = { mapa: [0, 15], szlaki: [8, 14], poziomice: [11, 12], teren: [8, 12], tlo: [0, 12] };
+    // Tryb online (mozaika.online, jak KafleOnline w lib/dane/mozaika.dart): kafelek, którego nie ma
+    // w żadnym pliku, z sieci – mapa bazowa z API Protomaps przez naszego Workera (z tokenem),
+    // szlaki z Waymarked Trails (tylko poza regionami), model terenu z AWS Terrain Tiles.
+    const ZOOMY = { mapa: [0, 15], szlaki: [8, 14], poziomice: [11, 12], teren: [8, 12], tlo: [0, 12], szlakiOnline: [8, 16] };
     const archiwa = new Map();
     // Dane map czyta się z tokenem logowania (Worker przed R2 wpuszcza tylko zalogowanych).
     // Jeden wspólny obiekt nagłówków: FetchSource kopiuje go przy każdym zapytaniu, więc nowy
@@ -85,6 +88,7 @@
     };
     const nachodzi = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
     const zawiera = (b, lon, lat) => lon >= b[0] && lon <= b[2] && lat >= b[1] && lat <= b[3];
+    const obejmuje = (a, b) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
 
     function plikiKafelka(warstwa, z, x, y) {
       const [zMin, zMax] = ZOOMY[warstwa] ?? [99, 0];
@@ -93,7 +97,7 @@
       const { regiony, tlo } = stan.mozaika;
       if (warstwa === 'tlo') {
         // wewnątrz regionu tło byłoby drugą, uboższą kopią mapy regionu
-        const wRegionie = regiony.some((r) => r.bbox[0] <= b[0] && r.bbox[1] <= b[1] && r.bbox[2] >= b[2] && r.bbox[3] >= b[3]);
+        const wRegionie = regiony.some((r) => obejmuje(r.bbox, b));
         return tlo && nachodzi(tlo.bbox, b) && !wRegionie ? [tlo.adres] : [];
       }
       // mapa bazowa do zoomu tła: z jednego pliku tła zamiast z kilku regionów
@@ -104,6 +108,17 @@
         .map((r) => [zawiera(r.bbox, lon, lat) ? 0 : 1, r[warstwa]]);
       k.sort((a, b) => a[0] - b[0]);
       return [...new Set(k.map((e) => e[1]))];
+    }
+
+    function adresOnline(warstwa, z, x, y) {
+      const o = stan.mozaika.online;
+      const [zMin, zMax] = ZOOMY[warstwa] ?? [99, 0];
+      if (!o?.[warstwa] || z < zMin || z > zMax) return null;
+      if (warstwa === 'szlakiOnline') {
+        const b = granicaKafelka(z, x, y);
+        if (stan.mozaika.regiony.some((r) => obejmuje(r.bbox, b))) return null;
+      }
+      return `${o[warstwa]}/${z}/${x}/${y}.${warstwa === 'mapa' ? 'mvt' : 'png'}`;
     }
 
     // --- łączenie kafelków MVT: warstwy o tej samej nazwie w jedną (jak lib/mapa/mvt.dart) ---
@@ -215,8 +230,20 @@
         znalezione = pierwszy ? [pierwszy] : (await Promise.all(pliki.slice(1).map(czytaj))).filter(Boolean).slice(0, 1);
       }
       if (!znalezione.length) {
-        // brak cieniowania: błąd 404 MapLibre przemilcza (pusty PNG to błąd dekodowania obrazu)
-        if (warstwa === 'teren') throw Object.assign(new Error('Brak kafelka'), { status: 404 });
+        const adres = adresOnline(warstwa, z, x, y);
+        if (adres) {
+          let odp = null;
+          try {
+            // token tylko do naszego Workera, nie do obcych serwisów
+            odp = await fetch(adres, { headers: warstwa === 'mapa' ? naglowkiDanych : undefined, signal: abort.signal });
+          } catch (e) {
+            if (abort.signal.aborted) throw e;
+          }
+          const dane = odp?.ok ? new Uint8Array(await odp.arrayBuffer()) : null;
+          if (dane?.byteLength) return { data: dane };
+        }
+        // brak obrazka: błąd 404 MapLibre przemilcza (pusty PNG to błąd dekodowania obrazu)
+        if (warstwa === 'teren' || warstwa === 'szlakiOnline') throw Object.assign(new Error('Brak kafelka'), { status: 404 });
         return { data: new Uint8Array(0) };
       }
       return { data: polaczKafle(znalezione) };

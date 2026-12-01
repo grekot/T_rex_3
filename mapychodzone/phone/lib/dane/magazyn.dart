@@ -126,6 +126,25 @@ class Magazyn implements ZrodloDanych {
     throw Exception('Brak pliku $plik na serwerze (HTTP ${odp.statusCode})');
   }
 
+  /// Kafelek z serwisu online ([KafleOnline]): dane albo null, gdy serwis go nie ma.
+  /// Z [zTokenem] (nasz Worker przed API Protomaps) wymaga logowania.
+  Future<Uint8List?> kafelekOnline(String adres, {required bool zTokenem}) async {
+    final naglowki = {'User-Agent': 'MapyChodzone/1.0'};
+    if (zTokenem) {
+      final token = await _token();
+      if (token == null) throw BrakLogowania();
+      naglowki['Authorization'] = 'Bearer $token';
+    }
+    final http.Response odp;
+    try {
+      odp = await _klient.get(Uri.parse(adres), headers: naglowki).timeout(const Duration(seconds: 20));
+    } on Object catch (e) {
+      throw BrakSieci('$e');
+    }
+    if (zTokenem && (odp.statusCode == 401 || odp.statusCode == 403)) throw BrakLogowania();
+    return odp.statusCode == 200 && odp.bodyBytes.isNotEmpty ? odp.bodyBytes : null;
+  }
+
   /// Katalog regionów z serwera (nowszy niż zapisany przy pobieraniu); null bez internetu
   /// albo bez logowania.
   Future<Katalog?> katalogOnline() async {

@@ -20,7 +20,7 @@ void main() {
     final o = MapaTrasyOffline(tmp.path);
     final kafle = o.kafle(trasa);
     final warstwy = {for (final (w, _) in kafle) w};
-    expect(warstwy, {Warstwa.mapa, Warstwa.szlaki, Warstwa.poziomice, Warstwa.teren});
+    expect(warstwy, {Warstwa.mapa, Warstwa.szlaki, Warstwa.poziomice, Warstwa.teren, Warstwa.szlakiOnline});
     final zoomyMapy = {for (final (w, k) in kafle) if (w == Warstwa.mapa) k.$1};
     expect(zoomyMapy, {8, 9, 10, 11, 12, 13, 14, 15});
     // krótka trasa: kilkadziesiąt kafelków, nie tysiące

@@ -18,7 +18,12 @@ enum Warstwa {
 
   /// Mapa tła poza regionami na zoomach większych niż jej najwyższy (MapLibre powiększa jej kafelki);
   /// osobne źródło w stylu, z kopią warstw mapy bazowej od z13. Wewnątrz regionów puste.
-  tlo('tlo', 0, 12);
+  /// W trybie online ([KafleOnline]) niepotrzebne: wyżej mapę bazową daje API Protomaps.
+  tlo('tlo', 0, 12),
+
+  /// Szlaki poza regionami w trybie online: obrazki PNG z Waymarked Trails (w regionach nasze
+  /// szlaki PTTK). Tylko z sieci ([KafleOnline]), bez plików w regionach.
+  szlakiOnline('szlaki-online', 8, 16);
 
   const Warstwa(this.zrodlo, this.minZoom, this.maxZoom);
 
@@ -28,8 +33,11 @@ enum Warstwa {
 
   bool get laczona => this == szlaki;
 
+  /// Kafelki to obrazki PNG (reszta: wektorowe MVT).
+  bool get png => this == teren || this == szlakiOnline;
+
   PlikPaczki? plik(RegionPaczki r) => switch (this) {
-    tlo => null,
+    tlo || szlakiOnline => null,
     mapa => r.mapa,
     // region pobrany przed 29.11.2026 ma szlaki w GeoJSON: tych nie da się czytać kafelkami
     szlaki => r.szlaki.plik.endsWith('.pmtiles') ? r.szlaki : null,
@@ -38,11 +46,41 @@ enum Warstwa {
   };
 }
 
+/// Kafelki z sieci poza regionami (tryb online, cała Europa i dalej): tam, gdzie żaden plik
+/// (region, mapa tła) nie ma kafelka.
+///
+/// - mapa bazowa: API Protomaps (ten sam schemat v4 co nasze paczki) przez naszego Workera, który
+///   trzyma klucz API i wpuszcza tylko zalogowanych ([protomaps] = adres Workera + `protomaps`),
+/// - szlaki: obrazki Waymarked Trails (bez klucza, CORS dla strony),
+/// - model terenu do cieniowania: AWS Terrain Tiles (terrarium, jak nasze paczki).
+class KafleOnline {
+  const KafleOnline({required this.protomaps});
+
+  final String protomaps;
+
+  static const szlaki = 'https://tile.waymarkedtrails.org/hiking';
+  static const teren = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
+
+  /// Adres kafelka z sieci albo null, gdy warstwy nie ma online (poziomice, tło).
+  String? adres(Warstwa w, int z, int x, int y) => switch (w) {
+    Warstwa.mapa => '$protomaps/$z/$x/$y.mvt',
+    Warstwa.szlakiOnline => '$szlaki/$z/$x/$y.png',
+    Warstwa.teren => '$teren/$z/$x/$y.png',
+    _ => null,
+  };
+
+  /// Zapytanie z tokenem logowania (nasz Worker); inne serwisy są publiczne.
+  static bool zTokenem(Warstwa w) => w == Warstwa.mapa;
+}
+
 /// Regiony katalogu jako jedna mapa: który region daje kafelek, punkty, model terenu.
 class Mozaika {
-  Mozaika(this.katalog, {required this.lokalny});
+  Mozaika(this.katalog, {required this.lokalny, this.online});
 
   final Katalog katalog;
+
+  /// Kafelki z sieci tam, gdzie nie ma ich w plikach (null: tylko regiony i mapa tła).
+  final KafleOnline? online;
 
   /// Czy plik paczki leży w telefonie (w przeglądarce zawsze false).
   final bool Function(String plik) lokalny;
@@ -115,6 +153,18 @@ class Mozaika {
     return pliki.toSet().toList();
   }
 
+  /// Adres kafelka z sieci ([online]), gdy pliki go nie mają; null poza zakresem warstwy.
+  /// Szlaki online tylko poza regionami (w regionie są nasze), także na kafelkach na granicy.
+  String? adresOnline(Warstwa w, int z, int x, int y) {
+    final o = online;
+    if (o == null || z < w.minZoom || z > w.maxZoom) return null;
+    if (w == Warstwa.szlakiOnline) {
+      final bbox = granicaKafelka(z, x, y);
+      if (regiony.any((r) => _obejmuje(r.bbox, bbox))) return null;
+    }
+    return o.adres(w, z, x, y);
+  }
+
   /// Regiony i mapa tła dla strony (web/index.html): granice i adresy plików warstw.
   String jsonDlaStrony(String Function(String plik) adres) => jsonEncode({
     'regiony': [
@@ -126,6 +176,12 @@ class Mozaika {
         },
     ],
     if (katalog.tlo case final t?) 'tlo': {'bbox': t.bbox, 'maxZoom': t.maxZoom, 'adres': adres(t.plik.plik)},
+    if (online case final o?)
+      'online': {
+        Warstwa.mapa.name: o.protomaps,
+        Warstwa.szlakiOnline.name: KafleOnline.szlaki,
+        Warstwa.teren.name: KafleOnline.teren,
+      },
   });
 }
 
@@ -151,6 +207,9 @@ double _sinh(double x) => (exp(x) - exp(-x)) / 2;
 /// Z mapą tła ([tlo]) styl dostaje źródło `tlo` i kopię warstw mapy bazowej od z13: na niższych
 /// zoomach mapa bazowa sama czyta tło ([Mozaika.plikiKafelka]), a wyżej poza regionami nie ma
 /// kafelków, więc widać powiększone kafelki tła.
+///
+/// W trybie [online] (kafelki z sieci poza regionami, [KafleOnline]) tła nie trzeba: mapa bazowa
+/// i model terenu obejmują cały świat, a pod naszymi szlakami są szlaki Waymarked Trails.
 String stylMozaiki(
   String szablon, {
   required String Function(Warstwa w) kafle,
@@ -158,7 +217,9 @@ String stylMozaiki(
   required String glify,
   required String sprite,
   TloMapy? tlo,
+  bool online = false,
 }) {
+  if (online) tlo = null;
   final j = jsonDecode(szablon.replaceAll('{GLIFY}', glify).replaceAll('{SPRITE}', sprite)) as Map<String, dynamic>;
   final zrodla = j['sources'] as Map<String, dynamic>;
   if (tlo != null) {
@@ -179,15 +240,40 @@ String stylMozaiki(
     }
     j['layers'] = warstwy;
   }
+  if (online) {
+    zrodla[Warstwa.szlakiOnline.zrodlo] = {
+      'type': 'raster',
+      'tileSize': 256,
+      'attribution':
+          'Szlaki poza regionami: <a href="https://hiking.waymarkedtrails.org">Waymarked Trails</a> (CC BY-SA)',
+    };
+    // pod naszymi szlakami (w regionach i tak ich nie ma, ale na granicy kafelki się nakładają)
+    final warstwy = (j['layers'] as List).cast<Map<String, dynamic>>();
+    final i = warstwy.indexWhere((l) => l['source'] == Warstwa.szlaki.zrodlo);
+    warstwy.insert(i < 0 ? warstwy.length : i, {
+      'id': 'szlaki-online',
+      'type': 'raster',
+      'source': Warstwa.szlakiOnline.zrodlo,
+      'paint': {'raster-opacity': 0.85},
+    });
+    final teren = zrodla[Warstwa.teren.zrodlo] as Map<String, dynamic>?;
+    if (teren != null) {
+      teren['attribution'] =
+          '${teren['attribution'] ?? ''} · poza regionami: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a>';
+    }
+  }
+  // online mapa bazowa, model terenu i szlaki są wszędzie (świat w rzucie Mercatora)
+  const swiat = [-180.0, -85.05, 180.0, 85.05];
   for (final w in Warstwa.values) {
     final z = zrodla[w.zrodlo] as Map<String, dynamic>?;
     if (z == null) continue;
+    final wszedzie = online && (w == Warstwa.mapa || w == Warstwa.teren || w == Warstwa.szlakiOnline);
     z
       ..remove('url')
       ..['tiles'] = [kafle(w)]
       ..['minzoom'] = w.minZoom
       ..['maxzoom'] = w == Warstwa.tlo ? tlo!.maxZoom : w.maxZoom
-      ..['bounds'] = w == Warstwa.tlo ? tlo!.bbox : granice;
+      ..['bounds'] = w == Warstwa.tlo ? tlo!.bbox : (wszedzie ? swiat : granice);
   }
   final punkty = zrodla['punkty'] as Map<String, dynamic>?;
   if (punkty != null) punkty['data'] = pustyGeojson;

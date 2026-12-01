@@ -3,7 +3,12 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.19** (1.12.2026): pasek „Szczyt: … / Dodaj do trasy” po wyszukaniu miejsca ma krzyżyk
+Stan: **0.0.20** (1.12.2026): tryb online na całym świecie poza regionami (z internetem i po
+zalogowaniu): mapa bazowa do z15 z API Protomaps przez Workera (on trzyma klucz; trasa `/protomaps/…`),
+szlaki jako obrazki z Waymarked Trails (tylko poza regionami, pod naszymi szlakami), cieniowanie z AWS
+Terrain Tiles; w regionach nadal tylko nasze dane. Mapa wraca do ostatniego widoku także poza regionami.
+Bez trybu online: `--dart-define=BEZ_ONLINE=true`.
+0.0.19 (1.12.2026): pasek „Szczyt: … / Dodaj do trasy” po wyszukaniu miejsca ma krzyżyk
 (zamyka go razem z kółkiem), znika po 8 s i po dotknięciu mapy (dawniej zostawał na stałe, bo pasek
 z przyciskiem we Flutterze domyślnie się nie chowa); tak samo pasek po pobraniu zdjęć lotniczych.
 0.0.18 (1.12.2026): dane mapy online (strona i niepobrane regiony w telefonie) z prywatnego
@@ -123,7 +128,8 @@ Android: `MainActivity.kt` (kanały `urzadzenie`, `trasy`, `pozycje`), `Trasy.kt
 
 ## Licencje
 
-- Dane mapy i szlaków: © OpenStreetMap contributors (ODbL); mapa bazowa: Protomaps.
+- Dane mapy i szlaków: © OpenStreetMap contributors (ODbL); mapa bazowa: Protomaps (offline i API online).
+- Tryb online: szlaki © Waymarked Trails (CC BY-SA), cieniowanie AWS Terrain Tiles (Mapzen i źródła danych wysokościowych).
 - Poziomice i model terenu: Copernicus DEM GLO-30 © DLR e.V. 2010-2014 i © Airbus Defence and Space GmbH 2014-2018 (Copernicus, UE, ESA).
 - [BRouter](https://github.com/abrensch/brouter) 1.7.10: MIT (jar i profil `hiking-mountain.brf`, `lookups.dat`).
 - Fonty Noto Sans: SIL OFL (`assets/mapa/glify/OFL.txt`); ikony mapy: Protomaps basemaps-assets (MIT).

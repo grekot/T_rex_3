@@ -51,8 +51,11 @@ class SerwerKafli {
     try {
       final c = zadanie.uri.pathSegments;
       final w = c.length == 4 ? Warstwa.values.where((w) => w.name == c[0]).firstOrNull : null;
-      final (z, x, y) = (int.tryParse(c.elementAtOrNull(1) ?? ''), int.tryParse(c.elementAtOrNull(2) ?? ''),
-          int.tryParse(c.elementAtOrNull(3) ?? ''));
+      final (z, x, y) = (
+        int.tryParse(c.elementAtOrNull(1) ?? ''),
+        int.tryParse(c.elementAtOrNull(2) ?? ''),
+        int.tryParse(c.elementAtOrNull(3) ?? ''),
+      );
       final m = mozaika;
       if (w == null || z == null || x == null || y == null || m == null) {
         odp.statusCode = HttpStatus.notFound;
@@ -61,7 +64,7 @@ class SerwerKafli {
         if (dane == null) {
           odp.statusCode = HttpStatus.noContent;
         } else {
-          odp.headers.contentType = w == Warstwa.teren ? ContentType('image', 'png') : ContentType('application', 'x-protobuf');
+          odp.headers.contentType = w.png ? ContentType('image', 'png') : ContentType('application', 'x-protobuf');
           odp.add(dane);
         }
       }
@@ -71,7 +74,8 @@ class SerwerKafli {
     await odp.close();
   }
 
-  /// Kafelek warstwy z regionów (rozpakowany); null, gdy żaden region go nie ma.
+  /// Kafelek warstwy z regionów (rozpakowany), a gdy żaden go nie ma – z sieci ([Mozaika.online]);
+  /// null, gdy nigdzie go nie ma.
   ///
   /// Z sieci każdy plik to 2–3 zapytania (katalogi archiwum, kafelek), więc regiony czytamy naraz,
   /// nie po kolei: szlaki ze wszystkich, inne warstwy najpierw z pierwszego (zwykle ma kafelek),
@@ -83,18 +87,33 @@ class SerwerKafli {
     if (!bladSieci) {
       if (_dane.trasyOffline.kafelek(w, z, x, y) case final zPasa?) return zPasa.isEmpty ? null : zPasa;
     }
-    final pliki = m.plikiKafelka(w, z, x, y, online: bladSieci || _siecDostepna);
-    if (pliki.isEmpty) return null;
+    final siec = bladSieci || _siecDostepna;
+    final pliki = m.plikiKafelka(w, z, x, y, online: siec);
     if (w.laczona) {
       final wszystkie = [
         for (final d in await Future.wait(pliki.map((p) => _czytaj(m, p, z, x, y, bladSieci: bladSieci)))) ?d,
       ];
       return wszystkie.isEmpty ? null : polaczKafleMvt(wszystkie);
     }
-    final pierwszy = await _czytaj(m, pliki.first, z, x, y, bladSieci: bladSieci);
-    if (pierwszy != null) return pierwszy;
-    final reszta = await Future.wait(pliki.skip(1).map((p) => _czytaj(m, p, z, x, y, bladSieci: bladSieci)));
-    return reszta.nonNulls.firstOrNull;
+    if (pliki.isNotEmpty) {
+      final pierwszy = await _czytaj(m, pliki.first, z, x, y, bladSieci: bladSieci);
+      if (pierwszy != null) return pierwszy;
+      final reszta = await Future.wait(pliki.skip(1).map((p) => _czytaj(m, p, z, x, y, bladSieci: bladSieci)));
+      if (reszta.nonNulls.firstOrNull case final d?) return d;
+    }
+    final adres = siec ? m.adresOnline(w, z, x, y) : null;
+    return adres == null ? null : _zOnline(w, adres, bladSieci: bladSieci);
+  }
+
+  /// Kafelek z serwisu online; null, gdy go tam nie ma albo nie ma sieci.
+  Future<Uint8List?> _zOnline(Warstwa w, String adres, {bool bladSieci = false}) async {
+    try {
+      return await _dane.kafelekOnline(adres, zTokenem: KafleOnline.zTokenem(w));
+    } on BrakSieci {
+      _bezSieciDo = DateTime.now().add(const Duration(seconds: 20));
+      if (bladSieci) rethrow;
+      return null;
+    }
   }
 
   /// Kafelek z jednego pliku; null, gdy go tam nie ma albo nie da się przeczytać.
