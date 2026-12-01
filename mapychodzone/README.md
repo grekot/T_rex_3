@@ -3,7 +3,11 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.21** (1.12.2026): szlaki Waymarked Trails tylko na kafelkach, które w ogóle nie
+Stan: **0.0.22** (1.12.2026): telefon nie gubi kawałków mapy przy słabej sieci: serwer kafelków po
+błędzie sieci odpowiada 503 (MapLibre ponawia), a 204 („pusto”, które MapLibre pamięta) tylko wtedy, gdy
+kafelka naprawdę nie ma; dawniej jeden błąd dawał na 20 s puste kafelki i z daleka znikały całe pasy mapy.
+Mapa wzdłuż trasy nie zapisuje pustego kafelka po błędzie Workera. Testy serwera kafelków z siecią z błędami.
+0.0.21 (1.12.2026): szlaki Waymarked Trails tylko na kafelkach, które w ogóle nie
 dotykają regionu, i od z10 (w 0.0.20 zgrubne kafelki z9–z10 zahaczające o region MapLibre rozciągał
 w regionie w grube, rozmyte pasy i białe prostokąty).
 0.0.20 (1.12.2026): tryb online na całym świecie poza regionami (z internetem i po
@@ -110,7 +114,14 @@ Firebase: `node tool\configure.mjs` zapisuje `lib/firebase_options.dart` (poza r
 `flutter build web --dart-define=EMULATOR=localhost` (Auth 9099, Firestore 8080).
 
 Testy: `flutter test` w `phone` (trasa i DIN, katalog paczek, styl, magazyn regionów, PMTiles,
-trasa na przełaj, zapisana trasa).
+trasa na przełaj, zapisana trasa, mozaika regionów i tryb online, serwer kafelków telefonu przez
+HTTP z siecią z błędami: `test/serwer_kafli_test.dart`).
+
+Przed wydaniem zmian mapy obejrzeć na stronie (`node tool\web.mjs serwer 8090`, zalogowany) i na
+telefonie: środek regionu (Tatry z13), granica regionu z bliska (Pieniny – Trzy Korony z12, Gorce –
+Turbacz z12), widok z daleka (z7 Kraków–Tarnów–Kielce, z przesuwaniem tam i z powrotem), miejsce poza
+regionami (Jura – Ojców z13) i za granicą (Alpy). Testy nie widzą wyglądu mapy (np. rozciągniętych
+kafelków), a strona i telefon czytają kafelki osobnym kodem (`web/index.html` i `serwer_kafli.dart`).
 
 ## Układ kodu (`phone/lib`)
 

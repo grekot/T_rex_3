@@ -43,7 +43,11 @@ String nazwaRd5(double lon, double lat) {
 }
 
 class Magazyn implements ZrodloDanych {
-  Magazyn(this.katalog, {Future<String?> Function()? token}) : _token = token ?? Konto.token;
+  /// [klient] i [adres] podmieniają testy (sieć z błędami bez prawdziwego serwera).
+  Magazyn(this.katalog, {Future<String?> Function()? token, http.Client? klient, Uri? adres})
+    : _token = token ?? Konto.token,
+      _klient = klient ?? http.Client(),
+      _adres = adres ?? adresDanychOnline;
 
   /// Token logowania do danych online ([adresDanych]); null bez logowania.
   final Future<String?> Function() _token;
@@ -72,7 +76,8 @@ class Magazyn implements ZrodloDanych {
   /// Region niepobrany mapa czyta stąd, kawałkami, gdy telefon ma internet.
   static final adresDanychOnline = Uri.parse(adresDanych);
 
-  final http.Client _klient = http.Client();
+  final http.Client _klient;
+  final Uri _adres;
 
   /// Mapa pobrana tylko wzdłuż tras (kafelki i punkty), bez całych regionów.
   late final MapaTrasyOffline trasyOffline = MapaTrasyOffline(katalog);
@@ -113,7 +118,7 @@ class Magazyn implements ZrodloDanych {
     final http.Response odp;
     try {
       odp = await _klient
-          .get(adresDanychOnline.resolve(plik), headers: {...?naglowki, 'Authorization': 'Bearer $token'})
+          .get(_adres.resolve(plik), headers: {...?naglowki, 'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 20));
     } on Object catch (e) {
       throw BrakSieci('$e');
@@ -152,7 +157,7 @@ class Magazyn implements ZrodloDanych {
       final token = await _token();
       if (token == null) return null;
       final odp = await _klient
-          .get(adresDanychOnline.resolve('katalog.json'), headers: {'Authorization': 'Bearer $token'})
+          .get(_adres.resolve('katalog.json'), headers: {'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 6));
       if (odp.statusCode != 200) return null;
       return Katalog.zJson(jsonDecode(utf8.decode(odp.bodyBytes)) as Map<String, dynamic>);

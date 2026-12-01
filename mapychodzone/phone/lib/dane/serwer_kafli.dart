@@ -1,5 +1,6 @@
 import 'dart:io';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import '../mapa/mvt.dart';
 import '../teren/pmtiles.dart';
@@ -14,10 +15,13 @@ import 'mozaika.dart';
 /// `http://127.0.0.1:<port>/<warstwa>/{z}/{x}/{y}`, a serwer wybiera region ([Mozaika.plikiKafelka])
 /// i czyta kafelek z pliku albo z sieci. Szlaki z kilku regionów łączy w jeden kafelek.
 class SerwerKafli {
-  SerwerKafli._(this._serwer, this._dane);
+  SerwerKafli._(this._serwer, this._dane, this._przerwaPoBledzie);
 
   final HttpServer _serwer;
   final Magazyn _dane;
+
+  /// Jak długo po błędzie sieci nie próbujemy serwera.
+  final Duration _przerwaPoBledzie;
   Mozaika? mozaika;
 
   /// Archiwa PMTiles według pliku i miejsca (telefon / sieć: po pobraniu regionu ten sam plik
@@ -33,11 +37,20 @@ class SerwerKafli {
   static Future<SerwerKafli> uruchom(Magazyn dane) async {
     final s = _jedyny;
     if (s != null) return s;
+    return _jedyny = await osobny(dane);
+  }
+
+  /// Osobny serwer (testy: własny magazyn i krótsza przerwa po błędzie sieci); [zamknij] po użyciu.
+  @visibleForTesting
+  static Future<SerwerKafli> osobny(Magazyn dane, {Duration przerwaPoBledzie = const Duration(seconds: 20)}) async {
     final serwer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final nowy = _jedyny = SerwerKafli._(serwer, dane);
+    final nowy = SerwerKafli._(serwer, dane, przerwaPoBledzie);
     serwer.listen(nowy._obsluz);
     return nowy;
   }
+
+  @visibleForTesting
+  Future<void> zamknij() => _serwer.close(force: true);
 
   /// Po pobraniu, aktualizacji albo usunięciu regionu: pliki w telefonie mogły się zmienić.
   void zapomnijArchiwa() => _archiwa.clear();
@@ -68,6 +81,9 @@ class SerwerKafli {
           odp.add(dane);
         }
       }
+    } on KafelekChwilowoNiedostepny {
+      // MapLibre po 5xx ponawia (po 1, 2, 4… s), a 204 zapamiętuje jako pusty kafelek na stałe
+      odp.statusCode = HttpStatus.serviceUnavailable;
     } on Object {
       odp.statusCode = HttpStatus.noContent;
     }
@@ -81,6 +97,10 @@ class SerwerKafli {
   /// nie po kolei: szlaki ze wszystkich, inne warstwy najpierw z pierwszego (zwykle ma kafelek),
   /// a dopiero gdy go nie ma – z pozostałych równocześnie.
   ///
+  /// Gdy kafelka nie ma, bo nie dało się go teraz przeczytać z sieci (błąd, przerwa po błędzie),
+  /// rzuca [KafelekChwilowoNiedostepny]: pusty kafelek MapLibre pamiętałby, dopóki go nie wyrzuci
+  /// z pamięci (dawniej po jednym błędzie sieci przez 20 s znikały całe kawałki mapy).
+  ///
   /// Najpierw mapa trasy offline (pas wokół pobranych tras). Z [bladSieci] (pobieranie tego pasa)
   /// brak internetu kończy się wyjątkiem [BrakSieci], a nie pustym kafelkiem.
   Future<Uint8List?> kafelek(Mozaika m, Warstwa w, int z, int x, int y, {bool bladSieci = false}) async {
@@ -89,44 +109,62 @@ class SerwerKafli {
     }
     final siec = bladSieci || _siecDostepna;
     final pliki = m.plikiKafelka(w, z, x, y, online: siec);
+    final proba = _Proba();
+    // bez sieci (przerwa po błędzie) pomijamy pliki z serwera i serwisy online: brak kafelka nie jest pewny
+    if (!siec && (m.plikiKafelka(w, z, x, y).length > pliki.length || m.adresOnline(w, z, x, y) != null)) {
+      proba.blad = true;
+    }
     if (w.laczona) {
       final wszystkie = [
-        for (final d in await Future.wait(pliki.map((p) => _czytaj(m, p, z, x, y, bladSieci: bladSieci)))) ?d,
+        for (final d in await Future.wait(pliki.map((p) => _czytaj(m, p, z, x, y, proba, bladSieci: bladSieci)))) ?d,
       ];
-      return wszystkie.isEmpty ? null : polaczKafleMvt(wszystkie);
-    }
-    if (pliki.isNotEmpty) {
-      final pierwszy = await _czytaj(m, pliki.first, z, x, y, bladSieci: bladSieci);
+      if (wszystkie.isNotEmpty) return polaczKafleMvt(wszystkie);
+    } else if (pliki.isNotEmpty) {
+      final pierwszy = await _czytaj(m, pliki.first, z, x, y, proba, bladSieci: bladSieci);
       if (pierwszy != null) return pierwszy;
-      final reszta = await Future.wait(pliki.skip(1).map((p) => _czytaj(m, p, z, x, y, bladSieci: bladSieci)));
+      final reszta = await Future.wait(pliki.skip(1).map((p) => _czytaj(m, p, z, x, y, proba, bladSieci: bladSieci)));
       if (reszta.nonNulls.firstOrNull case final d?) return d;
     }
-    final adres = siec ? m.adresOnline(w, z, x, y) : null;
-    return adres == null ? null : _zOnline(w, adres, bladSieci: bladSieci);
+    final adres = siec && !w.laczona ? m.adresOnline(w, z, x, y) : null;
+    final dane = adres == null ? null : await _zOnline(w, adres, proba, bladSieci: bladSieci);
+    if (dane == null && proba.blad) throw const KafelekChwilowoNiedostepny();
+    return dane;
   }
 
-  /// Kafelek z serwisu online; null, gdy go tam nie ma albo nie ma sieci.
-  Future<Uint8List?> _zOnline(Warstwa w, String adres, {bool bladSieci = false}) async {
+  /// Kafelek z serwisu online; null, gdy go tam nie ma, nie ma sieci albo logowania.
+  Future<Uint8List?> _zOnline(Warstwa w, String adres, _Proba proba, {bool bladSieci = false}) async {
     try {
       return await _dane.kafelekOnline(adres, zTokenem: KafleOnline.zTokenem(w));
-    } on BrakSieci {
-      _bezSieciDo = DateTime.now().add(const Duration(seconds: 20));
+    } on BrakLogowania {
       if (bladSieci) rethrow;
+      return null;
+    } on BrakSieci {
+      _bezSieciDo = DateTime.now().add(_przerwaPoBledzie);
+      if (bladSieci) rethrow;
+      proba.blad = true;
       return null;
     }
   }
 
-  /// Kafelek z jednego pliku; null, gdy go tam nie ma albo nie da się przeczytać.
-  Future<Uint8List?> _czytaj(Mozaika m, String plik, int z, int x, int y, {bool bladSieci = false}) async {
+  /// Kafelek z jednego pliku; null, gdy go tam nie ma albo nie da się przeczytać (błąd sieci
+  /// zaznacza w [proba]; uszkodzony plik w telefonie to po prostu brak kafelka).
+  Future<Uint8List?> _czytaj(Mozaika m, String plik, int z, int x, int y, _Proba proba, {bool bladSieci = false}) async {
+    final lokalny = m.lokalny(plik);
     try {
-      final dane = await _archiwum(plik, lokalny: m.lokalny(plik)).kafelek(z, x, y);
+      final dane = await _archiwum(plik, lokalny: lokalny).kafelek(z, x, y);
       return dane == null || dane.isEmpty ? null : dane;
-    } on BrakSieci {
-      _bezSieciDo = DateTime.now().add(const Duration(seconds: 20));
+    } on BrakLogowania {
       if (bladSieci) rethrow;
       return null;
+    } on BrakSieci {
+      _bezSieciDo = DateTime.now().add(_przerwaPoBledzie);
+      if (bladSieci) rethrow;
+      proba.blad = true;
+      return null;
     } on Object {
-      return null; // uszkodzony albo niepełny plik
+      // z serwera (np. chwilowy błąd Workera) spróbujemy później; plik w telefonie jest uszkodzony
+      if (!lokalny) proba.blad = true;
+      return null;
     }
   }
 
@@ -136,4 +174,17 @@ class SerwerKafli {
       lokalny ? (od, dl) => _dane.zakresZTelefonu(plik, od, dl) : (od, dl) => _dane.zakresZSieci(plik, od, dl),
     ),
   );
+}
+
+/// Czy przy czytaniu kafelka coś się nie udało z powodu sieci (wtedy brak kafelka nie jest pewny).
+class _Proba {
+  bool blad = false;
+}
+
+/// Kafelka nie dało się teraz przeczytać (sieć); serwer odpowiada 503, żeby MapLibre spróbował
+/// ponownie, a pobieranie mapy wzdłuż trasy zostawia go na później.
+class KafelekChwilowoNiedostepny implements Exception {
+  const KafelekChwilowoNiedostepny();
+  @override
+  String toString() => 'Kafelek chwilowo niedostępny (sieć)';
 }
