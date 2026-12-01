@@ -23,7 +23,7 @@ enum Warstwa {
 
   /// Szlaki poza regionami w trybie online: obrazki PNG z Waymarked Trails (w regionach nasze
   /// szlaki PTTK). Tylko z sieci ([KafleOnline]), bez plików w regionach.
-  szlakiOnline('szlaki-online', 8, 16);
+  szlakiOnline('szlaki-online', 10, 16);
 
   const Warstwa(this.zrodlo, this.minZoom, this.maxZoom);
 
@@ -154,13 +154,15 @@ class Mozaika {
   }
 
   /// Adres kafelka z sieci ([online]), gdy pliki go nie mają; null poza zakresem warstwy.
-  /// Szlaki online tylko poza regionami (w regionie są nasze), także na kafelkach na granicy.
+  /// Szlaki online tylko na kafelkach, które w ogóle nie dotykają regionu (w regionie są nasze).
+  /// Brak kafelka w regionie i tak nic nie zmienia: kafelek nadrzędny też dotyka regionu, więc
+  /// MapLibre nie ma czego rozciągnąć (dawniej rozciągał zgrubne z9–z10 na pół ekranu).
   String? adresOnline(Warstwa w, int z, int x, int y) {
     final o = online;
     if (o == null || z < w.minZoom || z > w.maxZoom) return null;
     if (w == Warstwa.szlakiOnline) {
       final bbox = granicaKafelka(z, x, y);
-      if (regiony.any((r) => _obejmuje(r.bbox, bbox))) return null;
+      if (regiony.any((r) => _nachodzi(r.bbox, bbox))) return null;
     }
     return o.adres(w, z, x, y);
   }

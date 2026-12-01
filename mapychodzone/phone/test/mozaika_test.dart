@@ -225,6 +225,10 @@ void main() {
       // Zakopane z13: w regionie bez szlaków online (są nasze), mapa online jako zapas
       expect(m.adresOnline(Warstwa.szlakiOnline, 13, 4549, 2803), isNull);
       expect(m.adresOnline(Warstwa.mapa, 13, 4549, 2803), isNotNull);
+      // kafelek, który tylko zahacza o region, też bez szlaków online (MapLibre rozciągałby go
+      // w regionie zamiast brakujących głębszych kafelków), a poniżej z10 wcale
+      expect(m.adresOnline(Warstwa.szlakiOnline, 10, 568, 350), isNull);
+      expect(m.adresOnline(Warstwa.szlakiOnline, 9, 276, 173), isNull);
       // poza zoomami i warstwy bez wersji online
       expect(m.adresOnline(Warstwa.mapa, 16, 1, 1), isNull);
       expect(m.adresOnline(Warstwa.poziomice, 12, 2212, 1387), isNull);

@@ -3,7 +3,10 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.20** (1.12.2026): tryb online na całym świecie poza regionami (z internetem i po
+Stan: **0.0.21** (1.12.2026): szlaki Waymarked Trails tylko na kafelkach, które w ogóle nie
+dotykają regionu, i od z10 (w 0.0.20 zgrubne kafelki z9–z10 zahaczające o region MapLibre rozciągał
+w regionie w grube, rozmyte pasy i białe prostokąty).
+0.0.20 (1.12.2026): tryb online na całym świecie poza regionami (z internetem i po
 zalogowaniu): mapa bazowa do z15 z API Protomaps przez Workera (on trzyma klucz; trasa `/protomaps/…`),
 szlaki jako obrazki z Waymarked Trails (tylko poza regionami, pod naszymi szlakami), cieniowanie z AWS
 Terrain Tiles; w regionach nadal tylko nasze dane. Mapa wraca do ostatniego widoku także poza regionami.

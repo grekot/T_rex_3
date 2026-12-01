@@ -29,7 +29,7 @@ class MapaTrasyOffline {
     Warstwa.poziomice: (11, 12),
     Warstwa.teren: (8, 12),
     // poza regionami (w regionie serwer kafelków daje pusty, więc nic nie zajmuje)
-    Warstwa.szlakiOnline: (8, 15),
+    Warstwa.szlakiOnline: (10, 15),
   };
 
   /// Średni rozmiar kafelka (bajty) do szacunku przed pobraniem.
