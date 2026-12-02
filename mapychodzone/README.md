@@ -3,7 +3,11 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.25** (2.12.2026): wyraźne granice państw (fioletowa przerywana linia na jasnej wstędze;
+Stan: **0.0.26** (2.12.2026): szlaki poza regionami i na ich granicach z jednego pliku całej Europy
+(`szlaki-europa.pmtiles`, ok. 0,9 GB w R2, czytany kawałkami; pole `szlakiEuropa` w katalogu) w naszym
+stylu zamiast obrazków Waymarked Trails (grube pasy i tabliczki). Kafelek w całości w regionie – szlaki
+regionu jak dotąd; bez sieci szlaki pobranych regionów. Starszy katalog: dalej Waymarked Trails.
+0.0.25 (2.12.2026): wyraźne granice państw (fioletowa przerywana linia na jasnej wstędze;
 w stylu bazowym Protomaps szara linia ~1 px ginęła pod lasem i cieniowaniem). Aplikacja poprawia styl
 sama (`wyrazneGranice` w `mozaika.dart`), bo styl jest w wydaniu danych; `narzedzia/styl.mjs` w repozytorium
 danych robi to samo od następnego wydania. Parkingi przy szlakach (niebieskie „P”; dane w punktach

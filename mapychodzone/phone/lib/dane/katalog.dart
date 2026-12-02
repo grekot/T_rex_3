@@ -105,6 +105,7 @@ class Katalog {
     required this.rd5Zrodlo,
     required this.regiony,
     this.tlo,
+    this.szlakiEuropa,
   });
 
   final int wersja;
@@ -112,6 +113,10 @@ class Katalog {
   /// Mapa tła dla całych krajów (bez szlaków, do niskiego zoomu), czytana online; wypełnia
   /// miejsca poza regionami. Starsze katalogi jej nie mają.
   final TloMapy? tlo;
+
+  /// Szlaki piesze całej Europy (jedna warstwa kafelków, czytana online) poza regionami,
+  /// zamiast obrazków Waymarked Trails. Katalogi sprzed 3.12.2026 jej nie mają.
+  final SzlakiEuropy? szlakiEuropa;
 
   /// Format paczek (patrz [wymaganyFormatPaczek]).
   final int format;
@@ -157,6 +162,9 @@ class Katalog {
           .map((e) => RegionPaczki.zJson(e as Map<String, dynamic>))
           .toList(),
       tlo: j['tlo'] == null ? null : TloMapy.zJson(j['tlo'] as Map<String, dynamic>),
+      szlakiEuropa: j['szlakiEuropa'] == null
+          ? null
+          : SzlakiEuropy.zJson(j['szlakiEuropa'] as Map<String, dynamic>),
     );
   }
 }
@@ -175,5 +183,20 @@ class TloMapy {
         plik: PlikPaczki.zJson(j),
         bbox: (j['bbox'] as List).map((e) => (e as num).toDouble()).toList(),
         maxZoom: (j['maxZoom'] as num).toInt(),
+      );
+}
+
+/// Szlaki Europy: plik kafelków (jak szlaki regionów, warstwa `szlaki`) dla prostokąta [bbox].
+class SzlakiEuropy {
+  const SzlakiEuropy({required this.plik, required this.bbox});
+
+  final PlikPaczki plik;
+
+  /// [lon_min, lat_min, lon_max, lat_max]
+  final List<double> bbox;
+
+  factory SzlakiEuropy.zJson(Map<String, dynamic> j) => SzlakiEuropy(
+        plik: PlikPaczki.zJson(j),
+        bbox: (j['bbox'] as List).map((e) => (e as num).toDouble()).toList(),
       );
 }

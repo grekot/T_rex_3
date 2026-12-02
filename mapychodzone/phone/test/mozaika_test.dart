@@ -268,6 +268,77 @@ void main() {
       expect([for (final l in s['layers'] as List) (l as Map)['id']], ['ziemia', 'szlaki-online', 'szlak']);
     });
 
+    test('szlaki Europy: poza wnętrzem regionu jeden plik Europy, bez Waymarked Trails', () {
+      final zEuropa = Katalog.zJson({
+        'wersja': 1,
+        'wydanie': 't',
+        'format': 3,
+        'daneOsm': '2026-11-27',
+        'styl': {'plik': 'styl.json', 'rozmiar': 1, 'sha256': ''},
+        'rd5Zrodlo': '',
+        'regiony': <Object>[],
+        'szlakiEuropa': {
+          'plik': 'szlaki-europa.pmtiles',
+          'rozmiar': 1,
+          'sha256': '',
+          'bbox': [-30, 27, 70, 82],
+        },
+      });
+      expect(zEuropa.szlakiEuropa?.bbox, [-30.0, 27.0, 70.0, 82.0]);
+      final k = Katalog(
+        wersja: 1,
+        wydanie: 't',
+        format: 3,
+        daneOsm: '2026-11-27',
+        styl: const PlikPaczki(plik: 'styl.json', rozmiar: 1, sha256: ''),
+        rd5Zrodlo: '',
+        regiony: [tatry, gorce],
+        szlakiEuropa: zEuropa.szlakiEuropa,
+      );
+      const online = KafleOnline(protomaps: 'https://w.example/protomaps');
+      final m = Mozaika(k, lokalny: (p) => p.startsWith('gorce'), online: online);
+      // Zakopane z12 – w całości w regionie: szlaki regionu
+      expect(m.plikiKafelka(Warstwa.szlaki, 12, 2274, 1401), ['tatry-szlaki.pmtiles']);
+      // z8 na obu regionach i poza nimi: sama Europa (regiony ucinają szlaki na swojej granicy)
+      expect(m.plikiKafelka(Warstwa.szlaki, 8, 142, 87), ['szlaki-europa.pmtiles']);
+      // Praga z14 (poza regionami)
+      expect(m.plikiKafelka(Warstwa.szlaki, 14, 8848, 5550), ['szlaki-europa.pmtiles']);
+      // bez sieci: szlaki pobranego regionu
+      expect(m.plikiKafelka(Warstwa.szlaki, 8, 142, 87, online: false), ['gorce-szlaki.pmtiles']);
+      // inne warstwy bez zmian, obrazków Waymarked już nie ma
+      expect(m.plikiKafelka(Warstwa.mapa, 12, 2274, 1401), ['tatry.pmtiles']);
+      expect(m.adresOnline(Warstwa.szlakiOnline, 14, 8848, 5550), isNull);
+      final strona = jsonDecode(m.jsonDlaStrony((p) => 'https://d/$p')) as Map<String, dynamic>;
+      expect(strona['szlakiEuropa'], {
+        'bbox': [-30.0, 27.0, 70.0, 82.0],
+        'adres': 'https://d/szlaki-europa.pmtiles',
+      });
+      expect((strona['online'] as Map).containsKey('szlakiOnline'), isFalse);
+
+      final s = jsonDecode(stylMozaiki(
+        jsonEncode({
+          'version': 8,
+          'sources': {
+            'protomaps': {'type': 'vector', 'url': 'pmtiles://{PACZKA}'},
+            'szlaki': {'type': 'vector', 'url': 'pmtiles://{SZLAKI}'},
+          },
+          'layers': [
+            {'id': 'szlak', 'type': 'line', 'source': 'szlaki', 'source-layer': 'szlaki'},
+          ],
+        }),
+        kafle: (w) => 'mozaika://${w.name}/{z}/{x}/{y}',
+        granice: const [19.45, 49.0, 20.75, 49.95],
+        glify: 'https://x/glify',
+        sprite: 'https://x/sprite',
+        szlakiEuropa: k.szlakiEuropa,
+        online: true,
+      )) as Map<String, dynamic>;
+      final zrodla = s['sources'] as Map<String, dynamic>;
+      expect((zrodla['szlaki'] as Map)['bounds'], [-30.0, 27.0, 70.0, 82.0]);
+      expect(zrodla.containsKey('szlaki-online'), isFalse);
+      expect([for (final l in s['layers'] as List) (l as Map)['id']], ['szlak']);
+    });
+
     test('region w punkcie woli pobrany', () {
       final m = Mozaika(katalog, lokalny: (p) => p.startsWith('gorce'));
       expect(m.regionW(20.0, 49.5)?.id, 'gorce'); // zakładka obu regionów

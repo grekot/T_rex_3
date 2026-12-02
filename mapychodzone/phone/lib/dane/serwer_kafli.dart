@@ -140,7 +140,8 @@ class SerwerKafli {
     final pliki = m.plikiKafelka(w, z, x, y, online: siec);
     final proba = _Proba();
     // bez sieci (przerwa po błędzie) pomijamy pliki z serwera i serwisy online: brak kafelka nie jest pewny
-    if (!siec && (m.plikiKafelka(w, z, x, y).length > pliki.length || m.adresOnline(w, z, x, y) != null)) {
+    // (z siecią szlaki bywają z innego pliku: Europy zamiast pobranych regionów)
+    if (!siec && (m.plikiKafelka(w, z, x, y).any((p) => !pliki.contains(p)) || m.adresOnline(w, z, x, y) != null)) {
       proba.blad = true;
     }
     if (w.laczona) {

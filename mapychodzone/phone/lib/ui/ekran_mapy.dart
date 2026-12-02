@@ -247,6 +247,7 @@ class _EkranMapyState extends State<EkranMapy> {
           kafle: kafle,
           granice: _mozaika.granice,
           tlo: widget.katalog.tlo,
+          szlakiEuropa: widget.katalog.szlakiEuropa,
           online: _mozaika.online != null,
           glify: glify,
           sprite: d.adresSprite,

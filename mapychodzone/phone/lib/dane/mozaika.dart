@@ -124,9 +124,14 @@ class Mozaika {
   ///
   /// Mapa tła (jeden plik dla całych krajów) jest przed regionami z serwera: na zoomach do jej
   /// najwyższego ma każdy kafelek, więc online wystarczy jeden plik zamiast kilku regionów.
+  ///
+  /// Szlaki Europy ([Katalog.szlakiEuropa]) zamiast regionów na kafelkach, które nie leżą w całości
+  /// w jednym regionie: mają wszystkie szlaki, także te za granicą regionu (regiony je ucinają).
+  /// Tylko z siecią; bez niej zostają szlaki pobranych regionów.
   List<String> plikiKafelka(Warstwa w, int z, int x, int y, {bool online = true}) {
     if (z < w.minZoom || z > w.maxZoom) return const [];
     final bbox = granicaKafelka(z, x, y);
+    if (w == Warstwa.szlaki && online && _wEuropie(bbox)) return [katalog.szlakiEuropa!.plik.plik];
     final t = katalog.tlo;
     if (w == Warstwa.tlo) {
       // wewnątrz regionu kafelki tła byłyby drugą (uboższą) kopią mapy regionu
@@ -153,14 +158,22 @@ class Mozaika {
     return pliki.toSet().toList();
   }
 
+  /// Kafelek szlaków [bbox] z pliku Europy: plik go obejmuje, a żaden region nie ma go w całości.
+  bool _wEuropie(List<double> bbox) {
+    final e = katalog.szlakiEuropa;
+    return e != null && _nachodzi(e.bbox, bbox) && !regiony.any((r) => _obejmuje(r.bbox, bbox));
+  }
+
   /// Adres kafelka z sieci ([online]), gdy pliki go nie mają; null poza zakresem warstwy.
-  /// Szlaki online tylko na kafelkach, które w ogóle nie dotykają regionu (w regionie są nasze).
+  /// Szlaki online tylko na kafelkach, które w ogóle nie dotykają regionu (w regionie są nasze),
+  /// i tylko bez szlaków Europy w katalogu (te są lepsze: nasz wygląd zamiast obrazków).
   /// Brak kafelka w regionie i tak nic nie zmienia: kafelek nadrzędny też dotyka regionu, więc
   /// MapLibre nie ma czego rozciągnąć (dawniej rozciągał zgrubne z9–z10 na pół ekranu).
   String? adresOnline(Warstwa w, int z, int x, int y) {
     final o = online;
     if (o == null || z < w.minZoom || z > w.maxZoom) return null;
     if (w == Warstwa.szlakiOnline) {
+      if (katalog.szlakiEuropa != null) return null;
       final bbox = granicaKafelka(z, x, y);
       if (regiony.any((r) => _nachodzi(r.bbox, bbox))) return null;
     }
@@ -178,14 +191,23 @@ class Mozaika {
         },
     ],
     if (katalog.tlo case final t?) 'tlo': {'bbox': t.bbox, 'maxZoom': t.maxZoom, 'adres': adres(t.plik.plik)},
+    if (katalog.szlakiEuropa case final e?) 'szlakiEuropa': {'bbox': e.bbox, 'adres': adres(e.plik.plik)},
     if (online case final o?)
       'online': {
         Warstwa.mapa.name: o.protomaps,
-        Warstwa.szlakiOnline.name: KafleOnline.szlaki,
+        if (katalog.szlakiEuropa == null) Warstwa.szlakiOnline.name: KafleOnline.szlaki,
         Warstwa.teren.name: KafleOnline.teren,
       },
   });
 }
+
+/// Prostokąt obejmujący [a] i [b].
+List<double> _suma(List<double> a, List<double> b) => [
+  min(a[0], b[0]),
+  min(a[1], b[1]),
+  max(a[2], b[2]),
+  max(a[3], b[3]),
+];
 
 bool _nachodzi(List<double> a, List<double> b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
@@ -211,7 +233,8 @@ double _sinh(double x) => (exp(x) - exp(-x)) / 2;
 /// kafelków, więc widać powiększone kafelki tła.
 ///
 /// W trybie [online] (kafelki z sieci poza regionami, [KafleOnline]) tła nie trzeba: mapa bazowa
-/// i model terenu obejmują cały świat, a pod naszymi szlakami są szlaki Waymarked Trails.
+/// i model terenu obejmują cały świat, a pod naszymi szlakami są szlaki Waymarked Trails –
+/// chyba że katalog ma szlaki Europy ([szlakiEuropa]): wtedy źródło `szlaki` sięga ich granic.
 String stylMozaiki(
   String szablon, {
   required String Function(Warstwa w) kafle,
@@ -219,9 +242,11 @@ String stylMozaiki(
   required String glify,
   required String sprite,
   TloMapy? tlo,
+  SzlakiEuropy? szlakiEuropa,
   bool online = false,
 }) {
   if (online) tlo = null;
+  final granicaSzlakow = szlakiEuropa == null ? granice : _suma(granice, szlakiEuropa.bbox);
   final j = jsonDecode(szablon.replaceAll('{GLIFY}', glify).replaceAll('{SPRITE}', sprite)) as Map<String, dynamic>;
   final zrodla = j['sources'] as Map<String, dynamic>;
   j['layers'] = wyrazneGranice((j['layers'] as List).cast<Map<String, dynamic>>());
@@ -243,7 +268,7 @@ String stylMozaiki(
     }
     j['layers'] = warstwy;
   }
-  if (online) {
+  if (online && szlakiEuropa == null) {
     zrodla[Warstwa.szlakiOnline.zrodlo] = {
       'type': 'raster',
       'tileSize': 256,
@@ -259,6 +284,8 @@ String stylMozaiki(
       'source': Warstwa.szlakiOnline.zrodlo,
       'paint': {'raster-opacity': 0.85},
     });
+  }
+  if (online) {
     final teren = zrodla[Warstwa.teren.zrodlo] as Map<String, dynamic>?;
     if (teren != null) {
       teren['attribution'] =
@@ -276,7 +303,12 @@ String stylMozaiki(
       ..['tiles'] = [kafle(w)]
       ..['minzoom'] = w.minZoom
       ..['maxzoom'] = w == Warstwa.tlo ? tlo!.maxZoom : w.maxZoom
-      ..['bounds'] = w == Warstwa.tlo ? tlo!.bbox : (wszedzie ? swiat : granice);
+      ..['bounds'] = switch (w) {
+        Warstwa.tlo => tlo!.bbox,
+        _ when wszedzie => swiat,
+        Warstwa.szlaki => granicaSzlakow,
+        _ => granice,
+      };
   }
   final punkty = zrodla['punkty'] as Map<String, dynamic>?;
   if (punkty != null) punkty['data'] = pustyGeojson;
