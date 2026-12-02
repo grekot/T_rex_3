@@ -3,7 +3,10 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.22** (1.12.2026): telefon nie gubi kawałków mapy przy słabej sieci: serwer kafelków po
+Stan: **0.0.23** (2.12.2026): mapa z pobranych regionów działa bez sieci (tryb samolotowy, brak
+zasięgu): MapLibre Native bez sieci nie pytał o kafelki nawet serwera w telefonie (od 0.0.13 pobrane
+regiony były wtedy białą plamą), teraz mapa ma wymuszony tryb online (`forceOnlineMode`).
+0.0.22 (1.12.2026): telefon nie gubi kawałków mapy przy słabej sieci: serwer kafelków po
 błędzie sieci odpowiada 503 (MapLibre ponawia), a 204 („pusto”, które MapLibre pamięta) tylko wtedy, gdy
 kafelka naprawdę nie ma; dawniej jeden błąd dawał na 20 s puste kafelki i z daleka znikały całe pasy mapy.
 Mapa wzdłuż trasy nie zapisuje pustego kafelka po błędzie Workera. Testy serwera kafelków z siecią z błędami.
@@ -120,7 +123,8 @@ HTTP z siecią z błędami: `test/serwer_kafli_test.dart`).
 Przed wydaniem zmian mapy obejrzeć na stronie (`node tool\web.mjs serwer 8090`, zalogowany) i na
 telefonie: środek regionu (Tatry z13), granica regionu z bliska (Pieniny – Trzy Korony z12, Gorce –
 Turbacz z12), widok z daleka (z7 Kraków–Tarnów–Kielce, z przesuwaniem tam i z powrotem), miejsce poza
-regionami (Jura – Ojców z13) i za granicą (Alpy). Testy nie widzą wyglądu mapy (np. rozciągniętych
+regionami (Jura – Ojców z13) i za granicą (Alpy), a na telefonie też w trybie samolotowym w pobranym
+regionie (mapa, szlaki i cieniowanie muszą być). Testy nie widzą wyglądu mapy (np. rozciągniętych
 kafelków), a strona i telefon czytają kafelki osobnym kodem (`web/index.html` i `serwer_kafli.dart`).
 
 ## Układ kodu (`phone/lib`)

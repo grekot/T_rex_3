@@ -2239,7 +2239,13 @@ class _EkranMapyState extends State<EkranMapy> {
                   myLocationEnabled: _lokalizacja,
                   myLocationTrackingMode: MyLocationTrackingMode.none,
                   myLocationRenderMode: _lokalizacja ? MyLocationRenderMode.compass : MyLocationRenderMode.normal,
-                  onMapCreated: (c) => _mapa = c,
+                  onMapCreated: (c) {
+                    _mapa = c;
+                    // Kafelki idą z serwera w telefonie (127.0.0.1), a MapLibre Native bez sieci
+                    // (tryb samolotowy, chwilowy brak zasięgu) w ogóle o nie nie pyta: pobrane regiony
+                    // byłyby białą plamą. Serwer sam wie, czego bez sieci nie ma (SerwerKafli).
+                    if (!kIsWeb) c.forceOnlineMode();
+                  },
                   onStyleLoadedCallback: _poZaladowaniuStylu,
                   // w przeglądarce punkt stawia menu po kliknięciu (_menuMapy)
                   onMapLongClick: _przytrzymanie,
