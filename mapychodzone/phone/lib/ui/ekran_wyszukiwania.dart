@@ -61,6 +61,7 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
     'widok' => Icons.visibility_outlined,
     'wiata' => Icons.roofing,
     'zrodlo' => Icons.water_drop_outlined,
+    'parking' => Icons.local_parking,
     _ => Icons.place_outlined,
   };
 

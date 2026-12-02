@@ -307,4 +307,19 @@ void main() {
       expect(s['glyphs'], 'https://x/glify/{fontstack}/{range}.pbf');
     });
   });
+
+  test('wyraźne granice państw: wstęga pod przerywaną linią, granice województw bez zmian, raz', () {
+    final warstwy = [
+      {'id': 'roads_rail', 'type': 'line'},
+      {'id': 'boundaries_country', 'type': 'line', 'source': 'protomaps', 'source-layer': 'boundaries', 'paint': {'line-color': '#adadad'}},
+      {'id': 'boundaries', 'type': 'line', 'paint': {'line-color': '#adadad'}},
+    ];
+    final raz = wyrazneGranice(warstwy);
+    expect(raz.map((l) => l['id']), ['roads_rail', 'boundaries_country_wstega', 'boundaries_country', 'boundaries']);
+    expect(raz[1]['source-layer'], 'boundaries');
+    expect((raz[2]['paint'] as Map)['line-color'], isNot('#adadad'));
+    expect((raz[3]['paint'] as Map)['line-color'], '#adadad');
+    expect(wyrazneGranice(raz).length, raz.length, reason: 'drugi raz nic nie dokłada');
+    expect(wyrazneGranice([warstwy.first]).length, 1, reason: 'styl bez granic bez zmian');
+  });
 }

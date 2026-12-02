@@ -15,7 +15,7 @@ String doSzukania(String s) {
 }
 
 /// Kolejność rodzajów w wynikach: najpierw szczyty, potem schroniska i przełęcze.
-const _kolejnoscRodzajow = ['szczyt', 'schronisko', 'przelecz', 'chatka', 'wieza', 'widok', 'wiata', 'zrodlo'];
+const _kolejnoscRodzajow = ['szczyt', 'schronisko', 'przelecz', 'chatka', 'wieza', 'widok', 'wiata', 'zrodlo', 'parking'];
 
 /// Znaleziony obiekt i region, z którego pochodzi (id z katalogu).
 class Znaleziony {
@@ -73,5 +73,6 @@ String nazwaRodzaju(String typ) => switch (typ) {
   'widok' => 'Punkt widokowy',
   'wiata' => 'Wiata',
   'zrodlo' => 'Źródło',
+  'parking' => 'Parking',
   _ => 'Miejsce',
 };

@@ -224,6 +224,7 @@ String stylMozaiki(
   if (online) tlo = null;
   final j = jsonDecode(szablon.replaceAll('{GLIFY}', glify).replaceAll('{SPRITE}', sprite)) as Map<String, dynamic>;
   final zrodla = j['sources'] as Map<String, dynamic>;
+  j['layers'] = wyrazneGranice((j['layers'] as List).cast<Map<String, dynamic>>());
   if (tlo != null) {
     zrodla[Warstwa.tlo.zrodlo] = {
       ...(zrodla[Warstwa.mapa.zrodlo] as Map<String, dynamic>? ?? const {'type': 'vector'}),
@@ -280,6 +281,38 @@ String stylMozaiki(
   final punkty = zrodla['punkty'] as Map<String, dynamic>?;
   if (punkty != null) punkty['data'] = pustyGeojson;
   return jsonEncode(j);
+}
+
+/// Granice państw wyraźnie: fioletowa przerywana linia na jasnej, szerokiej wstędze (jak na mapach
+/// turystycznych). W stylu bazowym Protomaps to szara linia ~1 px, która ginie pod lasem i cieniowaniem.
+///
+/// Tu, a nie tylko w `styl.json` z danych (narzedzia/styl.mjs robi to samo od wydania danych po
+/// 2.12.2026): styl jest w wydaniu danych i w pobranych regionach, a nowe wydanie to kilka GB.
+/// Bez warstwy `boundaries_country` (inny styl) nic nie zmienia; drugi raz też nie.
+List<Map<String, dynamic>> wyrazneGranice(List<Map<String, dynamic>> warstwy) {
+  final i = warstwy.indexWhere((l) => l['id'] == 'boundaries_country');
+  if (i < 0 || warstwy.any((l) => l['id'] == 'boundaries_country_wstega')) return warstwy;
+  final granica = warstwy[i];
+  final wstega = {
+    ...granica,
+    'id': 'boundaries_country_wstega',
+    'layout': {'line-join': 'round'},
+    'paint': {
+      'line-color': '#d59ce6',
+      'line-opacity': 0.6,
+      'line-width': ['interpolate', ['linear'], ['zoom'], 3, 2, 7, 4, 10, 7, 14, 11],
+    },
+  };
+  final linia = {
+    ...granica,
+    'layout': {'line-join': 'round'},
+    'paint': {
+      'line-color': '#7a2a90',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.9, 7, 1.4, 10, 2, 14, 2.8],
+      'line-dasharray': [4, 2],
+    },
+  };
+  return [...warstwy.sublist(0, i), wstega, linia, ...warstwy.sublist(i + 1)];
 }
 
 const pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features': <Object>[]};

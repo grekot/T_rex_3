@@ -3,7 +3,13 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.24** (2.12.2026): w telefonie nie znikają kawałki mapy z nazwami w cyrylicy (granica
+Stan: **0.0.25** (2.12.2026): wyraźne granice państw (fioletowa przerywana linia na jasnej wstędze;
+w stylu bazowym Protomaps szara linia ~1 px ginęła pod lasem i cieniowaniem). Aplikacja poprawia styl
+sama (`wyrazneGranice` w `mozaika.dart`), bo styl jest w wydaniu danych; `narzedzia/styl.mjs` w repozytorium
+danych robi to samo od następnego wydania. Parkingi przy szlakach (niebieskie „P”; dane w punktach
+regionów od poprawki wydania danych 2.12.2026): przy początku lub końcu szlaku od z12, inne od z14,
+w wyszukiwarce jako „Parking”.
+0.0.24 (2.12.2026): w telefonie nie znikają kawałki mapy z nazwami w cyrylicy (granica
 z Ukrainą, łemkowskie nazwy w Beskidzie Niskim): aplikacja miała glify tylko łacinki, a MapLibre Native
 brak pliku zakresu glifów (`file://`) traktuje jako błąd i kafelka z taką nazwą nie rysuje wcale – stąd
 z daleka pusty pas z7 x=71 i biała mapa w trybie samolotowym. Glify idą teraz przez serwer kafelków
