@@ -7,6 +7,8 @@ Stan: **0.0.26** (2.12.2026): szlaki poza regionami i na ich granicach z jednego
 (`szlaki-europa.pmtiles`, ok. 0,9 GB w R2, czytany kawałkami; pole `szlakiEuropa` w katalogu) w naszym
 stylu zamiast obrazków Waymarked Trails (grube pasy i tabliczki). Kafelek w całości w regionie – szlaki
 regionu jak dotąd; bez sieci szlaki pobranych regionów. Starszy katalog: dalej Waymarked Trails.
+Kliknięcie szczytu otwiera kartę z wstępem z Wikipedii i zdjęciami z Wikimedia Commons; w menu mapy
+„Pokaż w Google Maps” (pinezka w miejscu kliknięcia).
 0.0.25 (2.12.2026): wyraźne granice państw (fioletowa przerywana linia na jasnej wstędze;
 w stylu bazowym Protomaps szara linia ~1 px ginęła pod lasem i cieniowaniem). Aplikacja poprawia styl
 sama (`wyrazneGranice` w `mozaika.dart`), bo styl jest w wydaniu danych; `narzedzia/styl.mjs` w repozytorium
