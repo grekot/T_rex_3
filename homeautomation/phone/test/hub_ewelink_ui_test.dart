@@ -145,4 +145,36 @@ void main() {
       'name': 'Sonoff',
     });
   });
+
+  testWidgets('własny węzeł (ownNode) z wykrytych: wskazówka „Przypisz do huba”, bez żądania bez tokenu', (
+    tester,
+  ) async {
+    final api = _MemHubApi(const [
+      HubFound(adapter: HubAdapter.ownNode, host: '192.168.1.61', id: 'swiatlo-79cfe4', type: 'switch'),
+    ]);
+    final store = MemoryDeviceStore();
+    await tester.pumpWidget(
+      Services(
+        store: store,
+        discovery: _NoDiscovery(),
+        manager: ConnectionManager(store: store, discovery: _NoDiscovery()),
+        pairing: PairingService(store: store),
+        cloud: NoCloudAccess(),
+        provisioning: _NoBle(),
+        rooms: _MemRooms(),
+        child: MaterialApp(
+          home: HubDiscoverScreen(api: api, canLink: false, hubId: 'hub-51e96c'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('found-192.168.1.61')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ownNodeHowTo')), findsOneWidget);
+    expect(find.textContaining('„Przypisz do huba”'), findsOneWidget);
+    expect(find.byKey(const Key('addOk')), findsNothing);
+    await tester.tap(find.text('Rozumiem'));
+    await tester.pumpAndSettle();
+    expect(api.added, isEmpty, reason: 'hub odpowiedziałby „Zły token węzła”');
+  });
 }

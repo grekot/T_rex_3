@@ -255,6 +255,27 @@ class DeviceHub extends ChangeNotifier {
     await load();
   }
 
+  /// Urządzenie jest na liście domu w chmurze (`deviceIndex`, u właściciela też `devices`).
+  bool inCloud(String id) => _cloud.any((c) => c.id == id);
+
+  /// Właściciel może usunąć urządzenie z domu (wpisy w chmurze).
+  bool canRemoveFromHome(String id) => home != null && isOwner && cloud.available && inCloud(id);
+
+  /// „Usuń z domu”: wpisy w chmurze (`deviceIndex`, `devices`, `deviceAccounts`), a gdy sparowane w tym
+  /// telefonie - także token. Urządzenie w hubie zostaje w hubie (to osobno, `DELETE /api/devices`).
+  Future<void> removeFromHome(String id) async {
+    final h = home;
+    if (h == null || !isOwner || !cloud.available) {
+      throw StateError('Usuwać z domu może tylko właściciel z dostępem do chmury.');
+    }
+    await removeDeviceFromHome(cloud.store, h.id, id);
+    _indexed.remove(id);
+    _cloud = [for (final c in _cloud) if (c.id != id) c];
+    if (_local.any((d) => d.id == id)) await store.removeDevice(id);
+    _controllers.remove(id)?.dispose();
+    await load();
+  }
+
   void refreshRoutes() {
     if (_hubChildren.isEmpty) unawaited(_loadHubChildren());
     for (final c in _controllers.values) {

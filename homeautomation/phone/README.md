@@ -285,6 +285,12 @@ Ikona zegarka na pasku pulpitu (tylko z kontem). Osobny od pulpitów telefonu, d
   (`{"type","name","via"?}`), którą aplikacja właściciela zapisuje przy dodaniu urządzenia, zmianie nazwy i uzupełnia
   z `devices` (typ huba i `via` przenosi z `info`). Reguły biorą typ huba i przynależność do huba właśnie stąd.
   Urządzenie znane tylko z chmury jest sterowane przez chmurę, a do sterowania w domu trzeba je sparować.
+- **Usuwanie** (menu kafelka - przytrzymanie / prawy przycisk): „Usuń z telefonu” (sparowane tutaj - token);
+  „Usuń z domu” (właściciel, urządzenie z listy domu w chmurze, także martwe, np. po resecie): potwierdzenie, jedną
+  operacją `deviceIndex/{id}`, `devices/{id}` i `deviceAccounts/{uid} = id` (`removeDeviceFromHome`; reguły: `.write`
+  właściciela na `homes/{h}`, bez zmian), sparowane w telefonie - też token, wyjęcie z pokoju; urządzenie za hubem -
+  w sieci domowej „Usuń też z huba” (`DELETE /api/devices`), poza nią informacja, że zostaje w hubie. `commands`
+  i `history` zostają (reguły nie dają ich kasować właścicielowi; bez wpisu w `deviceIndex` nikt ich nie czyta).
 - **Kafelki**:
   - termostat: temperatura, nastawa, płomień przy grzaniu, ostrzeżenie o awarii; dotknięcie otwiera ekran termostatu;
   - włącznik / ściemniacz: przełącznik i suwak jasności; dotknięcie kafelka przełącza, ikona ⚙ otwiera szczegóły;
@@ -324,7 +330,9 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   `deviceIndex/{id}` z `via`; to samo na ekranie urządzenia za hubem - sekcja „Chmura”: „W chmurze przez <hub>” /
   „Tylko w domu” + „Do chmury”, także spoza domu; czujnik Bluetooth i urządzenia innych firm bez opcji węzła:
   WiFi, ntfy, telefony, firmware), usuwanie (z wpisami w bazie); **Szukaj w sieci**: `GET /api/discover` co 1 s, aż
-  `scanning: false`, dodanie z nazwą, hasłem (Shelly, Tasmota) i kanałem; Tuya - komunikat (faza 4);
+  `scanning: false`, dodanie z nazwą, hasłem (Shelly, Tasmota) i kanałem; Tuya - komunikat (faza 4); własny węzeł
+  (`ownNode`) - wskazówka „sparuj w telefonie, potem Przypisz do huba” (token wystawia węzeł, bez niego hub odpowie
+  „Zły token węzła”);
   **Czujniki Bluetooth** (pkt 11 „Czujniki Bluetooth”, przez węzły `btnode`): ikona Bluetooth na liście urządzeń huba
   (`HubBleScreen`) - `POST /api/ble/scan` (120 s), `GET /api/ble/seen` co 1,5 s: czujniki BTHome z podglądem wartości
   („21,6 °C · 45 % · bateria 87 %”), sygnałem i węzłem, „szyfrowany - potrzebny klucz”; bez węzła btnode online -

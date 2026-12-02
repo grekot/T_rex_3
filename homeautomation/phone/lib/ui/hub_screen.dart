@@ -923,6 +923,25 @@ class _HubDiscoverScreenState extends State<HubDiscoverScreen> {
       );
       return;
     }
+    // Własny węzeł: token dla huba wystawia sam węzeł (telefon z poziomem `config`) - bez niego hub odpowiada
+    // „Zły token węzła”. Droga: ekran urządzenia → „Przypisz do huba”.
+    if (f.adapter == HubAdapter.ownNode) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const Key('ownNodeHowTo'),
+          title: Text('Dodaj ${f.id ?? f.host} do huba'),
+          content: const Text(
+            'Węzeł HomeAutomation sam wystawia hubowi token, więc nie dodaje się go stąd.\n\n'
+            '1. Sparuj go w tym telefonie: Urządzenia → Dodaj urządzenie → „Urządzenie już działa w sieci '
+            'domowej” (kod z ekranu albo z naklejki).\n'
+            '2. Na ekranie urządzenia, w ustawieniach: „Przypisz do huba”.',
+          ),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Rozumiem'))],
+        ),
+      );
+      return;
+    }
     final List<Json>? reqs;
     if (f.adapter == HubAdapter.ewelink) {
       reqs = await showDialog<List<Json>>(

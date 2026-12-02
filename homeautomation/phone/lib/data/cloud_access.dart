@@ -136,6 +136,19 @@ Future<void> writeDeviceIndex(
 Future<void> bindDeviceAccount(CloudStore store, String homeId, String deviceUid, String? deviceId) =>
     store.write('homes/$homeId/deviceAccounts/$deviceUid', deviceId);
 
+/// „Usuń z domu” (właściciel, reguły: `.write` na całym `homes/{h}`): jedną operacją `deviceIndex/{id}`,
+/// lustro `devices/{id}` i wiązania kont urządzenia (`deviceAccounts/{uid} = id`). Polecenia (`commands`) i historia
+/// zostają - reguły nie dają ich kasować właścicielowi, a bez wpisu w `deviceIndex` nikt ich nie czyta.
+Future<void> removeDeviceFromHome(CloudStore store, String homeId, String deviceId) async {
+  final accounts = toJsonObject(await store.read('homes/$homeId/deviceAccounts').catchError((_) => null)) ?? const {};
+  await store.update('homes/$homeId', {
+    'deviceIndex/$deviceId': null,
+    'devices/$deviceId': null,
+    for (final e in accounts.entries)
+      if (e.value == deviceId) 'deviceAccounts/${e.key}': null,
+  });
+}
+
 /// Identyfikatory urządzeń domu (powiadomienia w tle): z `deviceIndex`, a u właściciela także `devices`.
 Future<List<String>> homeDeviceIds(CloudStore store, String homeId, String uid) async {
   final ids = {...(await readDeviceIndex(store, homeId)).keys};

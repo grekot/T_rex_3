@@ -6,6 +6,8 @@ import '../controllers/device_controller.dart';
 import '../controllers/device_hub.dart';
 import '../controllers/home_session.dart';
 import '../data/device_store.dart';
+import '../data/errors.dart';
+import '../data/hub_api.dart';
 import '../data/updates.dart';
 import '../models/room.dart';
 import '../platform.dart';
@@ -141,6 +143,15 @@ class _DevicesTabState extends State<DevicesTab> {
                   title: const Text('Usuń z telefonu'),
                   onTap: () => Navigator.pop(ctx, 'remove'),
                 ),
+              // Właściciel: wpis z listy domu w chmurze (też martwy - np. po resecie urządzenia).
+              if (hub.canRemoveFromHome(d.id))
+                ListTile(
+                  key: const Key('removeFromHome'),
+                  leading: const Icon(Icons.delete_forever_outlined),
+                  title: const Text('Usuń z domu'),
+                  subtitle: const Text('Z listy domu dla wszystkich domowników'),
+                  onTap: () => Navigator.pop(ctx, 'removeHome'),
+                ),
             ],
           ),
         ),
@@ -164,6 +175,35 @@ class _DevicesTabState extends State<DevicesTab> {
       if (shifted != null) await store.save(shifted);
     } else if (action == 'remove') {
       await hub.removeLocal(d.id);
+    } else if (action == 'removeHome') {
+      await _removeFromHome(d);
+    }
+  }
+
+  /// „Usuń z domu”: potwierdzenie, opcjonalnie najpierw z huba (`DELETE /api/devices`, tylko w sieci domowej),
+  /// potem wpisy w chmurze, token w telefonie i miejsce w pokoju.
+  Future<void> _removeFromHome(PairedDevice d) async {
+    final paired = hub.paired.any((x) => x.id == d.id);
+    final via = d.via;
+    final hubApi = via == null ? null : hub.controller(via)?.localApi;
+    final hubName = via == null ? null : hub.device(via)?.name ?? via;
+    final alsoHub = await showDialog<bool>(
+      context: context,
+      builder: (_) =>
+          _RemoveFromHomeDialog(name: d.name, paired: paired, hubName: hubName, hubReachable: hubApi != null),
+    );
+    if (alsoHub == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final rooms = Services.of(context).rooms;
+    try {
+      if (alsoHub && hubApi != null) await HubApi(hubApi).deleteDevice(d.id);
+      await hub.removeFromHome(d.id);
+      if (_rooms.any((r) => r.devices.contains(d.id))) await rooms.saveAll(moveDevice(_rooms, d.id, null));
+      messenger.showSnackBar(SnackBar(content: Text('Usunięto „${d.name}” z domu.')));
+    } on ThermostatException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Nie usunięto: ${e.message}')));
+    } on Object catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Nie usunięto: $e')));
     }
   }
 
@@ -378,6 +418,81 @@ class _Empty extends StatelessWidget {
           FilledButton.icon(onPressed: onAdd, icon: const Icon(Icons.add), label: const Text('Dodaj urządzenie')),
         ],
       ),
+    );
+  }
+}
+
+/// Potwierdzenie „Usuń z domu”; wynik: true = także z huba, false = tylko z domu, null = anuluj.
+class _RemoveFromHomeDialog extends StatefulWidget {
+  const _RemoveFromHomeDialog({required this.name, required this.paired, this.hubName, this.hubReachable = false});
+
+  final String name;
+  final bool paired;
+
+  /// Hub, w którym jest urządzenie (`via`); null = poza hubem.
+  final String? hubName;
+
+  /// Hub w sieci domowej - można od razu usunąć urządzenie także z niego.
+  final bool hubReachable;
+
+  @override
+  State<_RemoveFromHomeDialog> createState() => _RemoveFromHomeDialogState();
+}
+
+class _RemoveFromHomeDialogState extends State<_RemoveFromHomeDialog> {
+  late bool _alsoHub = widget.hubReachable;
+
+  @override
+  Widget build(BuildContext context) {
+    final hubName = widget.hubName;
+    return AlertDialog(
+      key: const Key('removeFromHomeDialog'),
+      title: Text('Usunąć „${widget.name}” z domu?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Zniknie z listy urządzeń wszystkich domowników, razem z jego danymi w chmurze i powiązaniem konta '
+            'urządzenia z domem. Kafelki na pulpitach pokażą brak urządzenia.',
+          ),
+          if (widget.paired)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Usunę je też z tego telefonu (token).'),
+            ),
+          if (hubName != null && widget.hubReachable)
+            CheckboxListTile(
+              key: const Key('removeFromHub'),
+              contentPadding: EdgeInsets.zero,
+              value: _alsoHub,
+              onChanged: (v) => setState(() => _alsoHub = v ?? false),
+              title: Text('Usuń też z huba „$hubName”'),
+              subtitle: const Text('Hub przestanie nim sterować; automatyki z nim przestaną działać.'),
+            ),
+          if (hubName != null && !widget.hubReachable)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                key: const Key('removeHubNote'),
+                'Zostaje w hubie „$hubName” - usuniesz je stamtąd na ekranie huba w sieci domowej.',
+              ),
+            ),
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Urządzenie, które dalej działa, dodasz potem od nowa.'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Anuluj')),
+        FilledButton(
+          key: const Key('removeFromHomeOk'),
+          style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
+          onPressed: () => Navigator.pop(context, _alsoHub && widget.hubReachable),
+          child: const Text('Usuń z domu'),
+        ),
+      ],
     );
   }
 }
