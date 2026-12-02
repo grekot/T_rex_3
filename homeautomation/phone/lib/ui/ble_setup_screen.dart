@@ -25,11 +25,20 @@ enum _Step { scan, pop, connecting, wifi, joining, finding, done }
 /// Z [qr] (kod z naklejki, pkt 9.1) - bez wybierania z listy i wpisywania PoP: łączy się od razu z urządzeniem
 /// o nazwie z kodu. Zwraca [PairedDevice].
 class BleSetupScreen extends StatefulWidget {
-  const BleSetupScreen({super.key, this.expectedId, this.softAp = false, this.qr});
+  const BleSetupScreen({
+    super.key,
+    this.expectedId,
+    this.softAp = false,
+    this.qr,
+    this.rescanDelay = const Duration(seconds: 1),
+  });
 
   final String? expectedId;
   final bool softAp;
   final ProvQr? qr;
+
+  /// Przerwa przed drugim skanem sieci, gdy pierwszy nic nie znalazł (testy - krócej).
+  final Duration rescanDelay;
 
   @override
   State<BleSetupScreen> createState() => _BleSetupScreenState();
@@ -178,6 +187,12 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
       if (_canScan) {
         setState(() => _progress = 'Urządzenie szuka sieci WiFi…');
         _networks = await prov.scanWifi();
+        // Pusta lista zdarza się przy pierwszym skanie zaraz po połączeniu Bluetooth (radio dzielone z BLE) - raz
+        // jeszcze, potem przycisk „Szukaj sieci ponownie”.
+        if (_networks.isEmpty) {
+          await Future<void>.delayed(widget.rescanDelay);
+          _networks = await prov.scanWifi();
+        }
       }
       setState(() {
         _step = _Step.wifi;
@@ -194,6 +209,24 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
     }
   }
 
+  bool _rescanning = false;
+
+  /// Ponowny skan sieci przez urządzenie (ta sama sesja Bluetooth / SoftAP).
+  Future<void> _rescanWifi() async {
+    setState(() {
+      _rescanning = true;
+      _error = null;
+    });
+    try {
+      final list = await _prov!.scanWifi();
+      if (mounted) setState(() => _networks = list);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e is ProvisioningException ? e.message : 'Skan sieci nieudany: $e');
+    } finally {
+      if (mounted) setState(() => _rescanning = false);
+    }
+  }
+
   Future<void> _join() async {
     final ssid = (_network?.ssid ?? _ssid.text).trim();
     if (ssid.isEmpty) {
@@ -206,17 +239,28 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
       _error = null;
       _progress = 'Urządzenie łączy się z siecią $ssid…';
     });
-    WifiStatus status;
+    void fail(Object e) => setState(() {
+      _step = _Step.wifi;
+      _progress = null;
+      _error = e is ProvisioningException ? e.message : 'Błąd konfiguracji WiFi: $e';
+    });
     try {
       await prov.setWifi(ssid, _password.text);
-      status = await prov.waitForConnection(retries: widget.softAp ? 6 : 0);
     } on Object catch (e) {
-      setState(() {
-        _step = _Step.wifi;
-        _progress = null;
-        _error = e is ProvisioningException ? e.message : 'Błąd konfiguracji WiFi: $e';
-      });
+      fail(e);
       return;
+    }
+    // Sieć zapisana i zastosowana (apply). Urządzenie po połączeniu kończy konfigurację i wyłącza Bluetooth -
+    // często zanim telefon odczyta status (FlutterBluePlusException „Device is disconnected”). Zerwane łącze to
+    // wtedy „prawdopodobnie połączone”: szukamy urządzenia w sieci, a błąd dopiero, gdy go tam nie ma.
+    WifiStatus? status;
+    try {
+      status = await prov.waitForConnection(retries: widget.softAp ? 6 : 0);
+    } on ProvisioningException catch (e) {
+      fail(e); // odpowiedź urządzenia: złe hasło, brak sieci, za długo
+      return;
+    } on Object {
+      status = null;
     }
     // Urządzenie wyłącza teraz Bluetooth (SoftAP: swoją sieć i restartuje się, ~3 s); dalej szukamy go w sieci.
     await _transport?.close();
@@ -225,10 +269,12 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
       setState(() => _progress = 'Telefon wraca do sieci domowej…');
       await Future<void>.delayed(const Duration(seconds: 3));
     }
-    await _find(status.ip);
+    await _find(status?.ip, unconfirmed: status == null);
   }
 
-  Future<void> _find(String? ip) async {
+  /// Szukanie w sieci domowej po id z `ha-pair` (mDNS), zapas - adres ze statusu WiFi. [unconfirmed] - łącze
+  /// Bluetooth zerwało się przed potwierdzeniem połączenia: bez urządzenia w sieci to błąd (np. złe hasło).
+  Future<void> _find(String? ip, {bool unconfirmed = false}) async {
     final services = Services.of(context);
     final id = _pair!.id;
     setState(() {
@@ -252,6 +298,18 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
       await services.store.saveDevice(device);
     }
     if (!mounted) return;
+    if (endpoint == null && unconfirmed) {
+      // Bez potwierdzenia i bez urządzenia w sieci - najpewniej złe hasło albo sieć poza zasięgiem.
+      setState(() {
+        _device = device;
+        _step = widget.softAp ? _Step.pop : _Step.scan;
+        _progress = null;
+        _error =
+            'Urządzenie rozłączyło Bluetooth, zanim potwierdziło połączenie z WiFi, i nie widać go w sieci '
+            'domowej. Sprawdź hasło i zasięg sieci. Gdy urządzenie znów pokaże „DODAJ W APLIKACJI”, zacznij od nowa.';
+      });
+      return;
+    }
     setState(() {
       _device = device;
       _step = _Step.done;
@@ -427,6 +485,18 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
             onSubmit: _join,
             canScan: _canScan,
           ),
+          if (_canScan)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('wifiRescan'),
+                icon: _rescanning
+                    ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.refresh),
+                label: Text(_networks.isEmpty ? 'Nie znaleziono sieci - szukaj ponownie' : 'Szukaj sieci ponownie'),
+                onPressed: _rescanning ? null : _rescanWifi,
+              ),
+            ),
           ?error,
           FilledButton(key: const Key('wifiJoin'), onPressed: _join, child: const Text('Połącz')),
         ];

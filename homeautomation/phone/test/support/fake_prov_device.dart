@@ -30,7 +30,17 @@ class FakeProvDevice implements ProvTransport {
     this.ip = '192.168.1.77',
     this.connectPolls = 2,
     this.pairResponse,
+    this.disconnectAfterApply = false,
+    this.emptyScans = 0,
   });
+
+  /// Po `apply` urządzenie kończy konfigurację i wyłącza Bluetooth, zanim telefon odczyta status (jak salonclock
+  /// 2026-12-02): kolejne zapytania kończą się błędem łącza, nie [ProvisioningException].
+  final bool disconnectAfterApply;
+
+  /// Ile pierwszych skanów sieci zwraca pustą listę.
+  int emptyScans;
+  bool _gone = false;
 
   /// Własna odpowiedź `ha-pair` (np. czujnik `btsensor` przez WiFi, pkt 15.7 - bez tokenu).
   final Map<String, Object?>? pairResponse;
@@ -66,6 +76,7 @@ class FakeProvDevice implements ProvTransport {
   @override
   Future<Uint8List> exchange(String endpoint, Uint8List data) async {
     log.add(endpoint);
+    if (_gone) throw const FakeBleDisconnected();
     if (endpoint == 'prov-session') return _session(data);
     if (!sessionOk) throw StateError('Brak sesji');
     final plain = _ctr!.apply(data);
@@ -125,11 +136,15 @@ class FakeProvDevice implements ProvTransport {
     );
   }
 
+  bool _emptyNow = false;
+
   Uint8List _scan(Uint8List plain) {
     final p = ProtoMessage.parse(plain);
     final w = ProtoWriter();
     switch (p.uint(1)) {
       case 0:
+        _emptyNow = emptyScans > 0;
+        if (_emptyNow) emptyScans--;
         w
           ..uint(1, 1)
           ..message(11, Uint8List(0));
@@ -140,7 +155,7 @@ class FakeProvDevice implements ProvTransport {
             13,
             (ProtoWriter()
                   ..boolean(1, true)
-                  ..uint(2, networks.length))
+                  ..uint(2, _emptyNow ? 0 : networks.length))
                 .toBytes(),
           );
       case 4:
@@ -175,6 +190,7 @@ class FakeProvDevice implements ProvTransport {
           ..message(13, Uint8List(0));
       case 4:
         applied = true;
+        _gone = disconnectAfterApply;
         w
           ..uint(1, 5)
           ..message(15, Uint8List(0));
@@ -213,4 +229,12 @@ class FakeProvDevice implements ProvTransport {
 
   @override
   Future<void> close() async {}
+}
+
+/// Zerwane łącze Bluetooth (w aplikacji `FlutterBluePlusException` „Device is disconnected”).
+class FakeBleDisconnected implements Exception {
+  const FakeBleDisconnected();
+
+  @override
+  String toString() => 'FlutterBluePlusException | writeCharacteristic | fbp-code: 6 | Device is disconnected';
 }

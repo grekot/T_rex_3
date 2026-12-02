@@ -474,7 +474,11 @@ Urządzenie w trybie konfiguracji (pierwsze uruchomienie, reset fabryczny albo p
    (przypisany do konta) zapisany od razu, urządzenie sparowane, ten telefon ma pełny dostęp.
 4. Skan sieci (`prov-scan`), wybór sieci (albo ukryta), hasło → `prov-config` set + apply →
    odpytywanie stanu aż `connected` (z adresem IP) albo `auth_error` / `ap_not_found`.
+   Pusta lista sieci - drugi skan sam po 1 s, potem przycisk „Szukaj sieci ponownie”.
 5. Urządzenie wyłącza Bluetooth. Aplikacja znajduje je przez mDNS (albo pod IP ze stanu) i zapisuje adres.
+   Gdy po `apply` łącze Bluetooth zerwie się przed odczytem stanu (urządzenie kończy konfigurację - np. zegar
+   salonowy; `FlutterBluePlusException` „Device is disconnected”), to nie błąd: szukanie przez mDNS po id
+   z `ha-pair`; błąd („rozłączyło Bluetooth, zanim potwierdziło…”, powrót do szukania) tylko bez urządzenia w sieci.
 
 Protokół jest w `lib/provisioning/`, w Dart na `flutter_blue_plus` (1.x, licencja BSD). Gotowy pakiet
 `flutter_esp_ble_prov` nie obsługuje własnych endpointów, a `ha-pair` jest własny. Endpointy rozpoznaje po

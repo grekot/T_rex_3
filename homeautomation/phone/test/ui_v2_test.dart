@@ -13,6 +13,7 @@ import 'package:homeautomation/data/dashboard_store.dart';
 import 'package:homeautomation/data/device_icons.dart';
 import 'package:homeautomation/data/device_store.dart';
 import 'package:homeautomation/data/discovery.dart';
+import 'package:homeautomation/data/local_endpoint.dart';
 import 'package:homeautomation/data/pairing.dart';
 import 'package:homeautomation/data/room_store.dart';
 import 'package:homeautomation/data/thermostat_connection.dart';
@@ -46,6 +47,16 @@ import 'support/fake_prov_device.dart';
 class _NoDiscovery extends ThermostatDiscovery {
   @override
   Stream<List<DiscoveredDevice>> watch() => Stream.value(const []);
+}
+
+/// mDNS widzi podane urządzenia.
+class _Found extends ThermostatDiscovery {
+  _Found(this.devices);
+
+  final List<DiscoveredDevice> devices;
+
+  @override
+  Stream<List<DiscoveredDevice>> watch() => Stream.value(devices);
 }
 
 class _FakeBle extends ProvisioningBackend {
@@ -163,10 +174,11 @@ Widget _app({
   ProvisioningBackend? ble,
   RoomStore? rooms,
   DashboardStore? dashboards,
+  ThermostatDiscovery? discovery,
   required Widget home,
 }) => Services(
   store: store,
-  discovery: _NoDiscovery(),
+  discovery: discovery ?? _NoDiscovery(),
   manager: manager ?? ConnectionManager(store: store, discovery: _NoDiscovery()),
   pairing: PairingService(store: store, clientName: () async => 'Pixel 8'),
   cloud: NoCloudAccess(),
@@ -242,6 +254,114 @@ void main() {
     expect(result!.id, 'termostat-ab12cd');
     expect(result!.type, DeviceType.thermostat);
     expect(result!.lastEndpoint?.host, '192.168.1.77', reason: 'IP ze statusu WiFi');
+  });
+
+  /// Kreator Bluetooth do kroku WiFi i „Połącz” z siecią Dom (PoP ab12cd34).
+  Future<(MemoryDeviceStore, List<PairedDevice?>)> bleToJoin(
+    WidgetTester tester,
+    FakeProvDevice device, {
+    ThermostatDiscovery? discovery,
+  }) async {
+    final store = MemoryDeviceStore();
+    final result = <PairedDevice?>[];
+    await tester.pumpWidget(
+      _app(
+        store: store,
+        ble: _FakeBle(device),
+        discovery: discovery,
+        home: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () async => result.add(
+              await Navigator.of(context).push<PairedDevice>(
+                MaterialPageRoute(builder: (_) => const BleSetupScreen(rescanDelay: Duration(milliseconds: 10))),
+              ),
+            ),
+            child: const Text('start'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('ble-${device.id}')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('pop')), 'ab12cd34');
+    await tester.tap(find.byKey(const Key('popNext')));
+    await _pumpUntil(tester, find.byKey(const Key('wifi-Dom')));
+    await tester.tap(find.byKey(const Key('wifi-Dom')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('wifiPassword')), 'tajne123');
+    await tester.tap(find.byKey(const Key('wifiJoin')));
+    return (store, result);
+  }
+
+  testWidgets('Bluetooth zerwany po zapisaniu sieci (zegar kończy konfigurację): szukanie w sieci, adres z mDNS', (
+    tester,
+  ) async {
+    final device = FakeProvDevice(
+      pop: 'ab12cd34',
+      id: 'zegar-3cf5fc',
+      type: 'clock',
+      networks: const [FakeNetwork('Dom', -45, password: 'tajne123')],
+      disconnectAfterApply: true,
+      emptyScans: 1,
+    );
+    final (store, _) = await bleToJoin(
+      tester,
+      device,
+      discovery: _Found([
+        DiscoveredDevice(id: 'zegar-3cf5fc', endpoint: const LocalEndpoint('192.168.68.128'), type: DeviceType.clock),
+      ]),
+    );
+    await _pumpUntil(tester, find.byKey(const Key('bleDone')));
+    expect(find.textContaining('Błąd konfiguracji WiFi'), findsNothing);
+    expect(device.applied, isTrue);
+    final saved = (await store.devices()).single;
+    expect((saved.id, saved.lastEndpoint?.host), ('zegar-3cf5fc', '192.168.68.128'));
+    expect(await store.token('zegar-3cf5fc'), 'a1b2c3', reason: 'token z ha-pair, nie parowanie kodem');
+  });
+
+  testWidgets('Bluetooth zerwany po zapisaniu sieci, urządzenia nie ma w sieci: błąd i powrót do szukania', (
+    tester,
+  ) async {
+    final device = FakeProvDevice(
+      pop: 'ab12cd34',
+      networks: const [FakeNetwork('Dom', -45, password: 'tajne123')],
+      disconnectAfterApply: true,
+    );
+    await bleToJoin(tester, device);
+    await _pumpUntil(tester, find.byKey(const Key('bleError')));
+    expect(find.textContaining('rozłączyło Bluetooth, zanim potwierdziło'), findsOneWidget);
+    expect(find.byKey(const Key('bleDone')), findsNothing);
+  });
+
+  testWidgets('pusta lista sieci przy pierwszym skanie: drugi skan sam, potem „Szukaj sieci ponownie”', (
+    tester,
+  ) async {
+    final device = FakeProvDevice(
+      pop: 'ab12cd34',
+      networks: const [FakeNetwork('Dom', -45, password: 'tajne123')],
+      emptyScans: 2,
+    );
+    final store = MemoryDeviceStore();
+    await tester.pumpWidget(
+      _app(
+        store: store,
+        ble: _FakeBle(device),
+        home: const BleSetupScreen(rescanDelay: Duration(milliseconds: 10)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ble-termostat-ab12cd')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('pop')), 'ab12cd34');
+    await tester.tap(find.byKey(const Key('popNext')));
+    await _pumpUntil(tester, find.byKey(const Key('wifiRescan')));
+    expect(find.byKey(const Key('wifi-Dom')), findsNothing, reason: 'dwa puste skany');
+    expect(find.text('Nie znaleziono sieci - szukaj ponownie'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('wifiRescan')));
+    await _pumpUntil(tester, find.byKey(const Key('wifi-Dom')), seconds: 10);
+    expect(find.byKey(const Key('wifi-Dom')), findsOneWidget, reason: 'trzeci skan już z siecią');
   });
 
   testWidgets('Urządzenia: kafelki termostatu i światła, przełączenie, nowy pokój i przeniesienie', (tester) async {
