@@ -70,15 +70,22 @@ class _EkranStartowyState extends State<EkranStartowy> {
     }
   }
 
+  /// Test na komputerze bez konta: dane z lokalnego serwera (`node tool/web.mjs serwer`), np.
+  /// `flutter build web --dart-define=TEST_BEZ_KONTA=true --dart-define=DANE=http://localhost:8090/dane/
+  /// --dart-define=BEZ_ONLINE=true`. W wydaniu zawsze false.
+  static const _testBezKonta = bool.fromEnvironment('TEST_BEZ_KONTA');
+
   Future<void> _startWww() async {
     // dane map w przeglądarce czyta tylko zalogowany użytkownik (Worker przed R2)
-    await Konto.czekajNaGotowe();
-    if (!mounted) return;
-    if (!Konto.dostepne) throw Exception('Nie udało się połączyć z kontem (Firebase). Sprawdź internet i odśwież stronę.');
-    await zaloguj(context, opis: 'Zaloguj się, żeby zobaczyć mapę. $opisKonta', powrot: false);
-    if (!mounted) return;
-    _wysylajTokenStronie();
-    ustawTokenWww(await Konto.token());
+    if (!_testBezKonta) {
+      await Konto.czekajNaGotowe();
+      if (!mounted) return;
+      if (!Konto.dostepne) throw Exception('Nie udało się połączyć z kontem (Firebase). Sprawdź internet i odśwież stronę.');
+      await zaloguj(context, opis: 'Zaloguj się, żeby zobaczyć mapę. $opisKonta', powrot: false);
+      if (!mounted) return;
+      _wysylajTokenStronie();
+      ustawTokenWww(await Konto.token());
+    }
     final dane = ZrodloWww();
     final katalog = Katalog.zJson(jsonDecode(await dane.tekst('katalog.json')) as Map<String, dynamic>);
     if (katalog.regiony.isEmpty) throw Exception('Katalog na serwerze nie ma regionów');

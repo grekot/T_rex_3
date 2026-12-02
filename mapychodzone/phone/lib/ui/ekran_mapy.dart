@@ -20,6 +20,7 @@ import '../konto/trasy_w_chmurze.dart';
 import '../konto/zapisana_trasa.dart';
 import '../pamiec/pamiec.dart';
 import '../mapa/mysz.dart';
+import '../mapa/o_miejscu.dart';
 import '../mapa/punkty_nazwane.dart';
 import '../mapa/wyszukiwanie.dart';
 import '../mapa/kafle_trasy.dart';
@@ -42,6 +43,7 @@ import 'ekran_startowy.dart';
 import 'ekran_wedrowek.dart';
 import 'ekran_wyszukiwania.dart';
 import 'ekran_regionow.dart';
+import 'karta_szczytu.dart';
 import 'o_aplikacji.dart';
 import 'panel_nawigacji.dart';
 import 'panel_trasy.dart';
@@ -716,6 +718,42 @@ class _EkranMapyState extends State<EkranMapy> {
     final trafiony = await _punktPod(ekran);
     if (!mounted) return;
     if (trafiony != null) return _menuPunktu(trafiony);
+    if (_szczytPod(p) case final s?) return _kartaSzczytu(ekran, s);
+  }
+
+  /// Opisy i zdjęcia szczytów z sieci (Wikipedia, Wikimedia Commons), zapamiętane do końca sesji.
+  final _oMiejscu = OMiejscu();
+
+  /// Szczyt w miejscu dotknięcia (ok. 30 px na ekranie, najwyżej 300 m), jeśli jest.
+  ObiektNaMapie? _szczytPod(LatLng p) {
+    final zoom = _mapa?.cameraPosition?.zoom;
+    final promien = zoom == null ? 150.0 : PunktyNazwane.promienPrzyciagania(p.latitude, zoom, piksele: 30, maks: 300);
+    ObiektNaMapie? wynik;
+    var najblizej = double.infinity;
+    for (final punkty in _punktyRegionow.values) {
+      for (final o in punkty.obiekty) {
+        if (o.typ != 'szczyt') continue;
+        final d = odlegloscM(p.latitude, p.longitude, o.lat, o.lon);
+        if (d <= promien && d < najblizej) (wynik, najblizej) = (o, d);
+      }
+    }
+    return wynik;
+  }
+
+  /// Karta szczytu: opis i zdjęcia; „Dodaj do trasy” otwiera zwykłe menu punktu w tym miejscu.
+  Future<void> _kartaSzczytu(Point<double> ekran, ObiektNaMapie s) async {
+    final naTrase = await _okno(
+      () => showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        constraints: const BoxConstraints(maxWidth: 640),
+        builder: (ctx) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
+          child: KartaSzczytu(obiekt: s, zrodlo: _oMiejscu, naTrase: () => Navigator.pop(ctx, true)),
+        ),
+      ),
+    );
+    if (naTrase == true && mounted) await _menuMapy(ekran, LatLng(s.lat, s.lon));
   }
 
   /// Pasek „Szczyt: … / Dodaj do trasy” po wyszukaniu miejsca (null = nie ma go na ekranie).
