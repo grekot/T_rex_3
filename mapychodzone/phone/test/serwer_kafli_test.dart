@@ -141,6 +141,10 @@ void main() {
     final katalogTel = tmp.path.replaceAll(r'\', '/');
     Directory('$katalogTel/mapy').createSync(recursive: true);
     File('$katalogTel/mapy/lok.pmtiles').writeAsBytesSync(_pmtiles({(7, 69, 43): 'lok 7/69/43'}));
+    File('$katalogTel/zasoby/glify/NotoSans-Regular/0-255.pbf')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('glify 0-255');
+    File('$katalogTel/tajne.pbf').writeAsStringSync('nie dla mapy');
     siec = _Siec({'zdalny.pmtiles': _pmtiles(kafleZdalne)});
     magazyn = Magazyn(
       katalogTel,
@@ -261,5 +265,42 @@ void main() {
         .pobierz([(Warstwa.mapa, (7, 71, 43))], zrodlo: (w, z, x, y) => s.kafelek(mozaika, w, z, x, y, bladSieci: true))
         .last;
     expect(utf8.decode(pas.kafelek(Warstwa.mapa, 7, 71, 43)!), 'zdalny 7/71/43');
+  });
+
+  // Wersja 0.0.23 i starsze: glify przez file://, a MapLibre Native brak pliku zakresu (np. cyrylicy)
+  // traktuje jako błąd i nie rysuje kafelków z takimi nazwami – z daleka biała mapa, w Beskidzie
+  // Niskim mapa bez podkładu. Przez serwer brak zakresu to pusta odpowiedź, a nie błąd.
+  group('glify', () {
+    Future<(int, String)> glif(SerwerKafli s, String fonty, String zakres) async {
+      final adres = '${s.adresGlifow}/${Uri.encodeComponent(fonty)}/$zakres';
+      final odp = await (await http_.getUrl(Uri.parse(adres))).close();
+      return (odp.statusCode, await utf8.decodeStream(odp));
+    }
+
+    test('jest zakres: 200 z plikiem; brak zakresu albo fontu: 204 (pusty), nie błąd', () async {
+      final s = await serwer();
+      expect(await glif(s, 'NotoSans-Regular', '0-255.pbf'), (200, 'glify 0-255'));
+      expect((await glif(s, 'NotoSans-Regular', '1536-1791.pbf')).$1, HttpStatus.noContent);
+      expect((await glif(s, 'Noto Sans Devanagari Regular v1', '0-255.pbf')).$1, HttpStatus.noContent);
+      // kilka fontów naraz: pierwszy, który ma zakres
+      expect(await glif(s, 'Brak,NotoSans-Regular', '0-255.pbf'), (200, 'glify 0-255'));
+    });
+
+    test('tylko pliki glifów: nic spoza katalogu glifów', () async {
+      final s = await serwer();
+      expect((await glif(s, '..', 'tajne.pbf')).$1, isNot(HttpStatus.ok));
+      expect((await glif(s, '../..', 'tajne.pbf')).$1, isNot(HttpStatus.ok));
+      expect((await glif(s, 'NotoSans-Regular', '..%2F..%2Ftajne.pbf')).$1, isNot(HttpStatus.ok));
+    });
+
+    test('w aplikacji są glify łacinki, greki i cyrylicy (nazwy przy granicach i łemkowskie)', () {
+      final fonty = Directory('assets/mapa/glify').listSync().whereType<Directory>().toList();
+      expect(fonty, isNotEmpty);
+      for (final f in fonty) {
+        for (final zakres in ['0-255', '256-511', '768-1023', '1024-1279']) {
+          expect(File('${f.path}/$zakres.pbf').existsSync(), isTrue, reason: '${f.path}/$zakres.pbf');
+        }
+      }
+    });
   });
 }

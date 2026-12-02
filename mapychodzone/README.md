@@ -3,9 +3,14 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.23** (2.12.2026): mapa z pobranych regionów działa bez sieci (tryb samolotowy, brak
-zasięgu): MapLibre Native bez sieci nie pytał o kafelki nawet serwera w telefonie (od 0.0.13 pobrane
-regiony były wtedy białą plamą), teraz mapa ma wymuszony tryb online (`forceOnlineMode`).
+Stan: **0.0.24** (2.12.2026): w telefonie nie znikają kawałki mapy z nazwami w cyrylicy (granica
+z Ukrainą, łemkowskie nazwy w Beskidzie Niskim): aplikacja miała glify tylko łacinki, a MapLibre Native
+brak pliku zakresu glifów (`file://`) traktuje jako błąd i kafelka z taką nazwą nie rysuje wcale – stąd
+z daleka pusty pas z7 x=71 i biała mapa w trybie samolotowym. Glify idą teraz przez serwer kafelków
+(brak zakresu = pusta odpowiedź 204, napis bez tych znaków), a w aplikacji są też greka i cyrylica.
+Znalezione na telefonie przez adb (zapytania do serwera kafelków i logcat: `Failed to load glyph range`).
+0.0.23 (2.12.2026): wymuszony tryb online mapy (`forceOnlineMode`) – nie naprawiło białej mapy bez sieci
+(przyczyną były glify, 0.0.24), zostaje, bo bez sieci MapLibre może nie pytać serwera w telefonie.
 0.0.22 (1.12.2026): telefon nie gubi kawałków mapy przy słabej sieci: serwer kafelków po
 błędzie sieci odpowiada 503 (MapLibre ponawia), a 204 („pusto”, które MapLibre pamięta) tylko wtedy, gdy
 kafelka naprawdę nie ma; dawniej jeden błąd dawał na 20 s puste kafelki i z daleka znikały całe pasy mapy.
@@ -118,13 +123,19 @@ Firebase: `node tool\configure.mjs` zapisuje `lib/firebase_options.dart` (poza r
 
 Testy: `flutter test` w `phone` (trasa i DIN, katalog paczek, styl, magazyn regionów, PMTiles,
 trasa na przełaj, zapisana trasa, mozaika regionów i tryb online, serwer kafelków telefonu przez
-HTTP z siecią z błędami: `test/serwer_kafli_test.dart`).
+HTTP z siecią z błędami i glify: `test/serwer_kafli_test.dart`).
+
+Telefon przez USB (debugowanie USB): port serwera kafelków aplikacji z `adb shell cat /proc/net/tcp`
+(gniazdo `0A` na 127.0.0.1 z uid aplikacji), `adb forward tcp:P tcp:P` i zapytania z komputera
+`curl http://127.0.0.1:P/mapa/7/71/43`; błędy MapLibre: `adb logcat -d | grep Mbgl`. Z wygaszonym
+ekranem Android odcina aplikacji sieć (`APP_BACKGROUND`), więc kafelki z serwera dają wtedy 503.
 
 Przed wydaniem zmian mapy obejrzeć na stronie (`node tool\web.mjs serwer 8090`, zalogowany) i na
 telefonie: środek regionu (Tatry z13), granica regionu z bliska (Pieniny – Trzy Korony z12, Gorce –
 Turbacz z12), widok z daleka (z7 Kraków–Tarnów–Kielce, z przesuwaniem tam i z powrotem), miejsce poza
 regionami (Jura – Ojców z13) i za granicą (Alpy), a na telefonie też w trybie samolotowym w pobranym
-regionie (mapa, szlaki i cieniowanie muszą być). Testy nie widzą wyglądu mapy (np. rozciągniętych
+regionie (mapa, szlaki i cieniowanie muszą być) i przy granicy z Ukrainą (Bieszczady, Lwów z7–z10:
+nazwy w cyrylicy; w logcat nie może być `Failed to load glyph range`). Testy nie widzą wyglądu mapy (np. rozciągniętych
 kafelków), a strona i telefon czytają kafelki osobnym kodem (`web/index.html` i `serwer_kafli.dart`).
 
 ## Układ kodu (`phone/lib`)

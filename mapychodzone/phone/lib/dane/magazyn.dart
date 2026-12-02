@@ -53,7 +53,7 @@ class Magazyn implements ZrodloDanych {
   final Future<String?> Function() _token;
 
   /// Zmienić, gdy zmienią się pliki w assets/brouter albo assets/mapa (wymusza ponowną kopię).
-  static const wersjaZasobow = 1;
+  static const wersjaZasobow = 2;
 
   final String katalog;
 

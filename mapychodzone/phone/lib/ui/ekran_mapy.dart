@@ -228,12 +228,15 @@ class _EkranMapyState extends State<EkranMapy> {
       final d = widget.dane;
       final szablon = await d.tekst(widget.katalog.styl.plik);
       final String Function(Warstwa) kafle;
+      var glify = d.adresGlifow;
       if (d case final Magazyn m) {
         final serwer = await SerwerKafli.uruchom(m);
         serwer
           ..mozaika = _mozaika
           ..zapomnijArchiwa();
         kafle = serwer.szablon;
+        // przez serwer, nie file://: brak zakresu glifów to wtedy pusty zakres, a nie pusta mapa
+        glify = serwer.adresGlifow;
       } else {
         ustawRegionyWww(_mozaika.jsonDlaStrony(d.adres));
         kafle = (w) => 'mozaika://${w.name}/{z}/{x}/{y}';
@@ -245,7 +248,7 @@ class _EkranMapyState extends State<EkranMapy> {
           granice: _mozaika.granice,
           tlo: widget.katalog.tlo,
           online: _mozaika.online != null,
-          glify: d.adresGlifow,
+          glify: glify,
           sprite: d.adresSprite,
         );
       });

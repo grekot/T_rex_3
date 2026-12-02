@@ -63,6 +63,7 @@ class SerwerKafli {
     final odp = zadanie.response;
     try {
       final c = zadanie.uri.pathSegments;
+      if (c.length == 3 && c[0] == 'glify') return await _glify(odp, c[1], c[2]);
       final w = c.length == 4 ? Warstwa.values.where((w) => w.name == c[0]).firstOrNull : null;
       final (z, x, y) = (
         int.tryParse(c.elementAtOrNull(1) ?? ''),
@@ -86,6 +87,34 @@ class SerwerKafli {
       odp.statusCode = HttpStatus.serviceUnavailable;
     } on Object {
       odp.statusCode = HttpStatus.noContent;
+    }
+    await odp.close();
+  }
+
+  /// Adres glifów do stylu (`{GLIFY}/{fontstack}/{range}.pbf`).
+  String get adresGlifow => 'http://127.0.0.1:${_serwer.port}/glify';
+
+  /// Glify z katalogu zasobów; zakresu, którego nie ma, pusta odpowiedź (204).
+  ///
+  /// MapLibre Native przez `file://` brak pliku glifów traktuje jako błąd, a wtedy kafelek z choćby
+  /// jedną nazwą w tym zakresie (np. cyrylica przy granicy z Ukrainą, łemkowskie nazwy w Beskidzie
+  /// Niskim) czeka na glify w nieskończoność i się nie rysuje. Pusta odpowiedź to „nie ma tych znaków”:
+  /// napis bez nich, ale reszta kafelka jest.
+  Future<void> _glify(HttpResponse odp, String fonty, String zakres) async {
+    final plik = RegExp(r'^\d+-\d+\.pbf$').hasMatch(zakres)
+        ? fonty
+              .split(',')
+              .map((f) => f.trim())
+              .where((f) => f.isNotEmpty && !f.contains('/') && !f.contains('\\') && !f.startsWith('.'))
+              .map((f) => File('${_dane.glify}/$f/$zakres'))
+              .where((f) => f.existsSync())
+              .firstOrNull
+        : null;
+    if (plik == null) {
+      odp.statusCode = HttpStatus.noContent;
+    } else {
+      odp.headers.contentType = ContentType('application', 'x-protobuf');
+      odp.add(await plik.readAsBytes());
     }
     await odp.close();
   }
