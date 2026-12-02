@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../dane/adres_danych.dart';
 import '../dane/katalog.dart';
@@ -824,12 +825,35 @@ class _EkranMapyState extends State<EkranMapy> {
               value: wartosc,
               child: Row(children: [Icon(ikona, size: 20), const SizedBox(width: 12), Text(tekst)]),
             ),
+          const PopupMenuDivider(),
+          const PopupMenuItem<String>(
+            value: 'google',
+            child: Row(children: [Icon(Icons.map_outlined, size: 20), SizedBox(width: 12), Text('Pokaż w Google Maps')]),
+          ),
         ],
       ),
     );
     if (!mounted) return;
     await _pokazKandydata(null);
+    // dokładnie miejsce kliknięcia (bez przyciągania do obiektu)
+    if (wybor == 'google') return _pokazWGoogle(p.latitude, p.longitude);
     _dodajPunkt(wybor, x, y, nazwa);
+  }
+
+  /// Google Maps z pinezką w podanym miejscu: w telefonie aplikacja Map Google (jeśli jest),
+  /// w przeglądarce nowa karta.
+  Future<void> _pokazWGoogle(double lat, double lon) async {
+    final adres = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '${lat.toStringAsFixed(6)},${lon.toStringAsFixed(6)}',
+    });
+    var udalo = false;
+    try {
+      udalo = await launchUrl(adres, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!udalo && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nie udało się otworzyć Google Maps.')));
+    }
   }
 
   /// Wybór punktu na liście: podświetla go na liście i na mapie. Z [przesun] (przycisk „pokaż
