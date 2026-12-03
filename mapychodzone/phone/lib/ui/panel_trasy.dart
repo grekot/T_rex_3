@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../trasa/plan.dart';
 import '../trasa/trasa.dart';
 import 'profil_wysokosci.dart';
+import 'punkty_got.dart';
 
 /// Gest dodawania punktu: w telefonie przytrzymanie, w przeglądarce podwójne kliknięcie
 /// (maplibre_gl na webie zamienia „długie dotknięcie” na dblclick).
@@ -202,6 +203,7 @@ class _PanelTrasyState extends State<PanelTrasy> {
     final w = widget;
     final t = w.trasa;
     final plan = w.plan;
+    final got = t == null ? null : punktyGotTrasy(t, w.odcinki, opis: (o) => _opisOdcinka(plan, o, w.powrot));
 
     // część przewijana: ostrzeżenia, azymuty, odcinki, punkty
     final srodek = <Widget>[
@@ -224,7 +226,13 @@ class _PanelTrasyState extends State<PanelTrasy> {
           const SizedBox(height: 6),
           Text(w.powrot ? 'Odcinki (tam i z powrotem)' : 'Odcinki między przystankami', style: teksty.labelLarge),
           for (final (i, o) in w.odcinki.indexed)
-            _WierszOdcinka(numer: i + 1, plan: plan, odcinek: o, powrot: w.powrot),
+            _WierszOdcinka(
+              numer: i + 1,
+              plan: plan,
+              odcinek: o,
+              powrot: w.powrot,
+              punktyGot: got?.odcinki.elementAtOrNull(i)?.punkty,
+            ),
         ],
       ],
       if (plan.dlugosc > 1) ...[
@@ -400,6 +408,7 @@ class _PanelTrasyState extends State<PanelTrasy> {
                           _Liczba(Icons.north_east, '${t.podejscia.round()} m'),
                           _Liczba(Icons.south_east, '${t.zejscia.round()} m'),
                           _Liczba(Icons.schedule, opisCzasu(t.czas)),
+                          if (got != null) LiczbaGot(got, tytul: _tytul),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -454,14 +463,18 @@ class _PanelTrasyState extends State<PanelTrasy> {
 /// Pasek na dole mapy w szerokim oknie (panel trasy po prawej): liczby trasy i profil wysokości,
 /// na którym przesunięcie kursora pokazuje miejsce na trasie.
 class PasekProfilu extends StatelessWidget {
-  const PasekProfilu({super.key, required this.trasa, this.onWskazanie});
+  const PasekProfilu({super.key, required this.trasa, this.onWskazanie, this.odcinki = const []});
 
   final Trasa trasa;
+
+  /// Odcinki między przystankami, do punktów GOT liczonych tak samo jak w panelu.
+  final List<Odcinek> odcinki;
   final ValueChanged<double?>? onWskazanie;
 
   @override
   Widget build(BuildContext context) {
     final t = trasa;
+    final got = punktyGotTrasy(t, odcinki);
     return Card(
       margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
       child: Padding(
@@ -478,6 +491,7 @@ class PasekProfilu extends StatelessWidget {
                 _Liczba(Icons.schedule, opisCzasu(t.czas)),
                 _Liczba(Icons.north_east, '${t.podejscia.round()} m'),
                 _Liczba(Icons.south_east, '${t.zejscia.round()} m'),
+                if (got != null) LiczbaGot(got),
               ],
             ),
             const SizedBox(width: 16),
@@ -687,13 +701,26 @@ class _Azymuty extends StatelessWidget {
   }
 }
 
+/// „do: Turbacz” albo „Powrót do startu”.
+String _opisOdcinka(PlanTrasy plan, Odcinek o, bool powrot) =>
+    o.powrot ? 'Powrót do startu' : 'do: ${nazwaPunktu(plan, o.doIndeksu, powrot: powrot)}';
+
 class _WierszOdcinka extends StatelessWidget {
-  const _WierszOdcinka({required this.numer, required this.plan, required this.odcinek, required this.powrot});
+  const _WierszOdcinka({
+    required this.numer,
+    required this.plan,
+    required this.odcinek,
+    required this.powrot,
+    this.punktyGot,
+  });
 
   final int numer;
   final PlanTrasy plan;
   final Odcinek odcinek;
   final bool powrot;
+
+  /// Punkty GOT odcinka (szacunek); null poza górami GOT.
+  final int? punktyGot;
 
   @override
   Widget build(BuildContext context) {
@@ -710,13 +737,14 @@ class _WierszOdcinka extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  o.powrot ? 'Powrót do startu' : 'do: ${nazwaPunktu(plan, o.doIndeksu, powrot: powrot)}',
+                  _opisOdcinka(plan, o, powrot),
                   style: teksty.bodyMedium,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${opisDlugosci(o.dlugosc)} · ↑${o.podejscia.round()} m · ↓${o.zejscia.round()} m · ${opisCzasu(o.czas)}',
+                  '${opisDlugosci(o.dlugosc)} · ↑${o.podejscia.round()} m · ↓${o.zejscia.round()} m · ${opisCzasu(o.czas)}'
+                  '${punktyGot == null ? '' : ' · ok. $punktyGot pkt GOT'}',
                   style: teksty.bodySmall,
                 ),
               ],
