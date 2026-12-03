@@ -45,9 +45,9 @@ class LiczbaGot extends StatelessWidget {
   }
 }
 
-/// „12,4 km” → „12 pkt” itd.: jeden wiersz tabeli.
+/// „12,4 km → 12 pkt · podejścia 650 m → 7 pkt”: jeden wiersz tabeli.
 String opisOdcinkaGot(OdcinekGot o) =>
-    '${opisDlugosci(o.dlugosc)} → ${o.zaKm} pkt · ↑${o.podejscia.round()} m → ${o.zaPodejscia} pkt';
+    '${opisDlugosci(o.dlugosc)} → ${o.zaKm} pkt · podejścia ${o.podejscia.round()} m → ${o.zaPodejscia} pkt';
 
 /// Okno z wyjaśnieniem: rozbicie na odcinki (albo dni), zasada z regulaminu, limit dzienny,
 /// góry za granicą i normy odznak.
@@ -58,7 +58,7 @@ Future<void> pokazPunktyGot(BuildContext context, PunktyGot got, {String tytul =
     context: context,
     builder: (ctx) => AlertDialog(
       icon: const Icon(Icons.military_tech_outlined),
-      title: Text('${got.krotko}\n(szacunek wg regulaminu)', textAlign: TextAlign.center),
+      title: Text('${got.krotko}\n(szacunek wg regulaminu)', textAlign: TextAlign.center, style: teksty.titleLarge),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -79,6 +79,7 @@ Future<void> pokazPunktyGot(BuildContext context, PunktyGot got, {String tytul =
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     got.dniami && o.punkty > gotNaDzien ? '$gotNaDzien pkt*' : '${o.punkty} pkt',
                     style: teksty.titleSmall,
@@ -107,9 +108,10 @@ Future<void> pokazPunktyGot(BuildContext context, PunktyGot got, {String tytul =
               style: teksty.bodySmall,
             ),
             Text(
-              'Za granicą GOT liczy Sudety i Karpaty w Czechach, na Słowacji, w Niemczech i na Ukrainie, '
-              'tak samo z km i podejść (§ 7, § 18 pkt 4; punktacja części tras na cotg.pttk.pl). '
-              'Takie punkty to najwyżej połowa normy popularnej i małych GOT.',
+              'Za granicą regulamin uznaje Sudety i Karpaty w Czechach, na Słowacji, w Niemczech i na Ukrainie, '
+              'punktowane tak samo z km i podejść (§ 7, § 18 pkt 4; punktacja części tras na cotg.pttk.pl). '
+              'Takie punkty to najwyżej połowa normy popularnej i małych GOT. Aplikacja pokazuje punkty '
+              'w górach Polski, Czech i Słowacji.',
               style: teksty.bodySmall,
             ),
             Text(

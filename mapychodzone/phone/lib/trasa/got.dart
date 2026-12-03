@@ -88,9 +88,9 @@ const obszaryGot = <(String, List<double>)>[
 
 /// Czy punkt leży w górach, w których GOT liczy wycieczki (zgrubnie, [obszaryGot]).
 bool wObszarzeGot(double lat, double lon) => obszaryGot.any((o) {
-      final p = o.$2;
-      return lon >= p[0] && lat >= p[1] && lon <= p[2] && lat <= p[3];
-    });
+  final p = o.$2;
+  return lon >= p[0] && lat >= p[1] && lon <= p[2] && lat <= p[3];
+});
 
 /// Czy trasa (pary lat, lon) przebiega głównie (co najmniej w połowie punktów) w obszarze GOT.
 bool trasaWObszarzeGot(Iterable<(double, double)> punkty) {
