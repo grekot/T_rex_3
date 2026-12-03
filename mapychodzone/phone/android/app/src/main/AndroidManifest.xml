@@ -40,6 +40,38 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Plik GPX otwarty z innej aplikacji: „Otwórz za pomocą” (pliki, Gmail, przeglądarka) i „Udostępnij”.
+                 GPX nie ma jednego typu MIME, więc też octet-stream i XML; zawartość sprawdza Dart (gpx_import.dart). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content" android:mimeType="application/gpx+xml"/>
+                <data android:scheme="content" android:mimeType="application/gpx"/>
+                <data android:scheme="content" android:mimeType="application/x-gpx"/>
+                <data android:scheme="content" android:mimeType="application/vnd.gpx+xml"/>
+                <data android:scheme="content" android:mimeType="application/octet-stream"/>
+                <data android:scheme="content" android:mimeType="application/xml"/>
+                <data android:scheme="content" android:mimeType="text/xml"/>
+                <data android:scheme="file" android:mimeType="application/gpx+xml"/>
+                <data android:scheme="file" android:mimeType="application/gpx"/>
+                <data android:scheme="file" android:mimeType="application/x-gpx"/>
+                <data android:scheme="file" android:mimeType="application/vnd.gpx+xml"/>
+                <data android:scheme="file" android:mimeType="application/octet-stream"/>
+                <data android:scheme="file" android:mimeType="application/xml"/>
+                <data android:scheme="file" android:mimeType="text/xml"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/gpx+xml"/>
+                <data android:mimeType="application/gpx"/>
+                <data android:mimeType="application/x-gpx"/>
+                <data android:mimeType="application/vnd.gpx+xml"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/xml"/>
+                <data android:mimeType="text/xml"/>
+            </intent-filter>
         </activity>
         <service
             android:name=".Nagrywanie"

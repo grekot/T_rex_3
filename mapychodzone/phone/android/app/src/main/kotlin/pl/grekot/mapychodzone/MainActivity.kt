@@ -24,16 +24,19 @@ import java.util.concurrent.Executors
  *  - „pl.grekot.mapychodzone/urzadzenie”: prywatny katalog aplikacji, zgoda na lokalizację,
  *    ekran nie gaśnie, wibracja (nawigacja), nagrywanie wędrówki (usługa [Nagrywanie]),
  *  - „pl.grekot.mapychodzone/pozycje”: pozycje z usługi nagrywania na żywo (zdarzenia),
- *  - „pl.grekot.mapychodzone/trasy”: wyznaczanie tras przez BRouter (Trasy.kt) w osobnym wątku.
+ *  - „pl.grekot.mapychodzone/trasy”: wyznaczanie tras przez BRouter (Trasy.kt) w osobnym wątku,
+ *  - „pl.grekot.mapychodzone/pliki”: wczytywanie plików GPX (Pliki.kt).
  */
 class MainActivity : FlutterActivity() {
     private var czekaNaZgode: MethodChannel.Result? = null
     private val watekTras = Executors.newSingleThreadExecutor()
     private val glowny = Handler(Looper.getMainLooper())
+    private var pliki: Pliki? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val komunikator = flutterEngine.dartExecutor.binaryMessenger
+        pliki = Pliki(this, komunikator)
 
         MethodChannel(komunikator, "pl.grekot.mapychodzone/urzadzenie").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -176,7 +179,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // plik GPX otwarty z innej aplikacji, gdy MapyChodzone już działa (launchMode singleTop)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (pliki?.przyjmij(intent) == true) setIntent(intent)
+    }
+
+    @Deprecated("startActivityForResult: okno wyboru pliku (Pliki.kt)")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (pliki?.wynikWyboru(requestCode, resultCode, data) != true) super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onDestroy() {
+        pliki?.zamknij()
         Nagrywanie.sluchacz = null
         watekTras.shutdown()
         super.onDestroy()

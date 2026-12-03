@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx creator="StravaGPX Android" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd" version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+ <metadata>
+  <time>2026-09-01T07:00:00Z</time>
+ </metadata>
+ <trk>
+  <name>Poranna wędrówka</name>
+  <type>hiking</type>
+  <trkseg>
+   <trkpt lat="49.5400000" lon="20.1000000">
+    <ele>1000.0</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5403070" lon="20.1004615">
+    <ele>1008.9</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5406097" lon="20.1009231">
+    <ele>1015.5</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5409040" lon="20.1013846">
+    <ele>1019.7</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5411863" lon="20.1018462">
+    <ele>1023.4</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5414532" lon="20.1023077">
+    <ele>1029.2</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5417021" lon="20.1027692">
+    <ele>1037.6</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5419314" lon="20.1032308">
+    <ele>1046.8</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5421398" lon="20.1036923">
+    <ele>1054.3</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5423273" lon="20.1041538">
+    <ele>1058.9</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5424947" lon="20.1046154">
+    <ele>1062.5</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5426434" lon="20.1050769">
+    <ele>1067.5</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5427760" lon="20.1055385">
+    <ele>1075.3</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5428953" lon="20.1060000">
+    <ele>1084.6</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5430051" lon="20.1064615">
+    <ele>1092.7</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5431092" lon="20.1069231">
+    <ele>1098.1</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5432121" lon="20.1073846">
+    <ele>1101.7</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5433178" lon="20.1078462">
+    <ele>1106.1</ele>
+    <time>2026-09-01T07:00:00Z</time>
+   </trkpt>
+   <trkpt lat="49.5434307" lon="20.108307
