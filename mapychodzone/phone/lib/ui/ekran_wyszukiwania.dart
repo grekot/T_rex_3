@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../mapa/punkty_nazwane.dart';
 import '../mapa/wyszukiwanie.dart';
+import '../miejsca/miejsce.dart';
+import '../miejsca/warstwa_miejsc.dart';
 
 /// Wyszukiwanie szczytów, schronisk, przełęczy, miejscowości… po nazwie. Najpierw w bieżącym regionie,
 /// pozostałe dostępne regiony i indeks całej Europy dochodzą, gdy się wczytają. Wybór zwraca [Znaleziony].
@@ -15,6 +17,7 @@ class EkranWyszukiwania extends StatefulWidget {
     required this.nazwyRegionow,
     required this.pozostale,
     this.europa,
+    this.mojeMiejsca,
   });
 
   final String biezacy;
@@ -29,13 +32,19 @@ class EkranWyszukiwania extends StatefulWidget {
   /// Szczyty, przełęcze i schroniska całej Europy (poza regionami); null, gdy katalog ich nie ma.
   final Future<PunktyNazwane?>? europa;
 
+  /// Moje miejsca ([punktyMiejsc]); w wynikach pierwsze, wybór zwraca [ObiektMiejsca].
+  final PunktyNazwane? mojeMiejsca;
+
   @override
   State<EkranWyszukiwania> createState() => _EkranWyszukiwaniaState();
 }
 
 class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
   final _pole = TextEditingController();
-  late final Map<String, PunktyNazwane> _regiony = {widget.biezacy: ?widget.punktyBiezace};
+  late final Map<String, PunktyNazwane> _regiony = {
+    widget.biezacy: ?widget.punktyBiezace,
+    regionMoje: ?widget.mojeMiejsca,
+  };
   late bool _wczytujeRegiony = true, _wczytujeEurope = widget.europa != null;
   bool get _wczytujeReszte => _wczytujeRegiony || _wczytujeEurope;
   List<Znaleziony> _wyniki = const [];
@@ -78,7 +87,7 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
 
   String get _gdzie {
     if (_wczytujeReszte) return 'bieżącym regionie, a za chwilę we wszystkich i w całej Europie';
-    final ile = _regiony.keys.where((k) => k != regionEuropa).length;
+    final ile = _regiony.keys.where((k) => k != regionEuropa && k != regionMoje).length;
     return _regiony.containsKey(regionEuropa) ? 'regionach ($ile) i w całej Europie' : 'regionach: $ile';
   }
 
@@ -161,6 +170,19 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
                     itemBuilder: (context, i) {
                       final z = _wyniki[i];
                       final o = z.obiekt;
+                      if (o is ObiektMiejsca) {
+                        final m = o.miejsce;
+                        return ListTile(
+                          leading: Icon(ikonaMiejsca(m.rodzaj), color: kolorMiejsca(m.rodzaj)),
+                          title: Text(m.nazwa),
+                          subtitle: Text(
+                            [nazwaRodzaju(o.typ), m.rodzaj.etykieta, if (m.notatka.isNotEmpty) m.notatka].join(' · '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: () => Navigator.of(context).pop(z),
+                        );
+                      }
                       return ListTile(
                         leading: Icon(_ikona(o.typ)),
                         title: Text(o.oryginalna == null ? o.nazwa : '${o.nazwa} (${o.oryginalna})'),

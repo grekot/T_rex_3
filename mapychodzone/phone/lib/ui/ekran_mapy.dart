@@ -27,6 +27,10 @@ import '../mapa/wyszukiwanie.dart';
 import '../mapa/kafle_trasy.dart';
 import '../mapa/zdjecia.dart';
 import '../mapa/zdjecia_offline.dart';
+import '../miejsca/magazyn_miejsc.dart';
+import '../miejsca/miejsce.dart';
+import '../miejsca/moje_miejsca.dart';
+import '../miejsca/warstwa_miejsc.dart';
 import '../teren/model_terenu.dart';
 import '../teren/pmtiles.dart';
 import '../trasa/brouter.dart';
@@ -50,6 +54,10 @@ import 'o_aplikacji.dart';
 import 'panel_nawigacji.dart';
 import 'panel_trasy.dart';
 import 'punkty_got.dart';
+import 'ekran_miejsc.dart';
+import 'okna_miejsc.dart';
+
+part 'ekran_mapy_miejsca.dart';
 
 const _kolorTrasy = '#d81b60';
 const _pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features': <dynamic>[]};
@@ -206,6 +214,10 @@ class _EkranMapyState extends State<EkranMapy> {
 
   Future<MagazynWedrowek> get _magazynWedrowek async => _wedrowki ??= MagazynWedrowek(await Urzadzenie.katalog());
 
+  /// Moje miejsca na mapie (ekran_mapy_miejsca.dart).
+  final _warstwaMiejsc = WarstwaMiejsc();
+  void _miejscaZmienione() => _rysujMiejsca();
+
   /// Konto wczytuje się w tle (main.dart): po nim pokazujemy „Zapisz” i logowanie.
   void _kontoGotowe() {
     if (mounted) setState(() {});
@@ -215,6 +227,7 @@ class _EkranMapyState extends State<EkranMapy> {
   void dispose() {
     Konto.gotowe.removeListener(_kontoGotowe);
     przestanSluchacOtwartychPlikow();
+    MojeMiejsca.magazyn.removeListener(_miejscaZmienione);
     _subPozycji?.cancel();
     _zegarSymulacji?.cancel();
     if (_nawiguje) Urzadzenie.ekranWlaczony(false);
@@ -230,6 +243,7 @@ class _EkranMapyState extends State<EkranMapy> {
     }
     _wczytajStyl();
     Konto.gotowe.addListener(_kontoGotowe);
+    MojeMiejsca.magazyn.addListener(_miejscaZmienione);
     // w przeglądarce pytanie o lokalizację dopiero po dotknięciu „moja pozycja”
     if (!kIsWeb) _zapytajOLokalizacje();
     // usługa mogła nagrywać, gdy aplikacja była zamknięta: wracamy do nagrania
@@ -405,6 +419,7 @@ class _EkranMapyState extends State<EkranMapy> {
       const LineLayerProperties(lineColor: '#ff6f00', lineWidth: 4, lineDasharray: [1.5, 1.2], lineJoin: 'round'),
       enableInteraction: false,
     );
+    await _warstwaMiejsc.dodaj(c, () => _miejsca.miejsca);
     await c.addGeoJsonSource('punkt-podswietlony', _pustyGeojson);
     await c.addCircleLayer(
       'punkt-podswietlony',
@@ -733,6 +748,7 @@ class _EkranMapyState extends State<EkranMapy> {
     final trafiony = await _punktPod(ekran);
     if (!mounted) return;
     if (trafiony != null) return _menuPunktu(trafiony);
+    if (await _miejscePod(ekran) case final m?) return _kartaMiejsca(m);
     if (_szczytPod(p) ?? await _szczytBazyPod(ekran, p) case final s?) {
       if (mounted) return _kartaSzczytu(ekran, s);
     }
@@ -825,8 +841,8 @@ class _EkranMapyState extends State<EkranMapy> {
 
   /// Menu podręczne w miejscu kliknięcia (przeglądarka) albo przytrzymania palca (telefon):
   /// najpierw kółko w tym miejscu (przyciągnięte do nazwanego obiektu), potem rodzaj punktu.
-  Future<void> _menuMapy(Point<double> ekran, LatLng p) async {
-    final (x, y, nazwa) = _przyciagnij(p);
+  Future<void> _menuMapy(Point<double> ekran, LatLng p, {(double, double, String?)? miejsce}) async {
+    final (x, y, nazwa) = miejsce ?? _przyciagnij(p);
     await _pokazKandydata((x, y));
     if (!mounted) return;
     final opcje = <(String, IconData, String)>[
@@ -869,6 +885,11 @@ class _EkranMapyState extends State<EkranMapy> {
             value: 'google',
             child: Row(children: [Icon(Icons.map_outlined, size: 20), SizedBox(width: 12), Text('Pokaż w Google Maps')]),
           ),
+          if (miejsce == null)
+            const PopupMenuItem<String>(
+              value: 'miejsce',
+              child: Row(children: [Icon(Icons.bookmark_add_outlined, size: 20), SizedBox(width: 12), Text('Zapisz miejsce')]),
+            ),
         ],
       ),
     );
@@ -876,6 +897,7 @@ class _EkranMapyState extends State<EkranMapy> {
     await _pokazKandydata(null);
     // dokładnie miejsce kliknięcia (bez przyciągania do obiektu)
     if (wybor == 'google') return _pokazWGoogle(p.latitude, p.longitude);
+    if (wybor == 'miejsce') return _zapiszMiejsce(x, y, nazwa);
     _dodajPunkt(wybor, x, y, nazwa);
   }
 
@@ -1489,6 +1511,7 @@ class _EkranMapyState extends State<EkranMapy> {
             nazwyRegionow: {for (final r in widget.katalog.regiony) r.id: r.nazwa},
             pozostale: _punktyPozostalych(),
             europa: _punktyEuropy(),
+            mojeMiejsca: punktyMiejsc(_miejsca.miejsca),
           ),
         ),
       ),
@@ -1497,6 +1520,7 @@ class _EkranMapyState extends State<EkranMapy> {
     // po zamknięciu ekranu wyszukiwania trwa jeszcze animacja przejścia: w przeglądarce element mapy
     // ma wtedy chwilowo inny rozmiar i lot kamery kończył się obok celu
     await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (z.obiekt case ObiektMiejsca(:final miejsce) when mounted) return _doMiejsca(miejsce, karta: true);
     if (mounted) await _pokazMiejsce(z.obiekt);
   }
 
@@ -2261,6 +2285,15 @@ class _EkranMapyState extends State<EkranMapy> {
                 leading: const Icon(Icons.map_outlined),
                 title: Text(_region?.nazwa ?? 'Poza obszarem map'),
                 subtitle: Text('${widget.katalog.regiony.length} regionów map · dane OSM z ${widget.katalog.daneOsm}'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.bookmark_outline),
+                title: const Text('Moje miejsca'),
+                subtitle: const Text('Parkingi, noclegi, źródła… zapisane na mapie'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _mojeMiejsca();
+                },
               ),
               if (Konto.dostepne) ...[
                 if (Konto.uzytkownik case final u?) ...[

@@ -49,6 +49,9 @@ String doSzukania(String s) {
 /// Klucz indeksu punktów Europy w mapie regionów dla [szukaj] (szukany na końcu i od 3 liter).
 const regionEuropa = '_europa';
 
+/// Klucz moich miejsc w mapie regionów dla [szukaj] (szukane pierwsze i wyżej w wynikach).
+const regionMoje = '_moje';
+
 /// Kolejność rodzajów w wynikach: miasta, szczyty, schroniska i przełęcze, potem wsie
 /// („Zakopane” to miasto, a nie „Zakopane Hostel”; „Rysy” to szczyt, nie wieś o tej nazwie).
 const _kolejnoscRodzajow = [
@@ -94,8 +97,9 @@ List<Znaleziony> szukaj(String fraza, Map<String, PunktyNazwane> regiony, {int l
   // Europa (setki tysięcy nazw) na końcu: obiekt z regionu ma pierwszeństwo przy powtórzeniach,
   // a przy jednej czy dwóch literach pasowałaby prawie cała
   final kolejnosc = [
+    if (regiony[regionMoje] case final e?) MapEntry(regionMoje, e),
     for (final e in regiony.entries)
-      if (e.key != regionEuropa) e,
+      if (e.key != regionEuropa && e.key != regionMoje) e,
     if (regiony[regionEuropa] case final e? when f.length >= 3) MapEntry(regionEuropa, e),
   ];
   for (final MapEntry(key: region, value: punkty) in kolejnosc) {
@@ -117,8 +121,10 @@ List<Znaleziony> szukaj(String fraza, Map<String, PunktyNazwane> regiony, {int l
           ? 2
           : 3;
       final rodzaj = _kolejnoscRodzajow.indexOf(o.typ);
-      final wynik =
-          dopasowanie * 1000000 +
+      // moje miejsca (kilka czy kilkanaście) zawsze przed resztą: „Turbacz parking” przed szczytem „Turbacz”
+      final wynik = region == regionMoje
+          ? dopasowanie
+          : dopasowanie * 1000000 +
           (rodzaj < 0 ? _kolejnoscRodzajow.length : rodzaj) * 10000 +
           (o.ranga ?? 9) * 1000 +
           (2999 - (o.wysokosc ?? 0)).clamp(0, 999);
@@ -146,5 +152,6 @@ String nazwaRodzaju(String typ) => switch (typ) {
   'miasto' || 'miasteczko' => 'Miasto',
   'wies' => 'Wieś',
   'przysiolek' => 'Przysiółek',
+  'moje' => 'Moje miejsce',
   _ => 'Miejsce',
 };
