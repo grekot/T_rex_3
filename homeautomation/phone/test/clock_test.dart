@@ -302,6 +302,54 @@ void main() {
     hub.dispose();
   });
 
+  testWidgets('ekrany: „w pokazie” - wyłączony z pokazu zostaje pod przyciskami; starszy firmware bez opcji', (
+    tester,
+  ) async {
+    final fake = FakeClock();
+    final (hub, conns, _) = await _home(clock: fake);
+    final conn = conns['zegar-ab12cd']!;
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    await tester.pumpWidget(_app(ClockScreensPage(controller: c)));
+    await tester.pumpAndSettle();
+    // Domyślnie wszystkie włączone w pokazie; wyłączone ekrany bez przełącznika pokazu
+    expect(tester.widget<IconButton>(find.byKey(const Key('clockScreenShow-hours'))).isSelected, isTrue);
+    expect(find.byKey(const Key('clockScreenShow-calendar')), findsNothing);
+    expect(find.textContaining('tylko przyciskami'), findsNothing);
+    await tester.tap(find.byKey(const Key('clockScreenShow-hours')));
+    await tester.pumpAndSettle();
+    expect((conn.sent.last['screens'] as Map)['manual'], ['hours']);
+    expect(fake.screens['manual'], ['hours']);
+    expect(fake.screens['list'], ['main', 'hours', 'days', 'chart']); // dalej włączony
+    expect(tester.widget<IconButton>(find.byKey(const Key('clockScreenShow-hours'))).isSelected, isFalse);
+    expect(find.textContaining('tylko przyciskami'), findsOneWidget);
+    // Wyłączenie ekranu zdejmuje go też z manual
+    await tester.tap(find.byKey(const Key('clockScreenOn-hours')));
+    await tester.pumpAndSettle();
+    expect((conn.sent.last['screens'] as Map)['manual'], isEmpty);
+    expect(fake.screens['list'], ['main', 'days', 'chart']);
+    // Z powrotem w pokazie
+    await tester.tap(find.byKey(const Key('clockScreenShow-days')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('clockScreenShow-days')));
+    await tester.pumpAndSettle();
+    expect(fake.screens['manual'], isEmpty);
+    hub.dispose();
+
+    final old = FakeClock()..screens.remove('manual');
+    final (hub2, conns2, _) = await _home(clock: old);
+    final c2 = hub2.controller('zegar-ab12cd')!;
+    await tester.runAsync(c2.connect);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_app(ClockScreensPage(controller: c2)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('clockScreenShow-hours')), findsNothing);
+    await tester.tap(find.byKey(const Key('clockScreenOn-calendar')));
+    await tester.pumpAndSettle();
+    expect((conns2['zegar-ab12cd']!.sent.last['screens'] as Map).containsKey('manual'), isFalse);
+    hub2.dispose();
+  });
+
   testWidgets('ekrany: włączenie kalendarza, ×3 na głównym, przejście; noc bez czujnika światła; czujnik', (
     tester,
   ) async {

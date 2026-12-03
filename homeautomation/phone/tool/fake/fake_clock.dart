@@ -269,6 +269,7 @@ class FakeClock extends FakeDevice {
     'mainFactor': 2,
     'transition': 'cards',
     'holdS': 0,
+    'manual': <String>[], // od 2026-12-03: ekrany tylko przyciskami, poza pokazem
   };
   Map<String, dynamic> display = {'brightness': 80, 'auto': true, 'rotation': 0};
   Map<String, dynamic> night = {
@@ -871,8 +872,18 @@ class FakeClock extends FakeDevice {
       } else if (s.containsKey('transition') &&
           !const {'cards', 'slide', 'cover', 'fade', 'none'}.contains(s['transition'])) {
         errors['screens.transition'] = 'value';
+      } else if (s.containsKey('manual') && s['manual'] is! List) {
+        errors['screens.manual'] = 'value';
       } else {
         screens = {...screens, ...s.cast<String, dynamic>()};
+      }
+      // Jak firmware: manual tylko z ekranów listy (spoza listy i powtórki pomijane bez błędu)
+      if (screens['manual'] case final List m) {
+        final on = screens['list'] as List;
+        screens['manual'] = [
+          for (final (i, k) in m.indexed)
+            if (on.contains(k) && m.indexOf(k) == i) '$k',
+        ];
       }
     }
     if (v['display'] case final Map d) {

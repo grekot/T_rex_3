@@ -125,7 +125,26 @@ class _ClockScreensPageState extends State<ClockScreensPage> with _ClockConfig {
       ).showSnackBar(const SnackBar(content: Text('Najwyżej $clockMaxScreens ekranów w pokazie.')));
       return;
     }
-    await setIn('screens', {'list': list});
+    final manual = _manual();
+    await setIn('screens', {'list': list, if (manual != null) 'manual': manual.where(list.contains).toList()});
+  }
+
+  /// `screens.manual` - włączone ekrany tylko pod przyciskami / pokrętłem, poza pokazem automatycznym;
+  /// null = zegar bez tej opcji (firmware sprzed 2026-12-03, tam wszystkie włączone są w pokazie).
+  List<String>? _manual() {
+    final m = obj('screens')['manual'];
+    return m is List ? [for (final x in m) '$x'] : null;
+  }
+
+  Future<void> _setInShow(String k, bool inShow) async {
+    final manual = _manual() ?? const [];
+    await setIn('screens', {
+      'manual': [
+        for (final x in manual)
+          if (x != k) x,
+        if (!inShow) k,
+      ],
+    });
   }
 
   @override
@@ -142,12 +161,20 @@ class _ClockScreensPageState extends State<ClockScreensPage> with _ClockConfig {
           final factor = (s['mainFactor'] as num?)?.toInt() ?? 1;
           final hold = (s['holdS'] as num?)?.toInt(); // null = zegar bez screens.holdS (starszy firmware)
           final transition = s['transition'] as String? ?? 'cards';
+          final manual = _manual();
+          final inShowCount = clockScreenList(cfg).where((k) => !(manual ?? const []).contains(k)).length;
           return ListView(
             padding: const EdgeInsets.fromLTRB(0, 8, 0, 32),
             children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Text('Włączone ekrany zegar pokazuje po kolei; przeciągnij, żeby zmienić kolejność.'),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  manual == null
+                      ? 'Włączone ekrany zegar pokazuje po kolei; przeciągnij, żeby zmienić kolejność.'
+                      : 'Włączone ekrany przełączasz przyciskami na zegarze. W pokazie automatycznym są te '
+                            'z ikoną pokazu, ekrany z ikoną dłoni są tylko pod przyciskami. Przeciągnij, żeby '
+                            'zmienić kolejność.',
+                ),
               ),
               ReorderableListView(
                 shrinkWrap: true,
@@ -166,14 +193,35 @@ class _ClockScreensPageState extends State<ClockScreensPage> with _ClockConfig {
                           ? ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle))
                           : const Icon(Icons.visibility_off_outlined),
                       title: Text(clockScreenName(k, pages)),
-                      subtitle: Text(k.startsWith('page:') ? 'strona z widżetami' : clockScreenHints[k] ?? ''),
-                      trailing: Switch(
-                        key: Key('clockScreenOn-$k'),
-                        value: on,
-                        onChanged: (v) {
-                          final list = clockScreenList(cfg);
-                          _setList(v ? [...list, k] : list.where((x) => x != k).toList());
-                        },
+                      subtitle: Text(
+                        [
+                          if (on && (manual?.contains(k) ?? false)) 'tylko przyciskami',
+                          k.startsWith('page:') ? 'strona z widżetami' : clockScreenHints[k] ?? '',
+                        ].where((t) => t.isNotEmpty).join(' · '),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (on && manual != null)
+                            IconButton.filledTonal(
+                              key: Key('clockScreenShow-$k'),
+                              isSelected: !manual.contains(k),
+                              icon: const Icon(Icons.touch_app_outlined),
+                              selectedIcon: const Icon(Icons.slideshow),
+                              tooltip: manual.contains(k)
+                                  ? 'Tylko przyciskami - dotknij, żeby dodać do pokazu'
+                                  : 'W pokazie - dotknij, żeby zostawić tylko pod przyciskami',
+                              onPressed: () => _setInShow(k, manual.contains(k)),
+                            ),
+                          Switch(
+                            key: Key('clockScreenOn-$k'),
+                            value: on,
+                            onChanged: (v) {
+                              final list = clockScreenList(cfg);
+                              _setList(v ? [...list, k] : list.where((x) => x != k).toList());
+                            },
+                          ),
+                        ],
                       ),
                     ),
                 ],
@@ -181,7 +229,13 @@ class _ClockScreensPageState extends State<ClockScreensPage> with _ClockConfig {
               const SectionHeader('Pokaz'),
               ListTile(
                 title: const Text('Czas na ekranie'),
-                subtitle: Text(interval == 0 ? 'stoi na pierwszym ekranie' : '$interval s'),
+                subtitle: Text(
+                  interval == 0
+                      ? 'stoi na pierwszym ekranie'
+                      : manual != null && inShowCount < 2
+                      ? '$interval s - pokaz stoi: w pokazie ${inShowCount == 0 ? 'nie ma ekranów' : 'jest jeden ekran'}'
+                      : '$interval s',
+                ),
                 trailing: DropdownButton<int>(
                   key: const Key('clockInterval'),
                   value: interval,
