@@ -3,7 +3,14 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.26** (2.12.2026): szlaki poza regionami i na ich granicach z jednego pliku całej Europy
+Stan: **0.0.27** (3.12.2026): wyszukiwarka znajduje szczyty, przełęcze, schroniska, chatki i wieże
+widokowe w całej Europie, nie tylko w regionach (np. „Slemenova špica”): indeks ok. 400 tys. nazw
+(`punkty-europa.tsv.gz`, 6,7 MB w R2, pole `punktyEuropa` w katalogu) telefon pobiera przy pierwszym
+wyszukiwaniu i zapisuje; dalej szuka bez internetu. Europa od 3 liter, po regionach i po chwili bez
+pisania. Litery bez akcentów także słoweńskie, chorwackie, francuskie, włoskie, skandynawskie.
+Nazwy szczytów z mapy bazowej w całej Europie także ze starszym stylem w telefonie; telefon pobiera
+nowszy styl, gdy zmienił się w tym samym wydaniu danych; karta szczytu także dla szczytów spoza regionów.
+0.0.26 (2.12.2026): szlaki poza regionami i na ich granicach z jednego pliku całej Europy
 (`szlaki-europa.pmtiles`, ok. 0,9 GB w R2, czytany kawałkami; pole `szlakiEuropa` w katalogu) w naszym
 stylu zamiast obrazków Waymarked Trails (grube pasy i tabliczki). Kafelek w całości w regionie – szlaki
 regionu jak dotąd; bez sieci szlaki pobranych regionów. Starszy katalog: dalej Waymarked Trails.
