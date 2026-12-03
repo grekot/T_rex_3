@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mapychodzone/mapa/o_miejscu.dart';
+import 'package:mapychodzone/mapa/punkty_nazwane.dart';
 
 void main() {
   test('artykuł: tylko o tytule równym nazwie, także z dopiskiem w nawiasie', () {
@@ -93,5 +94,25 @@ void main() {
     expect(z.first.autor, 'Jan & Ola');
     expect(z.first.podpis, 'Jan & Ola · CC BY-SA 4.0 · 2016-04-10 · Wikimedia Commons');
     expect(z.first.duze, 'https://u/thumb/3/38/Turbacz_(5).jpg/1280px-Turbacz_(5).jpg');
+  });
+
+  test('szczyt z mapy bazowej: nazwa polska albo pierwsza z dwujęzycznej, wysokość, oryginał', () {
+    Map<String, dynamic> cecha(Map<String, dynamic> w) => {
+          'type': 'Feature',
+          'geometry': {
+            'type': 'Point',
+            'coordinates': [13.8369, 46.3783],
+          },
+          'properties': w,
+        };
+    final triglav = szczytZMapyBazowej(cecha({'kind': 'peak', 'name': 'Triglav', 'elevation': 2864}))!;
+    expect((triglav.typ, triglav.nazwa, triglav.oryginalna, triglav.wysokosc), ('szczyt', 'Triglav', null, 2864));
+    expect((triglav.lon, triglav.lat), (13.8369, 46.3783));
+    final mb = szczytZMapyBazowej(cecha({'name': 'Mont Blanc / Monte Bianco', 'elevation': '4807.5'}))!;
+    expect((mb.nazwa, mb.oryginalna, mb.wysokosc), ('Mont Blanc', 'Mont Blanc / Monte Bianco', 4808));
+    final pl = szczytZMapyBazowej(cecha({'name': 'Lysá hora', 'name:pl': 'Łysa Góra'}))!;
+    expect((pl.nazwa, pl.oryginalna, pl.wysokosc), ('Łysa Góra', 'Lysá hora', null));
+    expect(szczytZMapyBazowej(cecha({'kind': 'peak'})), isNull, reason: 'bez nazwy');
+    expect(szczytZMapyBazowej({'geometry': {'type': 'LineString', 'coordinates': []}, 'properties': {'name': 'x'}}), isNull);
   });
 }

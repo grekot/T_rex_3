@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
@@ -93,6 +94,27 @@ class Magazyn implements ZrodloDanych {
     final zTrasy = trasyOffline.plikDanych(plik);
     if (zTrasy.existsSync()) return zTrasy.readAsString();
     return utf8.decode(await _zSieci(plik));
+  }
+
+  /// Styl zapisany przy pobraniu regionu, a katalog [k] z serwera opisuje inny: styl zmienił się
+  /// w tym samym wydaniu danych (np. szczyty poza regionami 2.12.2026), a telefon czytałby wciąż
+  /// stary. Pobiera nowy z serwera danych i sprawdza sumę; bez sieci czy logowania zostaje stary.
+  /// True, gdy plik stylu się zmienił.
+  Future<bool> odswiezStyl(Katalog k) async {
+    final f = File(plikStylu);
+    if (!f.existsSync() || crypto.sha256.convert(await f.readAsBytes()).toString() == k.styl.sha256) {
+      return false;
+    }
+    try {
+      final dane = await _zSieci(k.styl.plik);
+      if (crypto.sha256.convert(dane).toString() != k.styl.sha256) return false;
+      final tymczasowy = File('$plikStylu.part');
+      await tymczasowy.writeAsBytes(dane, flush: true);
+      await tymczasowy.rename(plikStylu);
+      return true;
+    } on Object {
+      return false;
+    }
   }
 
   @override

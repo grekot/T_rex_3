@@ -84,7 +84,8 @@ class OMiejscu {
     return j;
   }
 
-  /// Artykuł o obiekcie: najpierw polska Wikipedia, potem słowacka i czeska (nazwą oryginalną).
+  /// Artykuł o obiekcie: najpierw polska Wikipedia, potem słowacka i czeska (nazwą oryginalną),
+  /// na końcu angielska (szczyty poza naszymi regionami: Słowenia, Alpy).
   /// Tylko artykuł, którego tytuł to nazwa obiektu (np. „Turbacz”, „Jaworzyna (Obidowska)”) –
   /// najbliższy artykuł bywa o schronisku albo wsi.
   ///
@@ -95,7 +96,7 @@ class OMiejscu {
       _zapamietaj(_artykuly, '${o.lon},${o.lat}', () async {
         final nazwy = [o.nazwa, ?o.oryginalna];
         Object? blad;
-        for (final jezyk in const ['pl', 'sk', 'cs']) {
+        for (final jezyk in const ['pl', 'sk', 'cs', 'en']) {
           final wspolne = {
             'action': 'query',
             'format': 'json',

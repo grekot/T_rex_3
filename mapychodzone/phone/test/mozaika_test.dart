@@ -393,4 +393,39 @@ void main() {
     expect(wyrazneGranice(raz).length, raz.length, reason: 'drugi raz nic nie dokłada');
     expect(wyrazneGranice([warstwy.first]).length, 1, reason: 'styl bez granic bez zmian');
   });
+
+  test('szczyty z mapy bazowej dokładane zaraz za pois, z fontem stylu, raz', () {
+    final warstwy = [
+      {'id': 'roads', 'type': 'line', 'source': 'protomaps', 'source-layer': 'roads'},
+      {
+        'id': 'pois',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'pois',
+        'layout': {
+          'text-font': ['NotoSans-Regular'],
+        },
+      },
+      {'id': 'szczyty_1', 'type': 'symbol', 'source': 'punkty'},
+    ];
+    final raz = szczytyBazy(warstwy);
+    expect(raz.map((l) => l['id']), ['roads', 'pois', warstwaSzczytowBazy, 'szczyty_1']);
+    final s = raz[2];
+    expect(s['source-layer'], 'pois');
+    expect((s['layout'] as Map)['text-font'], ['NotoSans-Regular']);
+    expect((s['layout'] as Map)['icon-image'], 'peak');
+    expect(jsonEncode(s['filter']), contains('"peak"'));
+    expect(szczytyBazy(raz).length, raz.length, reason: 'styl z warstwą (nowe dane) bez zmian');
+    expect(szczytyBazy([warstwy.first, warstwy.last]).length, 2, reason: 'styl bez pois bez zmian');
+  });
+
+  test('styl mozaiki ma szczyty z mapy bazowej, także w trybie online', () {
+    const szablon = '''
+{"version":8,"glyphs":"{GLIFY}","sprite":"{SPRITE}","sources":{"protomaps":{"type":"vector"}},
+ "layers":[{"id":"pois","type":"symbol","source":"protomaps","source-layer":"pois","layout":{"text-font":["Noto Sans Regular"]}}]}''';
+    final s = jsonDecode(
+      stylMozaiki(szablon, kafle: (w) => 'mozaika://${w.name}/{z}/{x}/{y}', granice: [19, 49, 20, 50], glify: 'g', sprite: 's', online: true),
+    ) as Map<String, dynamic>;
+    expect((s['layers'] as List).map((l) => (l as Map)['id']), containsAllInOrder(['pois', warstwaSzczytowBazy]));
+  });
 }

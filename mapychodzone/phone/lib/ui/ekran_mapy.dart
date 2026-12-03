@@ -719,7 +719,37 @@ class _EkranMapyState extends State<EkranMapy> {
     final trafiony = await _punktPod(ekran);
     if (!mounted) return;
     if (trafiony != null) return _menuPunktu(trafiony);
-    if (_szczytPod(p) case final s?) return _kartaSzczytu(ekran, s);
+    if (_szczytPod(p) ?? await _szczytBazyPod(ekran, p) case final s?) {
+      if (mounted) return _kartaSzczytu(ekran, s);
+    }
+  }
+
+  /// Szczyt z mapy bazowej pod palcem (poza regionami: Słowenia, Alpy…), z narysowanych na
+  /// ekranie (ok. 30 px wokół dotknięcia), najbliższy miejscu dotknięcia.
+  Future<ObiektNaMapie?> _szczytBazyPod(Point<double> ekran, LatLng p) async {
+    final c = _mapa, styl = _styl;
+    if (c == null || styl == null || !_stylGotowy || !styl.contains('"$warstwaSzczytowBazy"')) return null;
+    // w telefonie punkt kliknięcia jest w pikselach ekranu, w przeglądarce w pikselach CSS
+    final r = 30 * (kIsWeb ? 1.0 : MediaQuery.devicePixelRatioOf(context));
+    final List cechy;
+    try {
+      cechy = await c.queryRenderedFeaturesInRect(
+        Rect.fromCenter(center: Offset(ekran.x, ekran.y), width: 2 * r, height: 2 * r),
+        [warstwaSzczytowBazy, if (styl.contains('"tlo-$warstwaSzczytowBazy"')) 'tlo-$warstwaSzczytowBazy'],
+        null,
+      );
+    } on Object {
+      return null;
+    }
+    ObiektNaMapie? wynik;
+    var najblizej = double.infinity;
+    for (final cecha in cechy.whereType<Map<dynamic, dynamic>>()) {
+      final s = szczytZMapyBazowej(cecha);
+      if (s == null) continue;
+      final d = odlegloscM(p.latitude, p.longitude, s.lat, s.lon);
+      if (d < najblizej) (wynik, najblizej) = (s, d);
+    }
+    return wynik;
   }
 
   /// Opisy i zdjęcia szczytów z sieci (Wikipedia, Wikimedia Commons), zapamiętane do końca sesji.

@@ -22,6 +22,34 @@ class ObiektNaMapie {
   String get opis => wysokosc == null ? nazwa : '$nazwa ($wysokosc m)';
 }
 
+/// Szczyt z warstwy mapy bazowej (Protomaps `pois`, kind=peak) z zapytania o cechy na ekranie:
+/// nazwa polska, gdy jest, inaczej pierwsza z dwujęzycznej („Mont Blanc / Monte Bianco”).
+/// Null, gdy cecha nie jest nazwanym punktem.
+ObiektNaMapie? szczytZMapyBazowej(Map<dynamic, dynamic> cecha) {
+  final w = cecha['properties'];
+  final g = cecha['geometry'];
+  if (w is! Map || g is! Map || g['type'] != 'Point') return null;
+  final nazwa = w['name']?.toString().trim();
+  final xy = g['coordinates'];
+  if (nazwa == null || nazwa.isEmpty || xy is! List || xy.length < 2) return null;
+  final pl = w['name:pl']?.toString().trim();
+  final pierwsza = nazwa.split(' / ').first.trim();
+  final wybrana = pl == null || pl.isEmpty ? pierwsza : pl;
+  final wysokosc = switch (w['elevation']) {
+    final num n => n.round(),
+    final String s => double.tryParse(s.replaceAll(',', '.'))?.round(),
+    _ => null,
+  };
+  return ObiektNaMapie(
+    'szczyt',
+    wybrana,
+    (xy[0] as num).toDouble(),
+    (xy[1] as num).toDouble(),
+    wysokosc,
+    oryginalna: nazwa == wybrana ? null : nazwa,
+  );
+}
+
 /// Wyszukiwanie najbliższego nazwanego obiektu, żeby przystanek dostał nazwę z mapy.
 class PunktyNazwane {
   PunktyNazwane(this.obiekty);

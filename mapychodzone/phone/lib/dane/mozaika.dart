@@ -249,7 +249,7 @@ String stylMozaiki(
   final granicaSzlakow = szlakiEuropa == null ? granice : _suma(granice, szlakiEuropa.bbox);
   final j = jsonDecode(szablon.replaceAll('{GLIFY}', glify).replaceAll('{SPRITE}', sprite)) as Map<String, dynamic>;
   final zrodla = j['sources'] as Map<String, dynamic>;
-  j['layers'] = wyrazneGranice((j['layers'] as List).cast<Map<String, dynamic>>());
+  j['layers'] = szczytyBazy(wyrazneGranice((j['layers'] as List).cast<Map<String, dynamic>>()));
   if (tlo != null) {
     zrodla[Warstwa.tlo.zrodlo] = {
       ...(zrodla[Warstwa.mapa.zrodlo] as Map<String, dynamic>? ?? const {'type': 'vector'}),
@@ -345,6 +345,70 @@ List<Map<String, dynamic>> wyrazneGranice(List<Map<String, dynamic>> warstwy) {
     },
   };
   return [...warstwy.sublist(0, i), wstega, linia, ...warstwy.sublist(i + 1)];
+}
+
+/// Id warstwy szczytów z mapy bazowej (do [szczytyBazy] i do szukania szczytu pod palcem).
+const warstwaSzczytowBazy = 'szczyty_baza';
+
+/// Szczyty z mapy bazowej (Protomaps: nazwa i wysokość z OSM) tam, gdzie nie ma naszej warstwy
+/// punktów: tryb online w Słowenii, Alpach i reszcie Europy. Bez niej mapa poza regionami nie miała
+/// nazw szczytów.
+///
+/// To samo robi `narzedzia/styl.mjs` (`szczytyBazy`) od 2.12.2026, ale telefon trzyma styl zapisany
+/// przy pobraniu regionu, a nowe wydanie danych to kilka GB, więc dokładamy ją i tu. Pod naszymi
+/// napisami (zaraz za `pois`): w regionie ten sam szczyt z warstwy punktów wygrywa kolizję.
+/// Styl, który już ją ma albo nie ma mapy bazowej, zostaje bez zmian.
+List<Map<String, dynamic>> szczytyBazy(List<Map<String, dynamic>> warstwy) {
+  if (warstwy.any((l) => l['id'] == warstwaSzczytowBazy)) return warstwy;
+  final i = warstwy.indexWhere((l) => l['source'] == Warstwa.mapa.zrodlo && l['source-layer'] == 'pois');
+  if (i < 0) return warstwy;
+  final pois = warstwy[i];
+  // „Mont Blanc / Monte Bianco” → „Mont Blanc” (nazwy dwujęzyczne na granicy)
+  final pierwszaNazwa = [
+    'let',
+    'nazwa',
+    ['to-string', ['get', 'name']],
+    [
+      'let',
+      'ukosnik',
+      ['index-of', ' / ', ['var', 'nazwa']],
+      ['case', ['>', ['var', 'ukosnik'], 0], ['slice', ['var', 'nazwa'], 0, ['var', 'ukosnik']], ['var', 'nazwa']],
+    ],
+  ];
+  final szczyty = <String, dynamic>{
+    'id': warstwaSzczytowBazy,
+    'type': 'symbol',
+    'source': Warstwa.mapa.zrodlo,
+    'source-layer': 'pois',
+    'minzoom': 11,
+    'filter': [
+      'all',
+      ['==', ['get', 'kind'], 'peak'],
+      ['has', 'name'],
+      ['>=', ['zoom'], ['-', ['coalesce', ['get', 'min_zoom'], 14], 1]],
+    ],
+    'layout': {
+      'icon-image': 'peak',
+      'icon-size': 0.8,
+      // font jak w stylu (nazwy glifów różnią się między wydaniami danych)
+      'text-font': (pois['layout'] as Map<String, dynamic>?)?['text-font'] ?? ['Noto Sans Regular'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10.5, 16, 12.5],
+      'text-field': [
+        'format',
+        ['coalesce', ['get', 'name:pl'], pierwszaNazwa],
+        <String, dynamic>{},
+        ['case', ['has', 'elevation'], ['concat', '\n', ['to-string', ['round', ['to-number', ['get', 'elevation']]]], ' m'], ''],
+        {'font-scale': 0.85},
+      ],
+      'text-variable-anchor': ['top', 'bottom', 'right', 'left'],
+      'text-radial-offset': 0.7,
+      'text-max-width': 8,
+      'text-optional': true,
+      'symbol-sort-key': ['-', 0, ['coalesce', ['to-number', ['get', 'elevation']], 0]],
+    },
+    'paint': {'text-color': '#3e2a1c', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6},
+  };
+  return [...warstwy.sublist(0, i + 1), szczyty, ...warstwy.sublist(i + 1)];
 }
 
 const pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features': <Object>[]};

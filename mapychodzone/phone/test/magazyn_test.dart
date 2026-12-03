@@ -1,11 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mapychodzone/dane/katalog.dart';
 import 'package:mapychodzone/dane/magazyn.dart';
 
 /// Dwa sąsiednie regiony ze wspólnym plikiem tras E20_N45 (jak Gorce i Tatry).
-Katalog _katalog() {
+Katalog _katalog() => Katalog.zJson(_katalogJson());
+
+Map<String, dynamic> _katalogJson() {
   Map<String, dynamic> plik(String nazwa, int rozmiar) => {'plik': nazwa, 'rozmiar': rozmiar, 'sha256': 'x'};
   Map<String, dynamic> region(String id, List<String> rd5) => {
         'id': id,
@@ -16,7 +22,7 @@ Katalog _katalog() {
         'punkty': plik('$id-punkty.geojson', 1),
         'rd5': rd5,
       };
-  return Katalog.zJson({
+  return {
     'wersja': 1,
     'format': 2,
     'wydanie': 'dane-test',
@@ -27,7 +33,7 @@ Katalog _katalog() {
       region('gorce', ['E15_N45', 'E20_N45']),
       region('tatry', ['E20_N45']),
     ],
-  });
+  };
 }
 
 void main() {
@@ -103,5 +109,37 @@ void main() {
     await expectLater(bez.zakresZSieci('tlo.pmtiles', 0, 127), throwsA(isA<BrakLogowania>()));
     expect(BrakLogowania(), isA<BrakSieci>());
     expect(await bez.katalogOnline(), isNull);
+  });
+
+  test('styl zmieniony na serwerze w tym samym wydaniu: telefon pobiera nowy, z błędną sumą zostaje stary', () async {
+    const nowy = '{"layers":[{"id":"szczyty_baza"}]}';
+    final katalogNowy = Katalog.zJson({
+      ...jsonDecode(jsonEncode(_katalogJson())) as Map<String, dynamic>,
+      'styl': {'plik': 'styl.json', 'rozmiar': nowy.length, 'sha256': sha256.convert(utf8.encode(nowy)).toString()},
+    });
+    var odpowiedz = nowy;
+    final zapytania = <String>[];
+    final zSiecia = Magazyn(
+      katalog.path.replaceAll(r'\', '/'),
+      token: () async => 'token',
+      adres: Uri.parse('https://dane.test/'),
+      klient: MockClient((r) async {
+        zapytania.add('${r.url} ${r.headers['Authorization']}');
+        return http.Response(odpowiedz, 200);
+      }),
+    );
+    expect(await zSiecia.odswiezStyl(katalogNowy), isFalse, reason: 'bez stylu w telefonie nic do odświeżenia');
+    File(zSiecia.plikStylu)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('{"layers":[]}');
+    odpowiedz = '{"zepsuty":1}';
+    expect(await zSiecia.odswiezStyl(katalogNowy), isFalse);
+    expect(File(zSiecia.plikStylu).readAsStringSync(), '{"layers":[]}');
+    odpowiedz = nowy;
+    expect(await zSiecia.odswiezStyl(katalogNowy), isTrue);
+    expect(File(zSiecia.plikStylu).readAsStringSync(), nowy);
+    expect(zapytania.last, 'https://dane.test/styl.json Bearer token');
+    expect(await zSiecia.odswiezStyl(katalogNowy), isFalse, reason: 'aktualny styl: bez sieci');
+    expect(zapytania, hasLength(2));
   });
 }
