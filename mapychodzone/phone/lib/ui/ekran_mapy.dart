@@ -2215,7 +2215,9 @@ class _EkranMapyState extends State<EkranMapy> {
       _komunikat('Zakończ prowadzenie po trasie, żeby wczytać inną.');
       return;
     }
-    final imp = await _okno(() => wczytajTraseGpx(context, mozaika: _mozaika, dane: widget.dane, plik: plik));
+    final wybrany = plik ?? await wybierzPlikGpx(context);
+    if (wybrany == null || !mounted) return;
+    final imp = await _okno(() => wczytajTraseGpx(context, wybrany, mozaika: _mozaika, dane: widget.dane));
     if (imp == null || !mounted) return;
     await _otworz(imp.trasa);
     _punktyGpx = imp.punktyPoza;

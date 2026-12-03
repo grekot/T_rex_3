@@ -14,24 +14,25 @@ import '../wczytywanie/plik.dart';
 export '../trasa/gpx_import.dart' show ImportGpx, PunktGpx;
 export '../wczytywanie/plik.dart' show WybranyPlik, przestanSluchacOtwartychPlikow, sluchajOtwartychPlikow;
 
-/// „Wczytaj GPX”: wybór pliku (gdy [plik] nie podany), odczyt i wysokości z modelu terenu,
-/// gdy plik ich nie ma. Błąd pokazuje w oknie z wyjaśnieniem; null, gdy nic nie wczytano.
+/// „Wczytaj GPX”: systemowe okno wyboru pliku (w przeglądarce `<input type=file>`).
+/// Null, gdy nic nie wybrano; błąd otwarcia pokazuje w oknie.
+Future<WybranyPlik?> wybierzPlikGpx(BuildContext context) async {
+  try {
+    return await wybierzPlik();
+  } on PlatformException catch (e) {
+    if (context.mounted) await _blad(context, 'Nie udało się otworzyć pliku: ${e.message ?? e.code}');
+    return null;
+  }
+}
+
+/// Odczyt pliku GPX i wysokości z modelu terenu, gdy plik ich nie ma. Błąd pokazuje w oknie
+/// z wyjaśnieniem; null, gdy nic nie wczytano.
 Future<ImportGpx?> wczytajTraseGpx(
-  BuildContext context, {
+  BuildContext context,
+  WybranyPlik wybrany, {
   required Mozaika mozaika,
   required ZrodloDanych dane,
-  WybranyPlik? plik,
 }) async {
-  WybranyPlik? wybrany = plik;
-  if (wybrany == null) {
-    try {
-      wybrany = await wybierzPlik();
-    } on PlatformException catch (e) {
-      if (context.mounted) await _blad(context, 'Nie udało się otworzyć pliku: ${e.message ?? e.code}');
-      return null;
-    }
-    if (wybrany == null || !context.mounted) return null;
-  }
   final postep = _pokazPostep(context);
   try {
     // okienko postępu ma się narysować, zanim duży plik zajmie wątek
