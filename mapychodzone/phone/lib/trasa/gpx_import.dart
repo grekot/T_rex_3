@@ -91,7 +91,7 @@ PlikGpx czytajGpx(String tekst) {
   try {
     dok = XmlDocument.parse(tekst.startsWith('﻿') ? tekst.substring(1) : tekst);
   } on XmlParserException catch (e) {
-    throw BladGpx('To nie jest poprawny plik GPX: błąd w wierszu ${e.line} (${e.message}). Plik może być uszkodzony albo niepełny.');
+    throw BladGpx('To nie jest poprawny plik GPX: błąd w wierszu ${e.line}. Plik może być uszkodzony albo niepełny.');
   } on XmlException catch (e) {
     throw BladGpx('To nie jest poprawny plik GPX (${e.message}).');
   }
