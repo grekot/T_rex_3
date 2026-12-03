@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../trasa/plan.dart';
 import '../trasa/trasa.dart';
+import 'pogoda_trasy.dart';
 import 'profil_wysokosci.dart';
 import 'punkty_got.dart';
 
@@ -294,6 +295,15 @@ class _PanelTrasyState extends State<PanelTrasy> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(_tytul, style: teksty.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                  // pogoda dla trasy z open-meteo (lib/ui/pogoda_trasy.dart)
+                  IconButton(
+                    icon: const Icon(Icons.wb_sunny_outlined),
+                    tooltip: 'Pogoda na trasie',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: t != null && !w.liczy && w.blad == null
+                        ? () => pokazPogodeTrasy(context, trasa: t, plan: plan, powrot: w.powrot)
+                        : null,
                   ),
                   if (w.onGpx != null || w.onZdjeciaOffline != null || w.onMapaOffline != null)
                     PopupMenuButton<String>(
