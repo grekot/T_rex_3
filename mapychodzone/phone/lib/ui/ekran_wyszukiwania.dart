@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../mapa/punkty_nazwane.dart';
 import '../mapa/wyszukiwanie.dart';
 
-/// Wyszukiwanie szczytów, schronisk, przełęczy… po nazwie. Najpierw w bieżącym regionie,
+/// Wyszukiwanie szczytów, schronisk, przełęczy, miejscowości… po nazwie. Najpierw w bieżącym regionie,
 /// pozostałe dostępne regiony i indeks całej Europy dochodzą, gdy się wczytają. Wybór zwraca [Znaleziony].
 class EkranWyszukiwania extends StatefulWidget {
   const EkranWyszukiwania({
@@ -99,6 +99,9 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
     'wiata' => Icons.roofing,
     'zrodlo' => Icons.water_drop_outlined,
     'parking' => Icons.local_parking,
+    'miasto' || 'miasteczko' => Icons.location_city,
+    'wies' => Icons.holiday_village_outlined,
+    'przysiolek' => Icons.house_outlined,
     _ => Icons.place_outlined,
   };
 
@@ -111,7 +114,7 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
           controller: _pole,
           autofocus: true,
           textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(hintText: 'Szczyt, schronisko, przełęcz…', border: InputBorder.none),
+          decoration: const InputDecoration(hintText: 'Szczyt, schronisko, miejscowość…', border: InputBorder.none),
           onChanged: (t) => setState(() => _odswiez(t)),
           onSubmitted: (t) {
             // Enter przed końcem zwłoki: wyniki z Europą od razu
@@ -144,7 +147,7 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        'Wpisz nazwę, np. „Turbacz” albo „cwilin” (polskie znaki nie są potrzebne). '
+                        'Wpisz nazwę, np. „Turbacz”, „cwilin” albo „Zakopane” (polskie znaki nie są potrzebne). '
                         'Szukam w $_gdzie.',
                         textAlign: TextAlign.center,
                         style: teksty.bodyMedium,

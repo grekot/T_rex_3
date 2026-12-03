@@ -8,7 +8,9 @@ void main() {
   final gorce = PunktyNazwane(const [ObiektNaMapie('szczyt', 'Turbacz', 20.11138, 49.54282, 1310, ranga: 1)]);
   final europa = PunktyNazwane.zTsv(
     's\tSlemenova špica\t\t1911\t4\t13.7265\t46.4460\n'
-    's\tTurbacz\t\t1310\t1\t20.1114\t49.5428\n',
+    's\tTurbacz\t\t1310\t1\t20.1114\t49.5428\n'
+    't\tZakopane\t\t838\t2\t19.950\t49.299\n'
+    'v\tŠtrbské Pleso\t\t\t3\t20.063\t49.120\n',
   );
 
   Future<Znaleziony?> otworz(WidgetTester t, {Future<PunktyNazwane?>? e}) async {
@@ -52,6 +54,17 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     expect(find.text('Turbacz'), findsOneWidget);
     expect(find.text('Szczyt · 1310 m'), findsOneWidget);
+  });
+
+  testWidgets('miejscowości z indeksu Europy: podpis z rodzajem, wybór zwraca miejscowość', (t) async {
+    await otworz(t, e: Future.value(europa));
+    await t.enterText(find.byType(TextField), 'strbske');
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Wieś · poza regionami'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'zakopane');
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Miasto · 838 m · poza regionami'), findsOneWidget);
+    expect(find.byIcon(Icons.location_city), findsOneWidget);
   });
 
   testWidgets('bez indeksu Europy (błąd pobrania, np. bez sieci: ekran mapy daje null) szuka w regionach', (t) async {
