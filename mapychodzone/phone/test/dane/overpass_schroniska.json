@@ -1,0 +1,141 @@
+{
+ "version": 0.6,
+ "osm3s": {
+  "timestamp_osm_base": "2026-12-03T15:03:48Z",
+  "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+ },
+ "elements": [
+  {
+   "type": "node",
+   "id": 8403293391,
+   "lat": 49.5877878,
+   "lon": 19.5167586,
+   "tags": {
+    "contact:phone": "+48 33 8775 105;+48 604 527 417",
+    "ele": "1180",
+    "food": "Mo-Su,PH 08:00-20:00;May-Oct Fr 08:00-21:00;May-Oct Sa 07:00-21:00;May-Oct Su 07:00-20:00",
+    "name": "Schronisko PTTK Markowe Szczawiny",
+    "tourism": "alpine_hut",
+    "website": "https://markoweszczawiny.pttk.pl/",
+    "wikidata": "Q9334409"
+   }
+  },
+  {
+   "type": "way",
+   "id": 27865088,
+   "center": {
+    "lat": 49.1668742,
+    "lon": 20.2186435
+   },
+   "tags": {
+    "ele": "1304",
+    "name": "Rainerova chata",
+    "opening_hours": "Mo-Fr 09:00-15:30; Sa,Su 09:00-16:00",
+    "tourism": "alpine_hut",
+    "website": "https://hiking.dennikn.sk/ar/425/rainerova_chata.html",
+    "wikidata": "Q827301"
+   }
+  },
+  {
+   "type": "way",
+   "id": 33869432,
+   "center": {
+    "lat": 49.1739923,
+    "lon": 20.2197165
+   },
+   "tags": {
+    "ele": "1475",
+    "name": "Zamkovského chata",
+    "opening_hours": "Mo-Su 07:00-23:00",
+    "tourism": "alpine_hut",
+    "url": "https://hiking.dennikn.sk/ar/507/zamkovskeho_chata.html",
+    "website": "https://www.zamka.sk/",
+    "wikidata": "Q1414193"
+   }
+  },
+  {
+   "type": "way",
+   "id": 59241947,
+   "center": {
+    "lat": 49.2137084,
+    "lon": 19.7474344
+   },
+   "tags": {
+    "ele": "1393",
+    "name": "Ťatliakova chata",
+    "opening_hours": "Jun 15-Sep 30 Mo-Su 07:00-22:00",
+    "phone": "+421 905 973 201",
+    "tourism": "alpine_hut",
+    "website": "https://tatliacka.sk/",
+    "wikidata": "Q9181674"
+   }
+  },
+  {
+   "type": "way",
+   "id": 64888292,
+   "center": {
+    "lat": 49.1766085,
+    "lon": 20.1673952
+   },
+   "tags": {
+    "ele": "1960",
+    "name": "Zbojnícka chata",
+    "opening_hours": "24/7",
+    "phone": "+421 903 638 000",
+    "tourism": "alpine_hut",
+    "url": "https://hiking.dennikn.sk/ar/265/zbojnicka_chata.html",
+    "website": "https://zbojnickachata.sk",
+    "wikidata": "Q72767"
+   }
+  },
+  {
+   "type": "way",
+   "id": 218080922,
+   "center": {
+    "lat": 49.4664142,
+    "lon": 20.5557905
+   },
+   "tags": {
+    "beds": "45",
+    "ele": "1150",
+    "name": "Schronisko PTTK na Przehybie",
+    "phone": "+48792 555 309",
+    "tourism": "alpine_hut",
+    "website": "https://przehyba.pl",
+    "wikidata": "Q9334410"
+   }
+  },
+  {
+   "type": "way",
+   "id": 223607549,
+   "center": {
+    "lat": 49.5601591,
+    "lon": 20.039698
+   },
+   "tags": {
+    "ele": "968",
+    "mobile": "+48 888 915 846",
+    "name": "Schronisko PTTK na Starych Wierchach",
+    "reservation": "yes",
+    "tourism": "alpine_hut",
+    "website": "http://stare-wierchy.pttk.pl/"
+   }
+  },
+  {
+   "type": "way",
+   "id": 241024507,
+   "center": {
+    "lat": 49.2291763,
+    "lon": 19.8587085
+   },
+   "tags": {
+    "mobile": "+48695530813",
+    "name": "Schronisko PTTK na Hali Ornak",
+    "phone": "+48 18 207 05 20",
+    "tourism": "alpine_hut",
+    "website": "https://www.schronisko-ornak.pl/",
+    "wikidata": "Q9334397"
+   }
+  }
+ ]
+}

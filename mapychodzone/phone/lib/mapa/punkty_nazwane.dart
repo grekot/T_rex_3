@@ -9,7 +9,7 @@ import 'wyszukiwanie.dart';
 
 /// Nazwany obiekt z warstwy punktów paczki (szczyt, schronisko, przełęcz…).
 class ObiektNaMapie {
-  const ObiektNaMapie(this.typ, this.nazwa, this.lon, this.lat, this.wysokosc, {this.ranga, this.oryginalna});
+  const ObiektNaMapie(this.typ, this.nazwa, this.lon, this.lat, this.wysokosc, {this.ranga, this.oryginalna, this.tagi});
   final String typ;
   final String nazwa;
 
@@ -21,6 +21,10 @@ class ObiektNaMapie {
 
   /// Ranga na mapie (1 = najważniejsze, widoczne od małego zoomu), z `narzedzia/punkty.mjs`.
   final int? ranga;
+
+  /// Wybrane tagi OSM schroniska (website, phone, beds, food…), pole `k` punktów regionu, jeśli
+  /// dane je mają (karta schroniska: [InfoSchroniska.zTagow] w `o_miejscu.dart`).
+  final Map<String, Object?>? tagi;
 
   /// „Turbacz (1310 m)”
   String get opis => wysokosc == null ? nazwa : '$nazwa ($wysokosc m)';
@@ -45,7 +49,13 @@ ObiektNaMapie? szczytZMapyBazowej(Map<dynamic, dynamic> cecha) {
     _ => null,
   };
   return ObiektNaMapie(
-    'szczyt',
+    // warstwa szczytów bazy ma dziś tylko szczyty; inne rodzaje na wypadek, gdyby ją poszerzyć
+    switch (w['kind']) {
+      'saddle' || 'mountain_pass' => 'przelecz',
+      'alpine_hut' => 'schronisko',
+      'wilderness_hut' => 'chatka',
+      _ => 'szczyt',
+    },
     wybrana,
     (xy[0] as num).toDouble(),
     (xy[1] as num).toDouble(),
@@ -213,6 +223,7 @@ class PunktyNazwane {
             ((c['properties'] as Map)['e'] as num?)?.toInt(),
             ranga: ((c['properties'] as Map)['r'] as num?)?.toInt(),
             oryginalna: (c['properties'] as Map)['o'] as String?,
+            tagi: ((c['properties'] as Map)['k'] as Map?)?.cast<String, Object?>(),
           ),
     ]);
   }
