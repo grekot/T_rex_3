@@ -1,33 +1,49 @@
+import 'dart:typed_data';
+
 import 'punkty_nazwane.dart';
 
 /// Litery z ogonkami i akcentami → litery bez nich: polskie, czeskie, słowackie, niemieckie,
 /// węgierskie, a dla indeksu Europy też słoweńskie, chorwackie, francuskie, włoskie, hiszpańskie
 /// i skandynawskie, rumuńskie („Brașov”) i islandzkie.
-final Map<int, int> _bezZnakow = () {
+/// Tablica: znak (małe litery, do U+024F) → litera a–z albo cyfra, 0 dla pozostałych (odstęp).
+/// Tablica, a nie mapa: [doSzukania] liczy się dla setek tysięcy nazw przy wczytaniu indeksu Europy.
+final Uint8List _naLitere = () {
   const z = 'ąćęłńóśźżáäčďéěíĺľňôŕřšťúůýžöüőűßđàâãåæèêëìîïñòõøùûÿçœăşșţțðþ';
   const na = 'acelnoszzaacdeeillnorrstuuyzouousdaaaaaeeeiiinooouuycoassttdt';
   assert(z.length == na.length);
-  return {for (var i = 0; i < z.length; i++) z.codeUnitAt(i): na.codeUnitAt(i)};
+  final t = Uint8List(0x250);
+  for (var c = 0x30; c <= 0x39; c++) {
+    t[c] = c;
+  }
+  for (var c = 0x61; c <= 0x7a; c++) {
+    t[c] = c;
+  }
+  for (var i = 0; i < z.length; i++) {
+    t[z.codeUnitAt(i)] = na.codeUnitAt(i);
+  }
+  return t;
 }();
 
 /// Tekst do porównań: małe litery, bez znaków diakrytycznych i interpunkcji („Ćwilin” → „cwilin”,
 /// „Lysá hora” → „lysa hora”, „Kráľova hoľa” → „kralova hola”, „Slemenova špica” → „slemenova spica”).
 String doSzukania(String s) {
-  final b = StringBuffer();
+  final m = s.toLowerCase();
+  final b = Uint8List(m.length); // każdy znak daje najwyżej jeden bajt
+  var n = 0;
   var spacja = true; // na początku i po spacji nie dokładamy następnej
-  for (final c in s.toLowerCase().codeUnits) {
-    final k = _bezZnakow[c] ?? c;
-    final litera = (k >= 0x61 && k <= 0x7a) || (k >= 0x30 && k <= 0x39);
-    if (litera) {
-      b.writeCharCode(k);
+  for (var i = 0; i < m.length; i++) {
+    final c = m.codeUnitAt(i);
+    final k = c < 0x250 ? _naLitere[c] : 0;
+    if (k != 0) {
+      b[n++] = k;
       spacja = false;
     } else if (!spacja) {
-      b.writeCharCode(0x20);
+      b[n++] = 0x20;
       spacja = true;
     }
   }
-  final w = b.toString();
-  return w.endsWith(' ') ? w.substring(0, w.length - 1) : w;
+  if (n > 0 && b[n - 1] == 0x20) n--;
+  return String.fromCharCodes(b, 0, n);
 }
 
 /// Klucz indeksu punktów Europy w mapie regionów dla [szukaj] (szukany na końcu i od 3 liter).
