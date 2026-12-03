@@ -3,7 +3,17 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.27** (3.12.2026): wyszukiwarka znajduje szczyty, przełęcze, schroniska, chatki i wieże
+Stan: **0.0.28** (3.12.2026): Moje miejsca (parking, nocleg, źródło…): „Zapisz miejsce” w menu mapy,
+znaczki na mapie, lista w menu, pierwsze w wyszukiwarce; zapis lokalny, po zalogowaniu scalanie
+z Firestore `miejsca/{id}`. Wczytywanie trasy z pliku GPX (menu „Wczytaj GPX” i „Otwórz za pomocą”
+z innych aplikacji; ślad bez przeliczania BRouterem, punkty wpt przy trasie jako przystanki).
+Wyszukiwarka znajduje też miejscowości z indeksu Europy (miasta, wsie, przysiółki; miasta przed
+szczytami, wsie po nich; nazwy w cyrylicy i greką przez name:en). Punkty GOT PTTK dla trasy
+i wędrówki (regulamin od 1.01.2026, góry Polski, Czech i Słowacji). Pogoda na trasie z open-meteo
+(dzień i godzina wyjścia, prognoza dla przystanków w godzinie dojścia, ostrzeżenia o burzy, wietrze
+i zmroku). Karta miejsca także dla schronisk, chatek, przełęczy i wież: link do Wikipedii i Commons,
+w schronisku strona www, telefon i noclegi z OSM (Overpass, zapasowo Wikidata).
+0.0.27 (3.12.2026): wyszukiwarka znajduje szczyty, przełęcze, schroniska, chatki i wieże
 widokowe w całej Europie, nie tylko w regionach (np. „Slemenova špica”): indeks ok. 400 tys. nazw
 (`punkty-europa.tsv.gz`, 6,7 MB w R2, pole `punktyEuropa` w katalogu) telefon pobiera przy pierwszym
 wyszukiwaniu i zapisuje; dalej szuka bez internetu. Europa od 3 liter, po regionach i po chwili bez
