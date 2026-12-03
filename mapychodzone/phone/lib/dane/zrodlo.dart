@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 
 import '../konto/konto.dart';
 import '../trasa/brouter.dart';
 import 'adres_danych.dart';
+import 'katalog.dart';
 
 /// Skąd ekran mapy bierze dane regionu i jak liczy trasy.
 ///
@@ -18,6 +20,10 @@ abstract class ZrodloDanych {
 
   /// Fragment pliku z paczki (bajty od [od], [dlugosc] sztuk), np. kafelek modelu terenu.
   Future<Uint8List> zakres(String plik, int od, int dlugosc);
+
+  /// Cały plik danych sprawdzony sumą SHA-256 (np. indeks punktów Europy). Telefon zapisuje go
+  /// po pierwszym pobraniu i dalej czyta bez internetu, dopóki katalog nie poda nowej sumy.
+  Future<Uint8List> plikDanych(PlikPaczki plik);
 
   /// Czy plik paczki leży w urządzeniu (pobrany region); w przeglądarce nigdy.
   bool lokalny(String plik);
@@ -83,6 +89,16 @@ class ZrodloWww implements ZrodloDanych {
     if (odp.statusCode == 206) return odp.bodyBytes;
     if (odp.statusCode == 200) return Uint8List.sublistView(odp.bodyBytes, od, od + dlugosc);
     _blad(plik, odp.statusCode);
+  }
+
+  @override
+  Future<Uint8List> plikDanych(PlikPaczki plik) async {
+    final odp = await _klient.get(_dane.resolve(plik.plik), headers: await _naglowki());
+    if (odp.statusCode != 200) _blad(plik.plik, odp.statusCode);
+    if (crypto.sha256.convert(odp.bodyBytes).toString() != plik.sha256) {
+      throw Exception('Plik ${plik.plik} na serwerze ma inną sumę niż w katalogu');
+    }
+    return odp.bodyBytes;
   }
 
   @override

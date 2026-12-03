@@ -106,6 +106,7 @@ class Katalog {
     required this.regiony,
     this.tlo,
     this.szlakiEuropa,
+    this.punktyEuropa,
   });
 
   final int wersja;
@@ -117,6 +118,10 @@ class Katalog {
   /// Szlaki piesze całej Europy (jedna warstwa kafelków, czytana online) poza regionami,
   /// zamiast obrazków Waymarked Trails. Katalogi sprzed 3.12.2026 jej nie mają.
   final SzlakiEuropy? szlakiEuropa;
+
+  /// Nazwy szczytów, przełęczy i schronisk całej Europy do wyszukiwania (TSV w gzip,
+  /// `narzedzia/punkty_europa.mjs`), czytane z serwera danych. Katalogi sprzed 3.12.2026 go nie mają.
+  final PlikPaczki? punktyEuropa;
 
   /// Format paczek (patrz [wymaganyFormatPaczek]).
   final int format;
@@ -165,6 +170,9 @@ class Katalog {
       szlakiEuropa: j['szlakiEuropa'] == null
           ? null
           : SzlakiEuropy.zJson(j['szlakiEuropa'] as Map<String, dynamic>),
+      punktyEuropa: j['punktyEuropa'] == null
+          ? null
+          : PlikPaczki.zJson(j['punktyEuropa'] as Map<String, dynamic>),
     );
   }
 }

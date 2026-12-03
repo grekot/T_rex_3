@@ -1,10 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../mapa/punkty_nazwane.dart';
 import '../mapa/wyszukiwanie.dart';
 
 /// Wyszukiwanie szczytów, schronisk, przełęczy… po nazwie. Najpierw w bieżącym regionie,
-/// pozostałe dostępne regiony dochodzą, gdy się wczytają. Wybór zwraca [Znaleziony].
+/// pozostałe dostępne regiony i indeks całej Europy dochodzą, gdy się wczytają. Wybór zwraca [Znaleziony].
 class EkranWyszukiwania extends StatefulWidget {
   const EkranWyszukiwania({
     super.key,
@@ -12,6 +14,7 @@ class EkranWyszukiwania extends StatefulWidget {
     required this.punktyBiezace,
     required this.nazwyRegionow,
     required this.pozostale,
+    this.europa,
   });
 
   final String biezacy;
@@ -23,6 +26,9 @@ class EkranWyszukiwania extends StatefulWidget {
   /// Punkty pozostałych regionów (wczytywane w tle).
   final Future<Map<String, PunktyNazwane>> pozostale;
 
+  /// Szczyty, przełęcze i schroniska całej Europy (poza regionami); null, gdy katalog ich nie ma.
+  final Future<PunktyNazwane?>? europa;
+
   @override
   State<EkranWyszukiwania> createState() => _EkranWyszukiwaniaState();
 }
@@ -30,8 +36,24 @@ class EkranWyszukiwania extends StatefulWidget {
 class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
   final _pole = TextEditingController();
   late final Map<String, PunktyNazwane> _regiony = {widget.biezacy: ?widget.punktyBiezace};
-  bool _wczytujeReszte = true;
+  late bool _wczytujeRegiony = true, _wczytujeEurope = widget.europa != null;
+  bool get _wczytujeReszte => _wczytujeRegiony || _wczytujeEurope;
   List<Znaleziony> _wyniki = const [];
+
+  /// Szukanie w Europie (setki tysięcy nazw, w telefonie do kilkuset ms) po chwili bez pisania;
+  /// regiony od razu, przy każdej literze.
+  Timer? _zwloka;
+
+  void _odswiez(String tekst) {
+    _zwloka?.cancel();
+    final europa = _regiony.containsKey(regionEuropa);
+    _wyniki = szukaj(tekst, europa ? ({..._regiony}..remove(regionEuropa)) : _regiony);
+    if (europa && doSzukania(tekst).length >= 3) {
+      _zwloka = Timer(const Duration(milliseconds: 250), () {
+        if (mounted) setState(() => _wyniki = szukaj(tekst, _regiony));
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -40,14 +62,29 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
       if (!mounted) return;
       setState(() {
         _regiony.addAll(r);
-        _wczytujeReszte = false;
-        _wyniki = szukaj(_pole.text, _regiony);
+        _wczytujeRegiony = false;
+        _odswiez(_pole.text);
       });
-    }, onError: (_) => mounted ? setState(() => _wczytujeReszte = false) : null);
+    }, onError: (_) => mounted ? setState(() => _wczytujeRegiony = false) : null);
+    widget.europa?.then((e) {
+      if (!mounted) return;
+      setState(() {
+        if (e != null) _regiony[regionEuropa] = e;
+        _wczytujeEurope = false;
+        _odswiez(_pole.text);
+      });
+    }, onError: (_) => mounted ? setState(() => _wczytujeEurope = false) : null);
+  }
+
+  String get _gdzie {
+    if (_wczytujeReszte) return 'bieżącym regionie, a za chwilę we wszystkich i w całej Europie';
+    final ile = _regiony.keys.where((k) => k != regionEuropa).length;
+    return _regiony.containsKey(regionEuropa) ? 'regionach ($ile) i w całej Europie' : 'regionach: $ile';
   }
 
   @override
   void dispose() {
+    _zwloka?.cancel();
     _pole.dispose();
     super.dispose();
   }
@@ -75,8 +112,13 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
           autofocus: true,
           textInputAction: TextInputAction.search,
           decoration: const InputDecoration(hintText: 'Szczyt, schronisko, przełęcz…', border: InputBorder.none),
-          onChanged: (t) => setState(() => _wyniki = szukaj(t, _regiony)),
-          onSubmitted: (_) {
+          onChanged: (t) => setState(() => _odswiez(t)),
+          onSubmitted: (t) {
+            // Enter przed końcem zwłoki: wyniki z Europą od razu
+            if (_zwloka?.isActive ?? false) {
+              _zwloka!.cancel();
+              _wyniki = szukaj(t, _regiony);
+            }
             if (_wyniki.isNotEmpty) Navigator.of(context).pop(_wyniki.first);
           },
         ),
@@ -87,6 +129,7 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
               tooltip: 'Wyczyść',
               onPressed: () => setState(() {
                 _pole.clear();
+                _zwloka?.cancel();
                 _wyniki = const [];
               }),
             ),
@@ -102,14 +145,14 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
                       padding: const EdgeInsets.all(24),
                       child: Text(
                         'Wpisz nazwę, np. „Turbacz” albo „cwilin” (polskie znaki nie są potrzebne). '
-                        'Szukam w ${_wczytujeReszte ? 'bieżącym regionie, a za chwilę we wszystkich' : 'regionach: ${_regiony.length}'}.',
+                        'Szukam w $_gdzie.',
                         textAlign: TextAlign.center,
                         style: teksty.bodyMedium,
                       ),
                     ),
                   )
                 : _wyniki.isEmpty
-                ? Center(child: Text(_wczytujeReszte ? 'Szukam…' : 'Nic nie znaleziono'))
+                ? Center(child: Text(_wczytujeReszte || (_zwloka?.isActive ?? false) ? 'Szukam…' : 'Nic nie znaleziono'))
                 : ListView.builder(
                     itemCount: _wyniki.length,
                     itemBuilder: (context, i) {
@@ -122,7 +165,10 @@ class _EkranWyszukiwaniaState extends State<EkranWyszukiwania> {
                           [
                             nazwaRodzaju(o.typ),
                             if (o.wysokosc != null) '${o.wysokosc} m',
-                            if (z.region != widget.biezacy) widget.nazwyRegionow[z.region] ?? z.region,
+                            if (z.region == regionEuropa)
+                              'poza regionami'
+                            else if (z.region != widget.biezacy)
+                              widget.nazwyRegionow[z.region] ?? z.region,
                           ].join(' · '),
                         ),
                         onTap: () => Navigator.of(context).pop(z),

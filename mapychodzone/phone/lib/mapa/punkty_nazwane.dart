@@ -1,7 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 
 import '../trasa/trasa.dart';
+import 'wyszukiwanie.dart';
 
 /// Nazwany obiekt z warstwy punktów paczki (szczyt, schronisko, przełęcz…).
 class ObiektNaMapie {
@@ -50,11 +54,52 @@ ObiektNaMapie? szczytZMapyBazowej(Map<dynamic, dynamic> cecha) {
   );
 }
 
+/// Indeks punktów Europy z pliku `punkty-europa.tsv.gz`, z nazwami już przygotowanymi do szukania.
+/// Do `compute` (w telefonie w osobnym wątku: setki tysięcy nazw).
+PunktyNazwane punktyEuropyZGzip(Uint8List dane) {
+  final p = PunktyNazwane.zTsv(utf8.decode(const GZipDecoder().decodeBytes(dane)));
+  p.nazwyDoSzukania; // liczone tu, w tle, a nie przy pierwszej wpisanej literze
+  return p;
+}
+
 /// Wyszukiwanie najbliższego nazwanego obiektu, żeby przystanek dostał nazwę z mapy.
 class PunktyNazwane {
   PunktyNazwane(this.obiekty);
 
   final List<ObiektNaMapie> obiekty;
+
+  /// Nazwy obiektów do porównań ([doSzukania]): polska i oryginalna (null, gdy jej nie ma).
+  /// Liczone raz; dla indeksu Europy (setki tysięcy nazw) już przy wczytaniu, w tle.
+  late final List<(String, String?)> nazwyDoSzukania = [
+    for (final o in obiekty) (doSzukania(o.nazwa), o.oryginalna == null ? null : doSzukania(o.oryginalna!)),
+  ];
+
+  static const _typyEuropy = {'s': 'szczyt', 'p': 'przelecz', 'h': 'schronisko', 'c': 'chatka', 'w': 'wieza'};
+
+  /// Indeks punktów Europy (`narzedzia/punkty_europa.mjs`): wiersz na obiekt, pola po tabulatorze:
+  /// typ (s, p, h, c, w), nazwa, nazwa oryginalna, wysokość, ranga, lon, lat.
+  factory PunktyNazwane.zTsv(String tekst) {
+    final obiekty = <ObiektNaMapie>[];
+    for (final wiersz in const LineSplitter().convert(tekst)) {
+      final p = wiersz.split('\t');
+      if (p.length < 7) continue;
+      final typ = _typyEuropy[p[0]];
+      final lon = double.tryParse(p[5]), lat = double.tryParse(p[6]);
+      if (typ == null || p[1].isEmpty || lon == null || lat == null) continue;
+      obiekty.add(
+        ObiektNaMapie(
+          typ,
+          p[1],
+          lon,
+          lat,
+          int.tryParse(p[3]),
+          ranga: int.tryParse(p[4]),
+          oryginalna: p[2].isEmpty ? null : p[2],
+        ),
+      );
+    }
+    return PunktyNazwane(obiekty);
+  }
 
   /// GeoJSON z `narzedzia/punkty.mjs` (właściwości t, n, o, e, r).
   factory PunktyNazwane.zGeojson(String tekst) {

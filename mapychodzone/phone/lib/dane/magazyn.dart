@@ -118,6 +118,25 @@ class Magazyn implements ZrodloDanych {
   }
 
   @override
+  Future<Uint8List> plikDanych(PlikPaczki plik) async {
+    final f = File(plikMapy(plik.plik));
+    if (f.existsSync() && f.lengthSync() == plik.rozmiar) {
+      final dane = await f.readAsBytes();
+      if (crypto.sha256.convert(dane).toString() == plik.sha256) return dane;
+    }
+    // kilka MB: przy słabym zasięgu dłużej niż zwykłe 20 s
+    final dane = await _zSieci(plik.plik, czas: const Duration(minutes: 3));
+    if (crypto.sha256.convert(dane).toString() != plik.sha256) {
+      throw Exception('Plik ${plik.plik} na serwerze ma inną sumę niż w katalogu');
+    }
+    final tymczasowy = File('${f.path}.part');
+    await tymczasowy.parent.create(recursive: true);
+    await tymczasowy.writeAsBytes(dane, flush: true);
+    await tymczasowy.rename(f.path);
+    return dane;
+  }
+
+  @override
   Future<Uint8List> zakres(String plik, int od, int dlugosc) =>
       lokalny(plik) ? zakresZTelefonu(plik, od, dlugosc) : zakresZSieci(plik, od, dlugosc);
 
@@ -134,14 +153,20 @@ class Magazyn implements ZrodloDanych {
   Future<Uint8List> zakresZSieci(String plik, int od, int dlugosc) =>
       _zSieci(plik, naglowki: {'Range': 'bytes=$od-${od + dlugosc - 1}'}, od: od, dlugosc: dlugosc);
 
-  Future<Uint8List> _zSieci(String plik, {Map<String, String>? naglowki, int? od, int? dlugosc}) async {
+  Future<Uint8List> _zSieci(
+    String plik, {
+    Map<String, String>? naglowki,
+    int? od,
+    int? dlugosc,
+    Duration czas = const Duration(seconds: 20),
+  }) async {
     final token = await _token();
     if (token == null) throw BrakLogowania();
     final http.Response odp;
     try {
       odp = await _klient
           .get(_adres.resolve(plik), headers: {...?naglowki, 'Authorization': 'Bearer $token'})
-          .timeout(const Duration(seconds: 20));
+          .timeout(czas);
     } on Object catch (e) {
       throw BrakSieci('$e');
     }

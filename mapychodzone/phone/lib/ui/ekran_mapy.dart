@@ -102,6 +102,9 @@ class _EkranMapyState extends State<EkranMapy> {
   final Map<String, List<Object?>> _cechyPunktow = {};
   final Map<String, Future<void>> _wczytywaniePunktow = {};
 
+  /// Indeks punktów całej Europy do wyszukiwania ([_punktyEuropy]).
+  Future<PunktyNazwane?>? _europa;
+
   PlanTrasy _plan = const PlanTrasy();
   TrybTrasy _tryb = TrybTrasy.szlakami;
   bool _powrot = false;
@@ -1454,6 +1457,22 @@ class _EkranMapyState extends State<EkranMapy> {
     };
   }
 
+  /// Szczyty, przełęcze i schroniska całej Europy ([Katalog.punktyEuropa]): w telefonie z pliku
+  /// zapisanego po pierwszym pobraniu. Raz na uruchomienie; po błędzie (np. bez internetu przed
+  /// pierwszym pobraniem) spróbujemy przy następnym wyszukiwaniu. Null, gdy katalog go nie ma.
+  Future<PunktyNazwane?>? _punktyEuropy() {
+    final plik = widget.katalog.punktyEuropa;
+    if (plik == null) return null;
+    return _europa ??= () async {
+      try {
+        return await compute(punktyEuropyZGzip, await widget.dane.plikDanych(plik));
+      } on Object {
+        _europa = null;
+        return null;
+      }
+    }();
+  }
+
   Future<void> _szukaj() async {
     final z = await _okno(
       () => Navigator.of(context).push<Znaleziony>(
@@ -1463,6 +1482,7 @@ class _EkranMapyState extends State<EkranMapy> {
             punktyBiezace: _punktyRegionow[_region?.id],
             nazwyRegionow: {for (final r in widget.katalog.regiony) r.id: r.nazwa},
             pozostale: _punktyPozostalych(),
+            europa: _punktyEuropy(),
           ),
         ),
       ),

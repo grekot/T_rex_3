@@ -1,18 +1,37 @@
 import 'punkty_nazwane.dart';
 
+/// Litery z ogonkami i akcentami → litery bez nich: polskie, czeskie, słowackie, niemieckie,
+/// węgierskie, a dla indeksu Europy też słoweńskie, chorwackie, francuskie, włoskie, hiszpańskie
+/// i skandynawskie.
+final Map<int, int> _bezZnakow = () {
+  const z = 'ąćęłńóśźżáäčďéěíĺľňôŕřšťúůýžöüőűßđàâãåæèêëìîïñòõøùûÿçœ';
+  const na = 'acelnoszzaacdeeillnorrstuuyzouousdaaaaaeeeiiinooouuyco';
+  assert(z.length == na.length);
+  return {for (var i = 0; i < z.length; i++) z.codeUnitAt(i): na.codeUnitAt(i)};
+}();
+
 /// Tekst do porównań: małe litery, bez znaków diakrytycznych i interpunkcji („Ćwilin” → „cwilin”,
-/// „Lysá hora” → „lysa hora”, „Kráľova hoľa” → „kralova hola”).
+/// „Lysá hora” → „lysa hora”, „Kráľova hoľa” → „kralova hola”, „Slemenova špica” → „slemenova spica”).
 String doSzukania(String s) {
-  // polskie, czeskie, słowackie, niemieckie i węgierskie litery
-  const z = 'ąćęłńóśźżáäčďéěíĺľňôŕřšťúůýžöüőűß';
-  const na = 'acelnoszzaacdeeillnorrstuuyzouous';
   final b = StringBuffer();
-  for (final ch in s.toLowerCase().split('')) {
-    final i = z.indexOf(ch);
-    b.write(i >= 0 ? na[i] : ch);
+  var spacja = true; // na początku i po spacji nie dokładamy następnej
+  for (final c in s.toLowerCase().codeUnits) {
+    final k = _bezZnakow[c] ?? c;
+    final litera = (k >= 0x61 && k <= 0x7a) || (k >= 0x30 && k <= 0x39);
+    if (litera) {
+      b.writeCharCode(k);
+      spacja = false;
+    } else if (!spacja) {
+      b.writeCharCode(0x20);
+      spacja = true;
+    }
   }
-  return b.toString().replaceAll(RegExp(r'[^a-z0-9 ]+'), ' ').replaceAll(RegExp(r' +'), ' ').trim();
+  final w = b.toString();
+  return w.endsWith(' ') ? w.substring(0, w.length - 1) : w;
 }
+
+/// Klucz indeksu punktów Europy w mapie regionów dla [szukaj] (szukany na końcu i od 3 liter).
+const regionEuropa = '_europa';
 
 /// Kolejność rodzajów w wynikach: najpierw szczyty, potem schroniska i przełęcze.
 const _kolejnoscRodzajow = ['szczyt', 'schronisko', 'przelecz', 'chatka', 'wieza', 'widok', 'wiata', 'zrodlo', 'parking'];
@@ -33,11 +52,20 @@ List<Znaleziony> szukaj(String fraza, Map<String, PunktyNazwane> regiony, {int l
   final slowa = f.split(' ');
   final trafienia = <(int, Znaleziony)>[];
   final byly = <String>{};
-  for (final MapEntry(key: region, value: punkty) in regiony.entries) {
-    for (final o in punkty.obiekty) {
+  // Europa (setki tysięcy nazw) na końcu: obiekt z regionu ma pierwszeństwo przy powtórzeniach,
+  // a przy jednej czy dwóch literach pasowałaby prawie cała
+  final kolejnosc = [
+    for (final e in regiony.entries)
+      if (e.key != regionEuropa) e,
+    if (regiony[regionEuropa] case final e? when f.length >= 3) MapEntry(regionEuropa, e),
+  ];
+  for (final MapEntry(key: region, value: punkty) in kolejnosc) {
+    final nazwy = punkty.nazwyDoSzukania;
+    for (var i = 0; i < punkty.obiekty.length; i++) {
+      final o = punkty.obiekty[i];
       // nazwa polska albo oryginalna (czeska, słowacka…): pasuje ta, która zawiera wszystkie słowa
-      final nazwy = [doSzukania(o.nazwa), if (o.oryginalna case final org?) doSzukania(org)];
-      final n = nazwy.where((n) => slowa.every(n.contains)).firstOrNull;
+      final (pl, org) = nazwy[i];
+      final n = slowa.every(pl.contains) ? pl : (org != null && slowa.every(org.contains) ? org : null);
       if (n == null) continue;
       // ten sam obiekt w dwóch regionach: nazwa i położenie z dokładnością ok. 100 m
       final klucz = '${o.nazwa}|${(o.lat * 1000).round()}|${(o.lon * 1000).round()}';

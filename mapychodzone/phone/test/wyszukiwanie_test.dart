@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mapychodzone/mapa/punkty_nazwane.dart';
 import 'package:mapychodzone/mapa/wyszukiwanie.dart';
@@ -53,5 +57,41 @@ void main() {
     expect(szukaj('kozi', regiony).single.region, 'tatry-pieniny');
     expect(szukaj('  ', regiony), isEmpty);
     expect(szukaj('xyz', regiony), isEmpty);
+  });
+
+  group('indeks Europy', () {
+    const tsv = 's\tSlemenova špica\t\t1911\t4\t13.7265\t46.4460\n'
+        's\tTurbacz\t\t1310\t1\t20.1114\t49.5428\n' // ten sam co w regionie Gorce
+        'p\tPrzełęcz Vršič\tVršič\t1611\t3\t13.7433\t46.4329\n'
+        'h\tTičarjev dom\t\t\t1\t13.7445\t46.4335\n'
+        'x\tnieznany typ\t\t\t1\t1\t1\n'
+        'zly wiersz\n';
+
+    test('wiersze TSV: typ, nazwy, wysokość, ranga, położenie', () {
+      final e = PunktyNazwane.zTsv(tsv);
+      expect(e.obiekty.map((o) => o.nazwa), ['Slemenova špica', 'Turbacz', 'Przełęcz Vršič', 'Tičarjev dom']);
+      final v = e.obiekty[2];
+      expect((v.typ, v.oryginalna, v.wysokosc, v.ranga, v.lon, v.lat), ('przelecz', 'Vršič', 1611, 3, 13.7433, 46.4329));
+      expect(e.obiekty[3].wysokosc, isNull);
+    });
+
+    test('z pliku gzip, z nazwami gotowymi do szukania', () {
+      final gz = Uint8List.fromList(const GZipEncoder().encodeBytes(utf8.encode(tsv)));
+      final e = punktyEuropyZGzip(gz);
+      expect(e.obiekty, hasLength(4));
+      expect(e.nazwyDoSzukania[2], ('przelecz vrsic', 'vrsic'));
+    });
+
+    test('szukanie: słoweńskie litery, Europa od 3 liter i po regionach, bez powtórzeń', () {
+      expect(doSzukania('Slemenova špica'), 'slemenova spica');
+      expect(doSzukania('Đurđevac, Mont-Blanc  (Aosta)'), 'durdevac mont blanc aosta');
+      final z = {...regiony, regionEuropa: PunktyNazwane.zTsv(tsv)};
+      final s = szukaj('slemen', z).single;
+      expect((s.obiekt.nazwa, s.region), ('Slemenova špica', regionEuropa));
+      expect(szukaj('sl', z), isEmpty); // Europa dopiero od 3 liter
+      // Turbacz z regionu, nie drugi raz z Europy
+      expect(szukaj('turbacz', z).where((w) => w.obiekt.nazwa == 'Turbacz').map((w) => w.region), ['wyspowy-gorce']);
+      expect(szukaj('vrsic', z).map((w) => w.obiekt.typ), ['przelecz']);
+    });
   });
 }
