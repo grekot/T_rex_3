@@ -44,7 +44,7 @@ import 'ekran_startowy.dart';
 import 'ekran_wedrowek.dart';
 import 'ekran_wyszukiwania.dart';
 import 'ekran_regionow.dart';
-import 'karta_szczytu.dart';
+import 'karta_miejsca.dart';
 import 'o_aplikacji.dart';
 import 'panel_nawigacji.dart';
 import 'panel_trasy.dart';
@@ -755,26 +755,21 @@ class _EkranMapyState extends State<EkranMapy> {
     return wynik;
   }
 
-  /// Opisy i zdjęcia szczytów z sieci (Wikipedia, Wikimedia Commons), zapamiętane do końca sesji.
+  /// Opisy i zdjęcia szczytów, schronisk i przełęczy z sieci (Wikipedia, Wikimedia Commons),
+  /// zapamiętane do końca sesji.
   final _oMiejscu = OMiejscu();
 
-  /// Szczyt w miejscu dotknięcia (ok. 30 px na ekranie, najwyżej 300 m), jeśli jest.
+  /// Szczyt, schronisko, chatka, przełęcz albo wieża w miejscu dotknięcia (ok. 30 px na ekranie,
+  /// najwyżej 300 m; szczyt ma pierwszeństwo: [miejsceDoKarty]), jeśli jest.
   ObiektNaMapie? _szczytPod(LatLng p) {
     final zoom = _mapa?.cameraPosition?.zoom;
     final promien = zoom == null ? 150.0 : PunktyNazwane.promienPrzyciagania(p.latitude, zoom, piksele: 30, maks: 300);
-    ObiektNaMapie? wynik;
-    var najblizej = double.infinity;
-    for (final punkty in _punktyRegionow.values) {
-      for (final o in punkty.obiekty) {
-        if (o.typ != 'szczyt') continue;
-        final d = odlegloscM(p.latitude, p.longitude, o.lat, o.lon);
-        if (d <= promien && d < najblizej) (wynik, najblizej) = (o, d);
-      }
-    }
-    return wynik;
+    final obiekty = [for (final punkty in _punktyRegionow.values) ...punkty.obiekty];
+    return miejsceDoKarty(obiekty, p.latitude, p.longitude, promienM: promien, zoom: zoom);
   }
 
-  /// Karta szczytu: opis i zdjęcia; „Dodaj do trasy” otwiera zwykłe menu punktu w tym miejscu.
+  /// Karta szczytu (schroniska, przełęczy…): opis i zdjęcia; „Dodaj do trasy” otwiera zwykłe menu
+  /// punktu w tym miejscu.
   Future<void> _kartaSzczytu(Point<double> ekran, ObiektNaMapie s) async {
     final naTrase = await _okno(
       () => showModalBottomSheet<bool>(
@@ -783,7 +778,7 @@ class _EkranMapyState extends State<EkranMapy> {
         constraints: const BoxConstraints(maxWidth: 640),
         builder: (ctx) => ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
-          child: KartaSzczytu(obiekt: s, zrodlo: _oMiejscu, naTrase: () => Navigator.pop(ctx, true)),
+          child: KartaMiejsca(obiekt: s, zrodlo: _oMiejscu, naTrase: () => Navigator.pop(ctx, true)),
         ),
       ),
     );

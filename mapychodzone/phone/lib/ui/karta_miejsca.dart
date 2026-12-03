@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../mapa/o_miejscu.dart';
 import '../mapa/punkty_nazwane.dart';
 import '../mapa/wyszukiwanie.dart' show nazwaRodzaju;
 
-/// Karta szczytu po dotknięciu go na mapie: nazwa, wysokość, opis z Wikipedii i zdjęcia,
-/// które ludzie zrobili w pobliżu (Wikimedia Commons). Wszystko z sieci; bez niej sama nazwa.
-class KartaSzczytu extends StatefulWidget {
-  const KartaSzczytu({super.key, required this.obiekt, required this.zrodlo, this.naTrase});
+/// Karta miejsca po dotknięciu go na mapie (szczyt, schronisko, chatka, przełęcz, wieża widokowa):
+/// nazwa, wysokość, opis z Wikipedii, zdjęcia, które ludzie zrobili w pobliżu (Wikimedia Commons),
+/// linki do artykułu i zdjęć, a przy schronisku strona, telefon, noclegi i jedzenie z OSM.
+/// Wszystko z sieci; bez niej sama nazwa.
+class KartaMiejsca extends StatefulWidget {
+  const KartaMiejsca({super.key, required this.obiekt, required this.zrodlo, this.naTrase});
 
   final ObiektNaMapie obiekt;
   final OMiejscu zrodlo;
@@ -16,12 +19,34 @@ class KartaSzczytu extends StatefulWidget {
   final VoidCallback? naTrase;
 
   @override
-  State<KartaSzczytu> createState() => _KartaSzczytuState();
+  State<KartaMiejsca> createState() => _KartaMiejscaState();
 }
 
-class _KartaSzczytuState extends State<KartaSzczytu> {
+/// Ikona rodzaju miejsca na karcie.
+IconData ikonaMiejsca(String typ) => switch (typ) {
+  'schronisko' => Icons.cabin,
+  'chatka' => Icons.house_siding,
+  'przelecz' => Icons.swap_horiz,
+  'wieza' => Icons.cell_tower,
+  _ => Icons.landscape,
+};
+
+/// Otwiera adres poza aplikacją: w telefonie przeglądarka albo aplikacja (Wikipedia, telefon),
+/// w przeglądarce nowa karta.
+Future<void> otworzAdres(BuildContext context, Uri adres) async {
+  var udalo = false;
+  try {
+    udalo = await launchUrl(adres, mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  if (!udalo && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Nie udało się otworzyć: $adres')));
+  }
+}
+
+class _KartaMiejscaState extends State<KartaMiejsca> {
   late final Future<ArtykulWiki?> _artykul = widget.zrodlo.artykul(widget.obiekt);
   late final Future<List<ZdjecieMiejsca>> _zdjecia = widget.zrodlo.zdjecia(widget.obiekt);
+  late final Future<InfoSchroniska?> _schronisko = widget.zrodlo.schronisko(widget.obiekt);
   bool _calyOpis = false;
 
   @override
@@ -37,7 +62,7 @@ class _KartaSzczytuState extends State<KartaSzczytu> {
           children: [
             Row(
               children: [
-                Icon(Icons.landscape, color: motyw.colorScheme.primary),
+                Icon(ikonaMiejsca(o.typ), color: motyw.colorScheme.primary),
                 const SizedBox(width: 8),
                 Expanded(child: Text(o.nazwa, style: motyw.textTheme.titleLarge)),
                 if (o.wysokosc case final w?) Text('$w m n.p.m.', style: motyw.textTheme.titleMedium),
@@ -45,15 +70,14 @@ class _KartaSzczytuState extends State<KartaSzczytu> {
             ),
             Padding(
               padding: const EdgeInsets.only(left: 32, top: 2),
-              child: Text(
-                [nazwaRodzaju(o.typ), ?o.oryginalna].join(' · '),
-                style: motyw.textTheme.bodySmall,
-              ),
+              child: Text([nazwaRodzaju(o.typ), ?o.oryginalna].join(' · '), style: motyw.textTheme.bodySmall),
             ),
+            _infoSchroniska(context),
             const SizedBox(height: 12),
             _galeria(context),
             const SizedBox(height: 8),
             _opis(context),
+            _linki(context),
             if (widget.naTrase case final naTrase?)
               Align(
                 alignment: Alignment.centerRight,
@@ -86,7 +110,9 @@ class _KartaSzczytuState extends State<KartaSzczytu> {
           separatorBuilder: (_, _) => const SizedBox(width: 6),
           itemBuilder: (context, i) => GestureDetector(
             onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => _PelnyEkran(zdjecia: zdjecia, poczatek: i)),
+              MaterialPageRoute<void>(
+                builder: (_) => _PelnyEkran(zdjecia: zdjecia, poczatek: i),
+              ),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
@@ -138,6 +164,98 @@ class _KartaSzczytuState extends State<KartaSzczytu> {
       );
     },
   );
+
+  /// Kategoria zdjęć na Commons (ta sama, z której galeria bierze zdjęcia).
+  late final Future<String?> _kategoria = widget.zrodlo.kategoria(widget.obiekt);
+
+  /// „Otwórz w Wikipedii” i „Więcej zdjęć w Commons”; bez artykułu nie ma żadnego.
+  Widget _linki(BuildContext context) => FutureBuilder<ArtykulWiki?>(
+    future: _artykul,
+    builder: (context, s) {
+      final a = s.data;
+      if (a == null) return const SizedBox.shrink();
+      return FutureBuilder<String?>(
+        future: _kategoria,
+        builder: (context, k) => Wrap(
+          spacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: () => otworzAdres(context, a.adres),
+              icon: const Icon(Icons.menu_book_outlined, size: 18),
+              label: const Text('Otwórz w Wikipedii'),
+            ),
+            TextButton.icon(
+              // zanim kategoria przyjdzie (albo gdy jej nie ma): wyszukiwanie zdjęć
+              onPressed: () => otworzAdres(
+                context,
+                adresCommons(kategoria: k.data, szukaj: a.tytul.replaceFirst(RegExp(r'\s*\(.*\)$'), '')),
+              ),
+              icon: const Icon(Icons.photo_library_outlined, size: 18),
+              label: const Text('Więcej zdjęć w Commons'),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  /// Strona, telefony, noclegi, jedzenie i godziny schroniska (tylko to, co OSM ma).
+  Widget _infoSchroniska(BuildContext context) => FutureBuilder<InfoSchroniska?>(
+    future: _schronisko,
+    builder: (context, s) {
+      final i = s.data;
+      if (i == null) return const SizedBox.shrink();
+      final styl = Theme.of(context).textTheme;
+      Widget wiersz(IconData ikona, String tekst) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(ikona, size: 18),
+            const SizedBox(width: 8),
+            Expanded(child: Text(tekst, style: styl.bodyMedium)),
+          ],
+        ),
+      );
+      return Padding(
+        padding: const EdgeInsets.only(left: 32, top: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (i.miejsca != null || i.rezerwacja != null) wiersz(Icons.bed_outlined, i.noclegi),
+            if (i.jedzenie case final j?)
+              wiersz(
+                Icons.restaurant_outlined,
+                j == 'nie'
+                    ? 'Bez jedzenia'
+                    : j == 'tak'
+                    ? 'Jedzenie: jest'
+                    : 'Jedzenie: $j',
+              ),
+            if (i.godziny case final g?) wiersz(Icons.schedule, 'Otwarte: ${g == '24/7' ? 'całą dobę' : g}'),
+            Wrap(
+              spacing: 4,
+              children: [
+                if (i.www case final www?)
+                  TextButton.icon(
+                    onPressed: () => otworzAdres(context, www),
+                    icon: const Icon(Icons.language, size: 18),
+                    label: Text(www.host.replaceFirst(RegExp('^www\\.'), '')),
+                  ),
+                for (final t in i.telefony)
+                  TextButton.icon(
+                    onPressed: () =>
+                        otworzAdres(context, Uri(scheme: 'tel', path: t.replaceAll(RegExp(r'[^\d+]'), ''))),
+                    icon: const Icon(Icons.phone_outlined, size: 18),
+                    label: Text(t),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _Komunikat extends StatelessWidget {
@@ -145,8 +263,9 @@ class _Komunikat extends StatelessWidget {
   final String tekst;
 
   @override
-  Widget build(BuildContext context) =>
-      Center(child: Text(tekst, style: Theme.of(context).textTheme.bodySmall, textAlign: TextAlign.center));
+  Widget build(BuildContext context) => Center(
+    child: Text(tekst, style: Theme.of(context).textTheme.bodySmall, textAlign: TextAlign.center),
+  );
 }
 
 /// Zdjęcia na cały ekran: przesuwanie palcem, powiększanie dwoma palcami, podpis z autorem.
@@ -245,7 +364,12 @@ class _PelnyEkranState extends State<_PelnyEkran> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (z.opis case final opis?)
-                      Text(opis, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+                      Text(
+                        opis,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white),
+                      ),
                     Text(z.podpis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   ],
                 ),
