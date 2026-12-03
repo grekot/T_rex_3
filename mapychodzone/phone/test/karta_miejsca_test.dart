@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mapychodzone/mapa/o_miejscu.dart';
 import 'package:mapychodzone/mapa/punkty_nazwane.dart';
 
@@ -197,6 +199,40 @@ void main() {
       expect(p.obiekty.last.tagi, isNull);
       expect(InfoSchroniska.zTagow({'name': 'x', 'tourism': 'alpine_hut'}), isNull);
     });
+  });
+
+  test('Wikidata: kategoria Commons, strona www, telefon', () {
+    final w = wlasnosciWikidata(_json('wikidata_Q9334410.json'), 'Q9334410');
+    expect(w, {
+      'P373': ['Przehyba Hostel'],
+      'P856': ['https://przehyba.pl/'],
+      'P1329': <String>[],
+    });
+    expect(wlasnosciWikidata({}, 'Q1'), {'P373': <String>[], 'P856': <String>[], 'P1329': <String>[]});
+  });
+
+  test('schronisko: Overpass przeciążony → strona z Wikidata przez artykuł', () async {
+    final adresy = <String>[];
+    final klient = MockClient((r) async {
+      adresy.add(r.url.host);
+      return switch (r.url.host) {
+        'overpass-api.de' || 'maps.mail.ru' => http.Response('# 502 at capacity', 502),
+        'pl.wikipedia.org' => http.Response.bytes(File('test/dane/wiki_pl_geo_przehyba.json').readAsBytesSync(), 200),
+        'www.wikidata.org' => http.Response.bytes(File('test/dane/wikidata_Q9334410.json').readAsBytesSync(), 200),
+        _ => http.Response('', 404),
+      };
+    });
+    const o = ObiektNaMapie('schronisko', 'Schronisko PTTK na Przehybie', 20.55579, 49.46641, 1175);
+    final i = await OMiejscu(klient: klient).schronisko(o);
+    expect(i?.www.toString(), 'https://przehyba.pl/');
+    expect(i?.telefony, isEmpty);
+    expect(adresy.where((h) => h == 'overpass-api.de'), hasLength(2));
+    expect(adresy, contains('maps.mail.ru'));
+    // szczyt nie ma informacji o schronisku i nie pyta Overpass
+    expect(
+      await OMiejscu(klient: klient).schronisko(const ObiektNaMapie('szczyt', 'Prehyba', 20.56, 49.4656, 1175)),
+      isNull,
+    );
   });
 
   group('kliknięcie w mapę', () {

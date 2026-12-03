@@ -271,6 +271,7 @@ class OMiejscu {
   final _zdjecia = <String, Future<List<ZdjecieMiejsca>>>{};
   final _kategorie = <String, Future<String?>>{};
   final _schroniska = <String, Future<InfoSchroniska?>>{};
+  final _wlasnosci = <String, Future<Map<String, List<String>>>>{};
 
   /// Wikimedia wymaga przedstawienia się programów (przeglądarka sama wysyła swój nagłówek
   /// i nie pozwala go zmienić, a dodatkowy nagłówek wymusiłby zapytanie wstępne CORS).
@@ -427,7 +428,9 @@ class OMiejscu {
       });
 
   /// Strona, telefon, noclegi i jedzenie schroniska (chatki): z danych regionu (pole `k` punktów,
-  /// gdy dane je mają), inaczej z OpenStreetMap przez Overpass (bywa przeciążony: wtedy null).
+  /// gdy dane je mają), inaczej z OpenStreetMap przez Overpass. Overpass bywa przeciążony
+  /// (odpowiada od razu „at capacity”): wtedy jeszcze raz, drugi serwer, a na końcu sama strona
+  /// i telefon z Wikidata (P856, P1329) przez artykuł o schronisku. Null, gdy nic nie wiadomo.
   Future<InfoSchroniska?> schronisko(ObiektNaMapie o) {
     if (o.typ != 'schronisko' && o.typ != 'chatka') return Future.value();
     if (o.tagi case final t?) return Future.value(InfoSchroniska.zTagow(t));
@@ -435,21 +438,31 @@ class OMiejscu {
       final zapytanie =
           '[out:json][timeout:10];nwr(around:250,${o.lat},${o.lon})'
           '[tourism~"^(alpine_hut|wilderness_hut|hostel|guest_house|chalet)\$"];out tags center 10;';
-      for (final serwer in _serweryOverpass) {
+      for (final (i, serwer) in _serweryOverpass.indexed) {
+        if (i > 0) await Future<void>.delayed(const Duration(seconds: 2));
         try {
           final j = await _pobierz(serwer.replace(queryParameters: {'data': zapytanie}));
-          final t = tagiSchroniskaZOverpass(j, o);
-          return t == null ? null : InfoSchroniska.zTagow(t);
+          if (tagiSchroniskaZOverpass(j, o) case final t?) return InfoSchroniska.zTagow(t);
+          break; // Overpass odpowiedział, tylko nie zna tego schroniska
         } on Object {
-          // następny serwer
+          // następna próba
         }
+      }
+      try {
+        if ((await artykul(o))?.wikidata case final q?) {
+          final w = await _wikidata(q);
+          return InfoSchroniska.zTagow({'website': w['P856']?.firstOrNull, 'phone': w['P1329']?.join(';')});
+        }
+      } on Object {
+        // bez sieci
       }
       return null;
     });
   }
 
-  /// Publiczne serwery Overpass (oba pozwalają na zapytania z przeglądarki).
+  /// Publiczne serwery Overpass (pozwalają na zapytania z przeglądarki); pierwszy dwa razy.
   static final _serweryOverpass = [
+    Uri.https('overpass-api.de', '/api/interpreter'),
     Uri.https('overpass-api.de', '/api/interpreter'),
     Uri.https('maps.mail.ru', '/osm/tools/overpass/api/interpreter'),
   ];
@@ -468,20 +481,38 @@ class OMiejscu {
   });
 
   /// Kategoria na Commons (właściwość P373 w Wikidata), np. „Turbacz”.
-  Future<String?> _kategoriaCommons(String wikidata) async {
-    final j = await _pobierz(
-      Uri.https('www.wikidata.org', '/w/api.php', {
-        'action': 'wbgetclaims',
-        'format': 'json',
-        'origin': '*',
-        'entity': wikidata,
-        'property': 'P373',
-      }),
-    );
-    final c = ((j['claims'] as Map?)?['P373'] as List?)?.cast<Map<String, dynamic>>().firstOrNull;
-    final v = ((c?['mainsnak'] as Map?)?['datavalue'] as Map?)?['value'];
-    return v is String && v.isNotEmpty ? v : null;
-  }
+  Future<String?> _kategoriaCommons(String wikidata) async => (await _wikidata(wikidata))['P373']?.firstOrNull;
+
+  /// Właściwości miejsca w Wikidata ([wlasnosciWikidata]), jedno zapytanie na miejsce.
+  Future<Map<String, List<String>>> _wikidata(String q) => _zapamietaj(
+    _wlasnosci,
+    q,
+    () async => wlasnosciWikidata(
+      await _pobierz(
+        Uri.https('www.wikidata.org', '/w/api.php', {
+          'action': 'wbgetentities',
+          'format': 'json',
+          'origin': '*',
+          'ids': q,
+          'props': 'claims',
+        }),
+      ),
+      q,
+    ),
+  );
+}
+
+/// Tekstowe wartości właściwości P373 (kategoria Commons), P856 (strona www) i P1329 (telefon)
+/// elementu [q] z odpowiedzi `wbgetentities`.
+Map<String, List<String>> wlasnosciWikidata(Map<String, dynamic> j, String q) {
+  final claims = (((j['entities'] as Map?)?[q] as Map?)?['claims'] as Map?) ?? const {};
+  return {
+    for (final p in const ['P373', 'P856', 'P1329'])
+      p: [
+        for (final c in (claims[p] as List? ?? const []).cast<Map<String, dynamic>>())
+          if (((c['mainsnak'] as Map?)?['datavalue'] as Map?)?['value'] case final String v when v.isNotEmpty) v,
+      ],
+  };
 }
 
 /// Artykuł o [nazwy] z odpowiedzi Wikipedii (najbliższy z pasujących tytułów, do [maksM]),
