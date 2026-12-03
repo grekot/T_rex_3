@@ -48,6 +48,7 @@ import 'karta_szczytu.dart';
 import 'o_aplikacji.dart';
 import 'panel_nawigacji.dart';
 import 'panel_trasy.dart';
+import 'punkty_got.dart';
 
 const _kolorTrasy = '#d81b60';
 const _pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features': <dynamic>[]};
@@ -2515,7 +2516,7 @@ class _EkranMapyState extends State<EkranMapy> {
                     right: _szerokoscPanelu,
                     bottom: 0,
                     child: SafeArea(
-                      child: _nakladka(_kluczProfilu, PasekProfilu(trasa: _trasa!, onWskazanie: _wskazNaTrasie)),
+                      child: _nakladka(_kluczProfilu, PasekProfilu(trasa: _trasa!, odcinki: _odcinki, onWskazanie: _wskazNaTrasie)),
                     ),
                   ),
                 Positioned(
@@ -2679,6 +2680,7 @@ class _KartaWedrowki extends StatelessWidget {
                     ' · ↑${s.podejscia.round()} m',
                     style: teksty.bodySmall,
                   ),
+                  ?wierszGotWedrowki(context, wedrowka),
                 ],
               ),
             ),

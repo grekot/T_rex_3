@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../trasa/got.dart';
 import '../trasa/trasa.dart';
 import '../wedrowki/magazyn_wedrowek.dart';
 import '../wedrowki/slad.dart';
+import 'punkty_got.dart';
 
 /// Nagrane wędrówki (tylko w telefonie). Dotknięcie wędrówki pokazuje ślad na mapie.
 class EkranWedrowek extends StatefulWidget {
@@ -28,7 +30,18 @@ class _EkranWedrowekState extends State<EkranWedrowek> {
       opisDlugosci(s.dystans),
       opisCzasu(s.czasCalkowity),
       '↑${s.podejscia.round()} m',
+      if (punktyGotWedrowki(w.punkty) case final got?) '${got.krotko} (szacunek)',
     ].join(' · ');
+  }
+
+  Future<void> _got(Wedrowka w) async {
+    final got = punktyGotWedrowki(w.punkty);
+    if (got != null) return pokazPunktyGot(context, got, tytul: w.nazwa);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Punkty GOT liczy się w polskich górach oraz w Sudetach i Karpatach w Czechach i na Słowacji.'),
+      ),
+    );
   }
 
   Future<void> _zmienNazwe(Wedrowka w) async {
@@ -100,11 +113,13 @@ class _EkranWedrowekState extends State<EkranWedrowek> {
                 trailing: PopupMenuButton<String>(
                   onSelected: (wybor) => switch (wybor) {
                     'gpx' => widget.onGpx(w),
+                    'got' => _got(w),
                     'nazwa' => _zmienNazwe(w),
                     _ => _usun(w),
                   },
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'gpx', child: Text('Plik GPX')),
+                    PopupMenuItem(value: 'got', child: Text('Punkty GOT')),
                     PopupMenuItem(value: 'nazwa', child: Text('Zmień nazwę')),
                     PopupMenuItem(value: 'usun', child: Text('Usuń')),
                   ],
