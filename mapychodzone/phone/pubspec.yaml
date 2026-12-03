@@ -34,6 +34,8 @@ dependencies:
   path_provider: ^2.1.6
   # „Pokaż w Google Maps” w menu mapy
   url_launcher: ^6.3.3
+  # wczytywanie plików GPX (trasy z blogów, Garmina, Komoota…)
+  xml: ^6.6.1
 
 dev_dependencies:
   flutter_test:

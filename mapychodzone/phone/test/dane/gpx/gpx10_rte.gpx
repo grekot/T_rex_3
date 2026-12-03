@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<gpx version="1.0" creator="GPSBabel - http://www.gpsbabel.org" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.topografix.com/GPX/1/0" xsi:schemaLocation="http://www.topografix.com/GPX/1/0 http://www.topografix.com/GPX/1/0/gpx.xsd">
+<name>Stara trasa z bloga</name>
+<time>2010-05-01T12:00:00Z</time>
+<rte>
+<name>Trasa 1</name>
+<rtept lat="49.54000" lon="20.10000"><name>P0</name></rtept>
+<rtept lat="49.54245" lon="20.10450"><name>P1</name></rtept>
+<rtept lat="49.54362" lon="20.10900"><name>P2</name></rtept>
+<rtept lat="49.54586" lon="20.11350"><name>P3</name></rtept>
+<rtept lat="49.54849" lon="20.11800"><name>P4</name></rtept>
+</rte>
+</gpx>

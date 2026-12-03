@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+<trk><name>Dzień 1</name><trkseg>
+<trkpt lat="49.540000" lon="20.100000"/>
+<trkpt lat="49.540412" lon="20.100621"/>
+<trkpt lat="49.540814" lon="20.101241"/>
+<trkpt lat="49.541196" lon="20.101862"/>
+<trkpt lat="49.541550" lon="20.102483"/>
+<trkpt lat="49.541870" lon="20.103103"/>
+<trkpt lat="49.542153" lon="20.103724"/>
+<trkpt lat="49.542399" lon="20.104345"/>
+<trkpt lat="49.542609" lon="20.104966"/>
+<trkpt lat="49.542789" lon="20.105586"/>
+</trkseg><trkseg>
+<trkpt lat="49.542945" lon="20.106207"></trkpt>
+<trkpt lat="49.543088" lon="20.106828"></trkpt>
+<trkpt lat="49.543226" lon="20.107448"></trkpt>
+<trkpt lat="49.543371" lon="20.108069"></trkpt>
+<trkpt lat="49.543532" lon="20.108690"></trkpt>
+<trkpt lat="49.543718" lon="20.109310"></trkpt>
+<trkpt lat="49.543936" lon="20.109931"></trkpt>
+<trkpt lat="49.544190" lon="20.110552"></trkpt>
+<trkpt lat="49.544481" lon="20.111172"></trkpt>
+<trkpt lat="49.544810" lon="20.111793"></trkpt>
+</trkseg><trkseg></trkseg></trk><trk><name>Dzień 2</name><trkseg>
+<trkpt lat="49.545171" lon="20.112414"><ele>0</ele></trkpt>
+<trkpt lat="49.545558" lon="20.113034"><ele>0</ele></trkpt>
+<trkpt lat="49.545963" lon="20.113655"><ele>0</ele></trkpt>
+<trkpt lat="49.546376" lon="20.114276"><ele>0</ele></trkpt>
+<trkpt lat="49.546786" lon="20.114897"><ele>0</ele></trkpt>
+<trkpt lat="49.547184" lon="20.115517"><ele>0</ele></trkpt>
+<trkpt lat="49.547561" lon="20.116138"><ele>0</ele></trkpt>
+<trkpt lat="49.547908" lon="20.116759"><ele>0</ele></trkpt>
+<trkpt lat="49.548220" lon="20.117379"><ele>0</ele></trkpt>
+<trkpt lat="49.548495" lon="20.118000"><ele>0</ele></trkpt>
+</trkseg></trk>
+</gpx>

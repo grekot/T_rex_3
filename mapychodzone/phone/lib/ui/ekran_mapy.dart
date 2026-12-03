@@ -43,6 +43,7 @@ import 'ekran_moich_tras.dart';
 import 'ekran_startowy.dart';
 import 'ekran_wedrowek.dart';
 import 'ekran_wyszukiwania.dart';
+import 'import_gpx.dart';
 import 'ekran_regionow.dart';
 import 'karta_szczytu.dart';
 import 'o_aplikacji.dart';
@@ -124,7 +125,11 @@ class _EkranMapyState extends State<EkranMapy> {
   int _numerObliczenia = 0;
 
   /// Trasa z konta, którą teraz pokazujemy i zmieniamy („Zapisz zmiany” ją nadpisze).
+  /// Trasa wczytana z pliku GPX też tu jest, ale bez id (jeszcze nie zapisana).
   ZapisanaTrasa? _zapisana;
+
+  /// Punkty z wczytanego pliku GPX z dala od trasy (znaczniki na mapie, bez zapisu).
+  List<PunktGpx> _punktyGpx = const [];
 
   /// Kamera ma objąć całą trasę, gdy mapa będzie gotowa.
   bool _dopasujKamere = false;
@@ -208,6 +213,7 @@ class _EkranMapyState extends State<EkranMapy> {
   @override
   void dispose() {
     Konto.gotowe.removeListener(_kontoGotowe);
+    przestanSluchacOtwartychPlikow();
     _subPozycji?.cancel();
     _zegarSymulacji?.cancel();
     if (_nawiguje) Urzadzenie.ekranWlaczony(false);
@@ -227,6 +233,8 @@ class _EkranMapyState extends State<EkranMapy> {
     if (!kIsWeb) _zapytajOLokalizacje();
     // usługa mogła nagrywać, gdy aplikacja była zamknięta: wracamy do nagrania
     if (Rejestrator.dostepny) _wznowNagrywanie();
+    // plik GPX otwarty z innej aplikacji („Otwórz za pomocą”, „Udostępnij”)
+    sluchajOtwartychPlikow(_wczytajGpx, (e) => _komunikat('Nie udało się otworzyć pliku: $e'));
   }
 
   Future<void> _wczytajStyl() async {
@@ -496,6 +504,8 @@ class _EkranMapyState extends State<EkranMapy> {
       ),
       enableInteraction: false,
     );
+    await dodajWarstwePunktowGpx(c);
+    await ustawPunktyGpx(c, _punktyGpx);
     setState(() => _stylGotowy = true);
     await _odswiezWarstwy();
     unawaited(_punktyWidoku());
@@ -1894,7 +1904,9 @@ class _EkranMapyState extends State<EkranMapy> {
       _bladTrasy = null;
       _liczy = false;
       _zapisana = null;
+      _punktyGpx = const [];
     });
+    ustawPunktyGpx(_mapa, _punktyGpx);
     _odswiezWarstwy();
   }
 
@@ -2124,7 +2136,7 @@ class _EkranMapyState extends State<EkranMapy> {
     if (chmura == null || !mounted) return;
     final z = _zapisana;
     final wynik = await _okno(
-      () => oknoZapisu(context, nazwa: z?.nazwa ?? proponowanaNazwa(_plan, DateTime.now()), zapisana: z != null),
+      () => oknoZapisu(context, nazwa: z?.nazwa ?? proponowanaNazwa(_plan, DateTime.now()), zapisana: z?.id != null),
     );
     if (wynik == null || !mounted) return;
     final (nazwa, jakoNowa) = wynik;
@@ -2181,6 +2193,8 @@ class _EkranMapyState extends State<EkranMapy> {
     _liczy = false;
     _zapisana = t;
     _ustawTrase(t.tam);
+    _punktyGpx = const [];
+    ustawPunktyGpx(_mapa, _punktyGpx);
   }
 
   /// Pokazuje zapisaną trasę bez ponownego liczenia (ślad jest w zapisie).
@@ -2189,6 +2203,24 @@ class _EkranMapyState extends State<EkranMapy> {
     setState(() => _wczytajZapisana(t));
     await _odswiezWarstwy();
     await _pokazCalaTrase();
+  }
+
+  /// „Wczytaj GPX” z menu albo plik otwarty z innej aplikacji ([plik]): ślad z pliku bez
+  /// przeliczania, jak otwarta zapisana trasa (bez id: „Zapisz” doda ją do „Moich tras”).
+  Future<void> _wczytajGpx([WybranyPlik? plik]) async {
+    // plik otwarty przy starcie aplikacji: ekran musi się najpierw narysować
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    if (_nawiguje) {
+      _komunikat('Zakończ prowadzenie po trasie, żeby wczytać inną.');
+      return;
+    }
+    final imp = await _okno(() => wczytajTraseGpx(context, mozaika: _mozaika, dane: widget.dane, plik: plik));
+    if (imp == null || !mounted) return;
+    await _otworz(imp.trasa);
+    _punktyGpx = imp.punktyPoza;
+    await ustawPunktyGpx(_mapa, _punktyGpx);
+    if (mounted) _komunikat(opisImportu(imp));
   }
 
   Future<void> _pokazCalaTrase() async {
@@ -2263,6 +2295,15 @@ class _EkranMapyState extends State<EkranMapy> {
                     },
                   ),
               ],
+              ListTile(
+                leading: const Icon(Icons.file_open_outlined),
+                title: const Text('Wczytaj GPX'),
+                subtitle: const Text('Trasa z pliku: z bloga, od znajomych, z innej aplikacji'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _wczytajGpx();
+                },
+              ),
               if (widget.dane case final Magazyn magazyn)
                 ListTile(
                   leading: const Icon(Icons.download),
