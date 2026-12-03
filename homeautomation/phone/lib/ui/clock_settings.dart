@@ -106,6 +106,7 @@ class _ClockScreensPageState extends State<ClockScreensPage> with _ClockConfig {
       ...clockScreens.keys.where(
         (k) =>
             (k != 'news' || clockHasNews(cfg)) &&
+            (k != 'outdoor' || clockHasOutdoor(cfg)) &&
             (k != 'radio' || clockHasRadioScreen(cfg)) &&
             (k != 'photo' || clockHasPhotos(cfg)),
       ),

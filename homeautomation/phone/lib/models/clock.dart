@@ -12,6 +12,7 @@ const clockScreens = {
   'main': 'Główny',
   'hours': 'Pogoda co godzinę',
   'days': 'Pogoda na 5 dni',
+  'outdoor': 'Na zewnątrz',
   'chart': 'Wykres pokoju',
   'calendar': 'Kalendarz',
   'air': 'Powietrze',
@@ -25,6 +26,7 @@ const clockScreenHints = {
   'main': 'godzina, pokój, pogoda teraz, komfort',
   'hours': 'temperatura i opady na najbliższe godziny',
   'days': 'kolejne dni z ikoną i min / max',
+  'outdoor': 'odczuwalna, wiatr, ciśnienie, opady, słońce (motyw Okno)',
   'chart': 'temperatura i wilgotność pokoju z 24 h',
   'calendar': 'data, imieniny, święta, słońce i księżyc, kalendarz domu',
   'air': 'AQI, pyły, pyłki, UV (z huba)',
@@ -187,10 +189,28 @@ const clockThemes = <String, ClockTheme>{
     ink: 0xFFF6F8FC,
     tiles: [0xFF3B3F6A, 0xFF2E4E74, 0xFF453F6E, 0xFF4A4660],
   ),
+  // Okno (nodes/salonclock README „Motyw Okno”): ekran główny bez kafli - duża godzina i temperatury, po prawej okno
+  // z wymienną sceną pogody; własne sezony (podkład adwentowy 1 XII - 6 I) i ekran „Na zewnątrz” (`outdoor`).
+  // Tylko zegar salonowy (clockThemeOffered) - biurkowy pokazuje go jak Ciemny.
+  'window': (
+    label: 'Okno',
+    bg: 0xFF16223A,
+    card: 0xFF1F2D49,
+    ink: 0xFFFFFFFF,
+    tiles: [0xFF1F2D49, 0xFF2B3350, 0xFF1F2D49, 0xFF1B3350],
+  ),
 };
 
-/// Motyw na liście w aplikacji: `glass` tylko dla zegara salonowego (bez radia w Config).
-bool clockThemeOffered(String name, Map<String, dynamic>? cfg) => name != 'glass' || !clockHasRadio(cfg);
+/// Motywy tylko zegara salonowego: Szkło i Okno.
+const clockSalonOnlyThemes = {'glass', 'window'};
+
+/// Ekran `outdoor` („Na zewnątrz”): tylko zegar salonowy w motywie Okno (w innych motywach zegar go pomija).
+bool clockHasOutdoor(Map<String, dynamic>? cfg) =>
+    !clockHasRadio(cfg) && cfg?['theme'] is Map && (cfg!['theme'] as Map)['name'] == 'window';
+
+/// Motyw na liście w aplikacji: [clockSalonOnlyThemes] tylko dla zegara salonowego (bez radia w Config).
+bool clockThemeOffered(String name, Map<String, dynamic>? cfg) =>
+    !clockSalonOnlyThemes.contains(name) || !clockHasRadio(cfg);
 
 /// Format daty na ekranie (`clock.dateFormat`).
 const clockDateFormats = {'long': 'środa, 4 listopada', 'short': 'śr 04.11'};

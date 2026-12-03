@@ -520,6 +520,7 @@ void main() {
     expect(find.text('Babie lato'), findsOneWidget);
     // Szkło - tylko zegar salonowy (bez radia)
     expect(find.byKey(const Key('clockTheme-glass')), findsNothing);
+    expect(find.byKey(const Key('clockTheme-window')), findsNothing);
     hub.dispose();
   });
 
@@ -537,6 +538,29 @@ void main() {
     await tester.pumpAndSettle();
     expect((conn.sent.last['theme'] as Map)['name'], 'glass');
     expect(clockThemeLabel('glass', const []), 'Szkło');
+    hub.dispose();
+  });
+
+  testWidgets('motyw Okno: tylko zegar salonowy (bez radia), z nim ekran „Na zewnątrz”', (tester) async {
+    final (hub, conns, _) = await _home(clock: FakeClock(withRadio: false));
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockThemePage(controller: c, loadIndex: () async => [])));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('clockTheme-window')));
+    await tester.pumpAndSettle();
+    expect(find.text('Okno'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('clockTheme-window')));
+    await tester.pumpAndSettle();
+    expect((conn.sent.last['theme'] as Map)['name'], 'window');
+    expect(clockThemeLabel('window', const []), 'Okno');
+    // ekran „Na zewnątrz”: na liście ekranów tylko zegara salonowego w motywie Okno
+    final salon = FakeClock(withRadio: false).configJson();
+    expect(clockHasOutdoor(salon), false);
+    expect(clockHasOutdoor({...salon, 'theme': {'name': 'window'}}), true);
+    expect(clockHasOutdoor({...FakeClock().configJson(), 'theme': {'name': 'window'}}), false);
+    expect(clockScreens['outdoor'], 'Na zewnątrz');
     hub.dispose();
   });
 
