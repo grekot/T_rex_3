@@ -94,4 +94,60 @@ void main() {
       expect(szukaj('vrsic', z).map((w) => w.obiekt.typ), ['przelecz']);
     });
   });
+
+  group('miejscowości z indeksu Europy', () {
+    const tsv = 'm\tWiedeń\tWien\t\t1\t16.373\t48.208\n'
+        't\tZakopane\t\t838\t2\t19.950\t49.299\n'
+        's\tRysy\t\t2501\t1\t20.0881\t49.1795\n'
+        'h\tZakopane Hostel\t\t\t1\t19.9500\t49.2950\n'
+        'v\tŠtrbské Pleso\t\t\t3\t20.063\t49.120\n'
+        'v\tKranjska Gora\t\t\t3\t13.786\t46.486\n'
+        'o\tRysy\t\t\t4\t18.9\t50.1\n'
+        'o\tZakopane\t\t\t4\t21.0\t50.0\n';
+    final z = {...regiony, regionEuropa: PunktyNazwane.zTsv(tsv)};
+
+    test('typy m, t, v, o: miasto, wieś, przysiółek; podpis i powiększenie', () {
+      final e = PunktyNazwane.zTsv(tsv);
+      expect(e.obiekty.map((o) => o.typ), [
+        'miasto',
+        'miasteczko',
+        'szczyt',
+        'schronisko',
+        'wies',
+        'wies',
+        'przysiolek',
+        'przysiolek',
+      ]);
+      expect((e.obiekty.first.oryginalna, e.obiekty.first.ranga), ('Wien', 1));
+      expect(['miasto', 'miasteczko', 'wies', 'przysiolek'].map(nazwaRodzaju), ['Miasto', 'Miasto', 'Wieś', 'Przysiółek']);
+      expect(['miasto', 'miasteczko', 'wies', 'szczyt'].map(zoomWyniku), [12, 13, 14, 14.5]);
+    });
+
+    test('„Zakopane”: miasto przed schroniskiem i przysiółkiem o tej nazwie', () {
+      expect(szukaj('Zakopane', z).map((w) => (w.obiekt.nazwa, w.obiekt.typ)), [
+        ('Zakopane', 'miasteczko'),
+        ('Zakopane', 'przysiolek'),
+        ('Zakopane Hostel', 'schronisko'),
+      ]);
+      expect(szukaj('zakop', z).first.obiekt.typ, 'miasteczko');
+    });
+
+    test('„Rysy”: szczyt przed przysiółkiem; słowackie i słoweńskie nazwy bez znaków', () {
+      expect(szukaj('rysy', z).map((w) => w.obiekt.typ), ['szczyt', 'przysiolek']);
+      expect(szukaj('strbske pleso', z).single.obiekt.nazwa, 'Štrbské Pleso');
+      expect(szukaj('kranjska', z).single.obiekt.typ, 'wies');
+      expect(szukaj('wien', z).single.obiekt.nazwa, 'Wiedeń');
+      expect(doSzukania('Brașov, Sânpetru, Þingvellir'), 'brasov sanpetru tingvellir');
+    });
+
+    test('obiekty z nazwą zawierającą słowo: każdy raz, polska albo oryginalna nazwa', () {
+      final e = PunktyNazwane.zTsv(tsv);
+      expect(e.zawierajace('zakopane'), [1, 3, 7]);
+      expect(e.zawierajace('wien'), [0]); // tylko oryginalna „Wien”
+      expect(e.zawierajace('e'), [0, 1, 3, 4, 7]); // „Wiedeń” i „Wien”: raz
+      expect(e.zawierajace('xyz'), isEmpty);
+      expect(e.zawierajace('ł'), isEmpty); // nie po doSzukania: bez ciągu bajtów
+      expect(PunktyNazwane(const []).zawierajace('a'), isEmpty);
+    });
+  });
 }

@@ -58,7 +58,7 @@ ObiektNaMapie? szczytZMapyBazowej(Map<dynamic, dynamic> cecha) {
 /// Do `compute` (w telefonie w osobnym wątku: setki tysięcy nazw).
 PunktyNazwane punktyEuropyZGzip(Uint8List dane) {
   final p = PunktyNazwane.zTsv(utf8.decode(const GZipDecoder().decodeBytes(dane)));
-  p.nazwyDoSzukania; // liczone tu, w tle, a nie przy pierwszej wpisanej literze
+  p._ciag; // liczone tu, w tle, a nie przy pierwszej wpisanej literze
   return p;
 }
 
@@ -74,10 +74,72 @@ class PunktyNazwane {
     for (final o in obiekty) (doSzukania(o.nazwa), o.oryginalna == null ? null : doSzukania(o.oryginalna!)),
   ];
 
-  static const _typyEuropy = {'s': 'szczyt', 'p': 'przelecz', 'h': 'schronisko', 'c': 'chatka', 'w': 'wieza'};
+  /// [nazwyDoSzukania] jednym ciągiem bajtów („polska\noryginalna\n” kolejnych obiektów; po
+  /// [doSzukania] same litery a–z, cyfry i spacje) i początek każdego obiektu w nim (na końcu długość).
+  /// Przejście po bajtach jest kilka razy szybsze niż `contains` na setkach tysięcy krótkich napisów.
+  late final (Uint8List, Int32List) _ciag = () {
+    final b = BytesBuilder(copy: false);
+    final poczatki = Int32List(obiekty.length + 1);
+    for (var i = 0; i < obiekty.length; i++) {
+      poczatki[i] = b.length;
+      final (pl, org) = nazwyDoSzukania[i];
+      b
+        ..add(pl.codeUnits)
+        ..addByte(0x0a);
+      if (org != null) {
+        b
+          ..add(org.codeUnits)
+          ..addByte(0x0a);
+      }
+    }
+    poczatki[obiekty.length] = b.length;
+    return (b.takeBytes(), poczatki);
+  }();
+
+  /// Indeksy obiektów (rosnąco, każdy raz), których nazwa polska albo oryginalna zawiera [slowo]
+  /// (już po [doSzukania]).
+  Iterable<int> zawierajace(String slowo) sync* {
+    if (slowo.isEmpty || slowo.codeUnits.any((c) => c > 0x7f)) {
+      for (var i = 0; i < obiekty.length; i++) {
+        final (pl, org) = nazwyDoSzukania[i];
+        if (pl.contains(slowo) || (org?.contains(slowo) ?? false)) yield i;
+      }
+      return;
+    }
+    final (t, poczatki) = _ciag;
+    final w = slowo.codeUnits;
+    final c0 = w[0], koniec = t.length - w.length;
+    var obiekt = 0;
+    for (var i = 0; i <= koniec; i++) {
+      if (t[i] != c0) continue;
+      var j = 1;
+      while (j < w.length && t[i + j] == w[j]) {
+        j++;
+      }
+      if (j < w.length) continue;
+      while (poczatki[obiekt + 1] <= i) {
+        obiekt++;
+      }
+      yield obiekt;
+      i = poczatki[obiekt + 1] - 1; // dalej od następnego obiektu
+    }
+  }
+
+  static const _typyEuropy = {
+    's': 'szczyt',
+    'p': 'przelecz',
+    'h': 'schronisko',
+    'c': 'chatka',
+    'w': 'wieza',
+    'm': 'miasto',
+    't': 'miasteczko',
+    'v': 'wies',
+    'o': 'przysiolek',
+  };
 
   /// Indeks punktów Europy (`narzedzia/punkty_europa.mjs`): wiersz na obiekt, pola po tabulatorze:
-  /// typ (s, p, h, c, w), nazwa, nazwa oryginalna, wysokość, ranga, lon, lat.
+  /// typ (s, p, h, c, w; miejscowości m, t, v, o), nazwa, nazwa oryginalna, wysokość, ranga
+  /// (u miejscowości z liczby mieszkańców), lon, lat.
   factory PunktyNazwane.zTsv(String tekst) {
     final obiekty = <ObiektNaMapie>[];
     for (final wiersz in const LineSplitter().convert(tekst)) {

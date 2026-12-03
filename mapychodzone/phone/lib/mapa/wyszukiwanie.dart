@@ -2,10 +2,10 @@ import 'punkty_nazwane.dart';
 
 /// Litery z ogonkami i akcentami → litery bez nich: polskie, czeskie, słowackie, niemieckie,
 /// węgierskie, a dla indeksu Europy też słoweńskie, chorwackie, francuskie, włoskie, hiszpańskie
-/// i skandynawskie.
+/// i skandynawskie, rumuńskie („Brașov”) i islandzkie.
 final Map<int, int> _bezZnakow = () {
-  const z = 'ąćęłńóśźżáäčďéěíĺľňôŕřšťúůýžöüőűßđàâãåæèêëìîïñòõøùûÿçœ';
-  const na = 'acelnoszzaacdeeillnorrstuuyzouousdaaaaaeeeiiinooouuyco';
+  const z = 'ąćęłńóśźżáäčďéěíĺľňôŕřšťúůýžöüőűßđàâãåæèêëìîïñòõøùûÿçœăşșţțðþ';
+  const na = 'acelnoszzaacdeeillnorrstuuyzouousdaaaaaeeeiiinooouuycoassttdt';
   assert(z.length == na.length);
   return {for (var i = 0; i < z.length; i++) z.codeUnitAt(i): na.codeUnitAt(i)};
 }();
@@ -33,8 +33,31 @@ String doSzukania(String s) {
 /// Klucz indeksu punktów Europy w mapie regionów dla [szukaj] (szukany na końcu i od 3 liter).
 const regionEuropa = '_europa';
 
-/// Kolejność rodzajów w wynikach: najpierw szczyty, potem schroniska i przełęcze.
-const _kolejnoscRodzajow = ['szczyt', 'schronisko', 'przelecz', 'chatka', 'wieza', 'widok', 'wiata', 'zrodlo', 'parking'];
+/// Kolejność rodzajów w wynikach: miasta, szczyty, schroniska i przełęcze, potem wsie
+/// („Zakopane” to miasto, a nie „Zakopane Hostel”; „Rysy” to szczyt, nie wieś o tej nazwie).
+const _kolejnoscRodzajow = [
+  'miasto',
+  'miasteczko',
+  'szczyt',
+  'schronisko',
+  'przelecz',
+  'wies',
+  'chatka',
+  'wieza',
+  'przysiolek',
+  'widok',
+  'wiata',
+  'zrodlo',
+  'parking',
+];
+
+/// Powiększenie mapy po wybraniu wyniku: miasto widać w całości, szczyt z bliska.
+double zoomWyniku(String typ) => switch (typ) {
+  'miasto' => 12,
+  'miasteczko' => 13,
+  'wies' || 'przysiolek' => 14,
+  _ => 14.5,
+};
 
 /// Znaleziony obiekt i region, z którego pochodzi (id z katalogu).
 class Znaleziony {
@@ -43,9 +66,9 @@ class Znaleziony {
   final String region;
 }
 
-/// Szuka nazw zawierających wszystkie słowa frazy (bez polskich znaków). Ranking: nazwa zaczyna się
-/// od frazy > jakieś słowo nazwy zaczyna się od frazy > fraza w środku; potem rodzaj (szczyty
-/// pierwsze), ranga obiektu na mapie i wysokość. Ten sam obiekt z kilku regionów (na styku) raz.
+/// Szuka nazw zawierających wszystkie słowa frazy (bez polskich znaków). Ranking: cała nazwa
+/// > nazwa zaczyna się od frazy > jakieś słowo nazwy zaczyna się od frazy > fraza w środku; potem
+/// rodzaj ([_kolejnoscRodzajow]: miasta, szczyty…), ranga (u miejscowości liczba mieszkańców) i wysokość. Ten sam obiekt z kilku regionów (na styku) raz.
 List<Znaleziony> szukaj(String fraza, Map<String, PunktyNazwane> regiony, {int limit = 60}) {
   final f = doSzukania(fraza);
   if (f.isEmpty) return const [];
@@ -61,7 +84,7 @@ List<Znaleziony> szukaj(String fraza, Map<String, PunktyNazwane> regiony, {int l
   ];
   for (final MapEntry(key: region, value: punkty) in kolejnosc) {
     final nazwy = punkty.nazwyDoSzukania;
-    for (var i = 0; i < punkty.obiekty.length; i++) {
+    for (final i in punkty.zawierajace(slowa.first)) {
       final o = punkty.obiekty[i];
       // nazwa polska albo oryginalna (czeska, słowacka…): pasuje ta, która zawiera wszystkie słowa
       final (pl, org) = nazwy[i];
@@ -70,15 +93,17 @@ List<Znaleziony> szukaj(String fraza, Map<String, PunktyNazwane> regiony, {int l
       // ten sam obiekt w dwóch regionach: nazwa i położenie z dokładnością ok. 100 m
       final klucz = '${o.nazwa}|${(o.lat * 1000).round()}|${(o.lon * 1000).round()}';
       if (!byly.add(klucz)) continue;
-      final dopasowanie = n.startsWith(f)
-          ? 0
-          : (' $n').contains(' ${slowa.first}')
+      final dopasowanie = n == f
+          ? 0 // cała nazwa („Zakopane” przed „Zakopane Hostel”)
+          : n.startsWith(f)
           ? 1
-          : 2;
+          : (' $n').contains(' ${slowa.first}')
+          ? 2
+          : 3;
       final rodzaj = _kolejnoscRodzajow.indexOf(o.typ);
       final wynik =
-          dopasowanie * 100000 +
-          (rodzaj < 0 ? 9 : rodzaj) * 10000 +
+          dopasowanie * 1000000 +
+          (rodzaj < 0 ? _kolejnoscRodzajow.length : rodzaj) * 10000 +
           (o.ranga ?? 9) * 1000 +
           (2999 - (o.wysokosc ?? 0)).clamp(0, 999);
       trafienia.add((wynik, Znaleziony(o, region)));
@@ -102,5 +127,8 @@ String nazwaRodzaju(String typ) => switch (typ) {
   'wiata' => 'Wiata',
   'zrodlo' => 'Źródło',
   'parking' => 'Parking',
+  'miasto' || 'miasteczko' => 'Miasto',
+  'wies' => 'Wieś',
+  'przysiolek' => 'Przysiółek',
   _ => 'Miejsce',
 };

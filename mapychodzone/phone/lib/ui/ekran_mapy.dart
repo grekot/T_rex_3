@@ -1498,7 +1498,7 @@ class _EkranMapyState extends State<EkranMapy> {
   Future<void> _pokazMiejsce(ObiektNaMapie o) async {
     final c = _mapa;
     if (c == null || !_stylGotowy) return;
-    await c.animateCamera(CameraUpdate.newLatLngZoom(LatLng(o.lat, o.lon), 14.5));
+    await c.animateCamera(CameraUpdate.newLatLngZoom(LatLng(o.lat, o.lon), zoomWyniku(o.typ)));
     await _pokazKandydata((o.lon, o.lat));
     if (!mounted) return;
     final paski = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
