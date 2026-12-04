@@ -1173,7 +1173,8 @@ class _ClockThemePageState extends State<ClockThemePage> with _ClockConfig, _Clo
         contentPadding: EdgeInsets.zero,
         title: const Text('Według pory roku'),
         subtitle: const Text(
-          'Zegar sam zmienia motyw według daty: Adwent 1.12-6.01, Mikołajkowy 6.12, poza tym Podstawowy',
+          'Zegar sam zmienia motyw według daty: Adwent 1-23.12 (6.12 Mikołajkowy), Boże Narodzenie 24.12-6.01, '
+          'Zima 7.01 - koniec lutego, poza tym Podstawowy. Zima wygląda inaczej przy słońcu, mrozie i śniegu',
         ),
         value: seasonal,
         onChanged: (v) => _setTheme({'seasonal': v}),

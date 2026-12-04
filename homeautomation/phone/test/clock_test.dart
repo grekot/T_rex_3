@@ -576,12 +576,12 @@ void main() {
     hub.dispose();
   });
 
-  testWidgets('zegar salonowy z listą motywów: tylko Podstawowy, Adwent, Mikołajkowy', (tester) async {
+  testWidgets('zegar salonowy z listą motywów: tylko motywy okna (Podstawowy … Zima)', (tester) async {
     final fake = FakeClock(withRadio: false)
       ..theme = {
         'name': 'window',
         'seasonal': true,
-        'list': ['window', 'advent', 'nicholas'],
+        'list': ['window', 'advent', 'nicholas', 'xmas', 'winter'],
       };
     final (hub, conns, _) = await _home(clock: fake);
     final c = hub.controller('zegar-ab12cd')!;
@@ -589,11 +589,18 @@ void main() {
     final conn = conns['zegar-ab12cd']!;
     await tester.pumpWidget(_app(ClockThemePage(controller: c, loadIndex: () async => [])));
     await tester.pumpAndSettle();
-    for (final label in ['Podstawowy', 'Adwent', 'Mikołajkowy']) {
+    for (final (k, label) in [
+      ('window', 'Podstawowy'),
+      ('advent', 'Adwent'),
+      ('nicholas', 'Mikołajkowy'),
+      ('xmas', 'Boże Narodzenie'),
+      ('winter', 'Zima'),
+    ]) {
+      await tester.ensureVisible(find.byKey(Key('clockTheme-$k')));
       expect(find.text(label), findsOneWidget);
     }
     // motywów zegara biurkowego, Szkła i przełącznika animacji nie ma
-    for (final k in ['pastel', 'dark', 'xmas', 'glass']) {
+    for (final k in ['pastel', 'dark', 'xmasNight', 'glass']) {
       expect(find.byKey(Key('clockTheme-$k')), findsNothing);
     }
     expect(find.text('Okno'), findsNothing);
@@ -605,18 +612,19 @@ void main() {
     await tester.tap(find.byKey(const Key('clockTheme-advent')));
     await tester.pumpAndSettle();
     expect(conn.sent.last['theme'], {'name': 'advent', 'seasonal': false});
-    expect(fake.theme!['list'], ['window', 'advent', 'nicholas']);
-    await tester.ensureVisible(find.byKey(const Key('clockSeasonal')));
+    expect(fake.theme!['list'], ['window', 'advent', 'nicholas', 'xmas', 'winter']);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('clockSeasonal')));
     await tester.pumpAndSettle();
     expect(conn.sent.last['theme'], {'name': 'advent', 'seasonal': true});
     // ekran „Na zewnątrz” w każdym motywie z listy; nazwa motywu nieznanego aplikacji
-    expect(clockThemeList(fake.configJson()), ['window', 'advent', 'nicholas']);
+    expect(clockThemeList(fake.configJson()), ['window', 'advent', 'nicholas', 'xmas', 'winter']);
     expect(clockThemeList(FakeClock().configJson()), isNull);
     expect(clockHasOutdoor(fake.configJson()), true);
     expect(clockSalonTheme('nicholas').label, 'Mikołajkowy');
-    expect(clockSalonTheme('xmas').label, 'Boże Narodzenie');
+    expect(clockSalonTheme('winter').label, 'Zima');
+    expect(clockSalonTheme('spring').label, 'Wiosna');
     expect(clockSalonTheme('nowy').label, 'nowy');
     hub.dispose();
   });

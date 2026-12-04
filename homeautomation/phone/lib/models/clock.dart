@@ -214,6 +214,9 @@ const clockSalonThemes = <String, ClockSalonTheme>{
   'window': (label: 'Podstawowy', wall: 0xFF1A1F2F, wall2: 0xFF183C4D, accent: 0xFF7FD0D8),
   'advent': (label: 'Adwent', wall: 0xFF241B1D, wall2: 0xFF1E372C, accent: 0xFFE8C375),
   'nicholas': (label: 'Mikołajkowy', wall: 0xFF281B1E, wall2: 0xFF462529, accent: 0xFFFFC9B8),
+  'xmas': (label: 'Boże Narodzenie', wall: 0xFF4A0709, wall2: 0xFF0C2A18, accent: 0xFFFFD27A),
+  // Zima: trzy podkłady według pogody za oknem (słoneczna, mroźna, śnieżna) - miniatura w kolorach mroźnej
+  'winter': (label: 'Zima', wall: 0xFF0E1B26, wall2: 0xFF17425A, accent: 0xFFB4D4EC),
 };
 
 /// Lista motywów zegara z Config `theme.list` (zegar salonowy); null = zegar bez listy (biurkowy, PC, salonowy 0.3.0).
