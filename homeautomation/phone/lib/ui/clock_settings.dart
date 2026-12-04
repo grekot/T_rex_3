@@ -1179,6 +1179,22 @@ class _ClockThemePageState extends State<ClockThemePage> with _ClockConfig, _Clo
         value: seasonal,
         onChanged: (v) => _setTheme({'seasonal': v}),
       ),
+      // Config `theme.peekMin` (zegar salonowy 0.9.1+): postać zaglądająca przez okno co N minut, 0 = wyłączona
+      if (t['peekMin'] is int)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Postać w oknie co'),
+          subtitle: const Text('Mikołaj, aniołek, piernik i postacie zimowe zaglądają przez okno na ekranie głównym'),
+          trailing: DropdownButton<int>(
+            key: const Key('clockPeekMin'),
+            value: t['peekMin'] as int,
+            items: [
+              for (final v in {0, 2, 5, 10, 15, 30, 60, t['peekMin'] as int})
+                DropdownMenuItem(value: v, child: Text(v == 0 ? 'wyłączona' : '$v min')),
+            ],
+            onChanged: (v) => _setTheme({'peekMin': v}),
+          ),
+        ),
       SectionHeader(seasonal ? 'Motyw (wybór wyłącza porę roku)' : 'Motyw'),
       GridView.count(
         crossAxisCount: 2,

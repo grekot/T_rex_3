@@ -626,6 +626,30 @@ void main() {
     expect(clockSalonTheme('winter').label, 'Zima');
     expect(clockSalonTheme('spring').label, 'Wiosna');
     expect(clockSalonTheme('nowy').label, 'nowy');
+    expect(find.byKey(const Key('clockPeekMin')), findsNothing); // zegar bez theme.peekMin (przed 0.9.1)
+    hub.dispose();
+  });
+
+  testWidgets('zegar salonowy: postać w oknie co theme.peekMin minut', (tester) async {
+    final fake = FakeClock(withRadio: false)
+      ..theme = {
+        'name': 'window',
+        'seasonal': true,
+        'peekMin': 5,
+        'list': ['window', 'advent', 'nicholas', 'xmas', 'winter'],
+      };
+    final (hub, conns, _) = await _home(clock: fake);
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockThemePage(controller: c, loadIndex: () async => [])));
+    await tester.pumpAndSettle();
+    expect(find.text('5 min'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('clockPeekMin')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('wyłączona').last);
+    await tester.pumpAndSettle();
+    expect(conn.sent.last['theme'], {'name': 'window', 'seasonal': true, 'peekMin': 0});
     hub.dispose();
   });
 
