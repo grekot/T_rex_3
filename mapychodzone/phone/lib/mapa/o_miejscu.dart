@@ -34,8 +34,8 @@ Uri adresCommons({String? kategoria, required String szukaj}) => kategoria != nu
       });
 
 /// Rodzaje miejsc z kartą (opis z Wikipedii, zdjęcia): szczyt, schronisko, chatka, przełęcz,
-/// wieża widokowa.
-const typyKarty = {'szczyt', 'schronisko', 'chatka', 'przelecz', 'wieza'};
+/// wieża widokowa; parking ma kartę bez Wikipedii (opłata i miejsca z OSM, dojazd).
+const typyKarty = {'szczyt', 'schronisko', 'chatka', 'przelecz', 'wieza', 'parking'};
 
 /// Jak szukać artykułu i zdjęć dla danego rodzaju miejsca.
 class UstawieniaTypu {
@@ -117,7 +117,7 @@ ObiektNaMapie? miejsceDoKarty(
   var najlepiej = double.infinity;
   for (final o in obiekty) {
     if (!typyKarty.contains(o.typ)) continue;
-    if (zoom != null && zoom < (_widacOd[o.typ] ?? 0)) continue;
+    if (zoom != null && zoom < widacOd(o)) continue;
     final d = odlegloscM(lat, lon, o.lat, o.lon);
     if (d > promienM) continue;
     final ocena = d + (o.typ == 'szczyt' ? 0 : promienM / 3);
@@ -126,8 +126,108 @@ ObiektNaMapie? miejsceDoKarty(
   return wynik;
 }
 
-/// Od którego zoomu widać znaczek (warstwy `punkty_*` w `narzedzia/styl.mjs`).
-const _widacOd = {'przelecz': 13.0, 'wieza': 11.0, 'chatka': 10.0, 'schronisko': 9.0};
+/// Od którego zoomu widać znaczek (warstwy `punkty_*` w `narzedzia/styl.mjs`): parking przy
+/// początku szlaku (ranga 3) od z12, inne od z14.
+double widacOd(ObiektNaMapie o) => switch (o.typ) {
+  'przelecz' => 13,
+  'wieza' => 11,
+  'chatka' => 10,
+  'schronisko' => 9,
+  'parking' => o.ranga == 3 ? 12 : 14,
+  _ => 0,
+};
+
+/// Co OSM wie o parkingu: opłata, liczba miejsc, nawierzchnia, godziny, czas postoju.
+class InfoParkingu {
+  const InfoParkingu({
+    this.platny,
+    this.oplata,
+    this.miejsca,
+    this.nawierzchnia,
+    this.godziny,
+    this.postoj,
+    this.zarzadca,
+  });
+
+  /// Z tagów OSM parkingu (fee, charge, capacity, surface, opening_hours, maxstay, operator).
+  factory InfoParkingu.zTagow(Map<String, Object?> t) {
+    String? tag(String k) {
+      final v = t[k]?.toString().trim();
+      return v == null || v.isEmpty ? null : v;
+    }
+
+    final fee = tag('fee');
+    return InfoParkingu(
+      platny: switch (fee) {
+        'yes' => true,
+        'no' => false,
+        null => null,
+        _ => true, // bywają godziny płatnego postoju („Mo-Fr 08:00-18:00”)
+      },
+      oplata: tag('charge') ?? (fee == 'yes' || fee == 'no' ? null : fee),
+      miejsca: int.tryParse(tag('capacity') ?? ''),
+      nawierzchnia: switch (tag('surface')) {
+        null => null,
+        'asphalt' || 'paved' || 'concrete' => 'utwardzona (asfalt, beton)',
+        'paving_stones' || 'sett' || 'concrete:plates' => 'kostka, płyty',
+        'gravel' || 'fine_gravel' || 'compacted' || 'pebblestone' => 'szuter',
+        'grass' || 'grass_paver' => 'trawa',
+        'dirt' || 'ground' || 'earth' || 'unpaved' || 'mud' => 'gruntowa',
+        final s => s,
+      },
+      godziny: tag('opening_hours'),
+      postoj: tag('maxstay'),
+      zarzadca: tag('operator'),
+    );
+  }
+
+  /// true płatny, false bezpłatny, null nie wiadomo.
+  final bool? platny;
+
+  /// Cena („10 PLN/day”) albo godziny płatnego postoju, jak w OSM.
+  final String? oplata;
+  final int? miejsca;
+  final String? nawierzchnia;
+  final String? godziny;
+
+  /// Najdłuższy postój (maxstay), jak w OSM.
+  final String? postoj;
+  final String? zarzadca;
+
+  /// „Płatny: 10 PLN/day”, „Bezpłatny”, „Opłata: brak informacji”
+  String get opisOplaty => switch (platny) {
+    true => oplata == null ? 'Płatny' : 'Płatny: $oplata',
+    false => 'Bezpłatny',
+    null => 'Opłata: brak informacji',
+  };
+
+  /// „30 miejsc”
+  String? get opisMiejsc {
+    final m = miejsca;
+    if (m == null) return null;
+    final slowo = m == 1
+        ? 'miejsce'
+        : (m % 10 >= 2 && m % 10 <= 4 && (m % 100 < 12 || m % 100 > 14))
+        ? 'miejsca'
+        : 'miejsc';
+    return '$m $slowo';
+  }
+}
+
+/// Tagi parkingu najbliższego miejscu [lat], [lon] z odpowiedzi Overpass.
+Map<String, Object?>? tagiParkinguZOverpass(Map<String, dynamic> j, double lat, double lon) {
+  Map<String, Object?>? wynik;
+  var najblizej = double.infinity;
+  for (final e in (j['elements'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+    final tagi = (e['tags'] as Map?)?.cast<String, Object?>();
+    final wsp = e['center'] as Map? ?? e;
+    final la = (wsp['lat'] as num?)?.toDouble(), lo = (wsp['lon'] as num?)?.toDouble();
+    if (tagi == null || la == null || lo == null) continue;
+    final d = odlegloscM(lat, lon, la, lo);
+    if (d < najblizej) (wynik, najblizej) = (tagi, d);
+  }
+  return wynik;
+}
 
 /// Co OSM wie o schronisku: strona, telefony, noclegi, jedzenie, godziny otwarcia.
 class InfoSchroniska {
@@ -271,6 +371,7 @@ class OMiejscu {
   final _zdjecia = <String, Future<List<ZdjecieMiejsca>>>{};
   final _kategorie = <String, Future<String?>>{};
   final _schroniska = <String, Future<InfoSchroniska?>>{};
+  final _parkingi = <String, Future<InfoParkingu>>{};
   final _wlasnosci = <String, Future<Map<String, List<String>>>>{};
 
   /// Wikimedia wymaga przedstawienia się programów (przeglądarka sama wysyła swój nagłówek
@@ -459,6 +560,24 @@ class OMiejscu {
       return null;
     });
   }
+
+  /// Opłata, miejsca, nawierzchnia i godziny parkingu z OpenStreetMap (Overpass, jak przy
+  /// schronisku). Bez sieci albo gdy Overpass nie odpowie: to, co wiedzą dane regionu (tylko
+  /// „płatny”, pole `p`).
+  Future<InfoParkingu> parking(ObiektNaMapie o) => _zapamietaj(_parkingi, '${o.lon},${o.lat}', () async {
+    final zapytanie = '[out:json][timeout:10];nwr(around:60,${o.lat},${o.lon})[amenity=parking];out tags center 10;';
+    for (final (i, serwer) in _serweryOverpass.indexed) {
+      if (i > 0) await Future<void>.delayed(const Duration(seconds: 2));
+      try {
+        final j = await _pobierz(serwer.replace(queryParameters: {'data': zapytanie}));
+        if (tagiParkinguZOverpass(j, o.lat, o.lon) case final t?) return InfoParkingu.zTagow(t);
+        break;
+      } on Object {
+        // następna próba
+      }
+    }
+    return InfoParkingu.zTagow(o.tagi ?? const {});
+  });
 
   /// Publiczne serwery Overpass (pozwalają na zapytania z przeglądarki); pierwszy dwa razy.
   static final _serweryOverpass = [

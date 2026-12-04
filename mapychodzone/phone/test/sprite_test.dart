@@ -6,7 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Ikony, których używa styl z repozytorium danych (narzedzia/styl.mjs: pois_miejscowe,
 /// cmentarze_wzor) od 4.12.2026; dokłada je tool/ikony_mapy.py.
-const ikonyStylu = ['kosciol', 'cmentarz', 'kapliczka', 'krzyz', 'nocleg', 'apteka', 'bus_stop', 'cmentarz_wzor', 'peak'];
+const ikonyStylu = [
+  'kosciol',
+  'cmentarz',
+  'kapliczka',
+  'krzyz',
+  'nocleg',
+  'apteka',
+  'bus_stop',
+  'cmentarz_wzor',
+  'peak',
+];
 
 void main() {
   for (final (plik, mnoznik) in [('light.json', 1), ('light@2x.json', 2)]) {

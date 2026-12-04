@@ -8,7 +8,8 @@ import '../mapa/wyszukiwanie.dart' show nazwaRodzaju;
 /// Karta miejsca po dotknięciu go na mapie (szczyt, schronisko, chatka, przełęcz, wieża widokowa):
 /// nazwa, wysokość, opis z Wikipedii, zdjęcia, które ludzie zrobili w pobliżu (Wikimedia Commons),
 /// linki do artykułu i zdjęć, a przy schronisku strona, telefon, noclegi i jedzenie z OSM.
-/// Wszystko z sieci; bez niej sama nazwa.
+/// Wszystko z sieci; bez niej sama nazwa. Parking: opłata, miejsca i nawierzchnia z OSM, dojazd
+/// samochodem (Google Maps), bez Wikipedii i zdjęć.
 class KartaMiejsca extends StatefulWidget {
   const KartaMiejsca({super.key, required this.obiekt, required this.zrodlo, this.naTrase});
 
@@ -28,8 +29,16 @@ IconData ikonaMiejsca(String typ) => switch (typ) {
   'chatka' => Icons.house_siding,
   'przelecz' => Icons.swap_horiz,
   'wieza' => Icons.cell_tower,
+  'parking' => Icons.local_parking,
   _ => Icons.landscape,
 };
+
+/// Nawigacja samochodem do miejsca w Google Maps (w telefonie aplikacja, w przeglądarce strona).
+Uri adresDojazdu(double lat, double lon) => Uri.https('www.google.com', '/maps/dir/', {
+  'api': '1',
+  'destination': '${lat.toStringAsFixed(6)},${lon.toStringAsFixed(6)}',
+  'travelmode': 'driving',
+});
 
 /// Otwiera adres poza aplikacją: w telefonie przeglądarka albo aplikacja (Wikipedia, telefon),
 /// w przeglądarce nowa karta.
@@ -70,23 +79,45 @@ class _KartaMiejscaState extends State<KartaMiejsca> {
             ),
             Padding(
               padding: const EdgeInsets.only(left: 32, top: 2),
-              child: Text([nazwaRodzaju(o.typ), ?o.oryginalna].join(' · '), style: motyw.textTheme.bodySmall),
-            ),
-            _infoSchroniska(context),
-            const SizedBox(height: 12),
-            _galeria(context),
-            const SizedBox(height: 8),
-            _opis(context),
-            _linki(context),
-            if (widget.naTrase case final naTrase?)
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.tonalIcon(
-                  onPressed: naTrase,
-                  icon: const Icon(Icons.add_location_alt_outlined),
-                  label: const Text('Dodaj do trasy'),
-                ),
+              child: Text(
+                [
+                  if (o.typ == 'parking')
+                    o.ranga == 3 ? 'Przy początku szlaku' : 'Przy szlaku'
+                  else
+                    nazwaRodzaju(o.typ),
+                  ?o.oryginalna,
+                ].join(' · '),
+                style: motyw.textTheme.bodySmall,
               ),
+            ),
+            if (o.typ == 'parking')
+              _infoParkingu(context)
+            else ...[
+              _infoSchroniska(context),
+              const SizedBox(height: 12),
+              _galeria(context),
+              const SizedBox(height: 8),
+              _opis(context),
+              _linki(context),
+            ],
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                if (o.typ == 'parking')
+                  TextButton.icon(
+                    onPressed: () => otworzAdres(context, adresDojazdu(o.lat, o.lon)),
+                    icon: const Icon(Icons.directions_car_outlined),
+                    label: const Text('Dojazd (Google Maps)'),
+                  ),
+                if (widget.naTrase case final naTrase?)
+                  FilledButton.tonalIcon(
+                    onPressed: naTrase,
+                    icon: const Icon(Icons.add_location_alt_outlined),
+                    label: const Text('Dodaj do trasy'),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
@@ -193,6 +224,52 @@ class _KartaMiejscaState extends State<KartaMiejsca> {
               icon: const Icon(Icons.photo_library_outlined, size: 18),
               label: const Text('Więcej zdjęć w Commons'),
             ),
+          ],
+        ),
+      );
+    },
+  );
+
+  late final Future<InfoParkingu> _parking = widget.zrodlo.parking(widget.obiekt);
+
+  /// Opłata, miejsca, nawierzchnia, godziny i czas postoju parkingu (to, co OSM ma).
+  Widget _infoParkingu(BuildContext context) => FutureBuilder<InfoParkingu>(
+    future: _parking,
+    builder: (context, s) {
+      final styl = Theme.of(context).textTheme;
+      Widget wiersz(IconData ikona, String tekst) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(ikona, size: 18),
+            const SizedBox(width: 8),
+            Expanded(child: Text(tekst, style: styl.bodyMedium)),
+          ],
+        ),
+      );
+      // zanim OSM odpowie (Overpass bywa przeciążony): to, co wiedzą dane regionu
+      final czeka = s.connectionState != ConnectionState.done;
+      final i = s.data ?? InfoParkingu.zTagow(widget.obiekt.tagi ?? const {});
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(32, 6, 0, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            wiersz(Icons.payments_outlined, i.opisOplaty),
+            if (i.opisMiejsc case final m?) wiersz(Icons.directions_car_outlined, m),
+            if (i.nawierzchnia case final n?) wiersz(Icons.layers_outlined, 'Nawierzchnia: $n'),
+            if (i.godziny case final g?) wiersz(Icons.schedule, 'Otwarte: ${g == '24/7' ? 'całą dobę' : g}'),
+            if (i.postoj case final p?) wiersz(Icons.timer_outlined, 'Najdłuższy postój: $p'),
+            if (i.zarzadca case final z?) wiersz(Icons.business_outlined, z),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                czeka ? 'Pytam OpenStreetMap o szczegóły…' : 'Dane z OpenStreetMap; mogą być niepełne.',
+                style: styl.bodySmall,
+              ),
+            ),
+            if (czeka) const LinearProgressIndicator(),
           ],
         ),
       );

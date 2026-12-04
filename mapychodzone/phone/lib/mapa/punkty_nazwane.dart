@@ -9,7 +9,16 @@ import 'wyszukiwanie.dart';
 
 /// Nazwany obiekt z warstwy punktów paczki (szczyt, schronisko, przełęcz…).
 class ObiektNaMapie {
-  const ObiektNaMapie(this.typ, this.nazwa, this.lon, this.lat, this.wysokosc, {this.ranga, this.oryginalna, this.tagi});
+  const ObiektNaMapie(
+    this.typ,
+    this.nazwa,
+    this.lon,
+    this.lat,
+    this.wysokosc, {
+    this.ranga,
+    this.oryginalna,
+    this.tagi,
+  });
   final String typ;
   final String nazwa;
 
@@ -210,23 +219,29 @@ class PunktyNazwane {
   }
 
   /// GeoJSON z `narzedzia/punkty.mjs` (właściwości t, n, o, e, r).
+  /// Parkingi bez nazwy (w OSM prawie wszystkie) też, jako „Parking”: mają kartę po dotknięciu
+  /// (opłata, dojazd), a punkt trasy postawiony przy nich dostaje tę nazwę. Pole `p` (płatny)
+  /// trafia do tagów jako `fee=yes`, gdy punkt nie ma pola `k`.
   factory PunktyNazwane.zGeojson(String tekst) {
     final cechy = (jsonDecode(tekst) as Map<String, dynamic>)['features'] as List;
     return PunktyNazwane([
       for (final c in cechy.cast<Map<String, dynamic>>())
-        if ((c['properties'] as Map)['n'] != null)
+        if (c['properties'] as Map case final w when w['n'] != null || w['t'] == 'parking')
           ObiektNaMapie(
-            (c['properties'] as Map)['t'] as String,
-            (c['properties'] as Map)['n'] as String,
+            w['t'] as String,
+            (w['n'] as String?) ?? nazwaParkinguBezNazwy,
             (((c['geometry'] as Map)['coordinates'] as List)[0] as num).toDouble(),
             (((c['geometry'] as Map)['coordinates'] as List)[1] as num).toDouble(),
-            ((c['properties'] as Map)['e'] as num?)?.toInt(),
-            ranga: ((c['properties'] as Map)['r'] as num?)?.toInt(),
-            oryginalna: (c['properties'] as Map)['o'] as String?,
-            tagi: ((c['properties'] as Map)['k'] as Map?)?.cast<String, Object?>(),
+            (w['e'] as num?)?.toInt(),
+            ranga: (w['r'] as num?)?.toInt(),
+            oryginalna: w['o'] as String?,
+            tagi: (w['k'] as Map?)?.cast<String, Object?>() ?? (w['p'] == 1 ? const {'fee': 'yes'} : null),
           ),
     ]);
   }
+
+  /// Nazwa parkingu, który w OSM nazwy nie ma.
+  static const nazwaParkinguBezNazwy = 'Parking';
 
   /// Promień przyciągania kliknięcia do nazwanego obiektu (m): ok. [piksele] na ekranie przy
   /// powiększeniu [zoom] (MapLibre, kafelki 512 px), najwyżej [maks]. Z bliska (zdjęcia, z17)
@@ -241,12 +256,7 @@ class PunktyNazwane {
   ///
   /// [zajete]: miejsca (lon, lat), w których stoją już punkty trasy; obiektu pod takim punktem
   /// nie bierzemy, żeby nowy punkt nie wskoczył na istniejący (np. „przez” na cel obok).
-  ObiektNaMapie? najblizszy(
-    double lon,
-    double lat, {
-    double promienM = 150,
-    List<(double, double)> zajete = const [],
-  }) {
+  ObiektNaMapie? najblizszy(double lon, double lat, {double promienM = 150, List<(double, double)> zajete = const []}) {
     ObiektNaMapie? wynik;
     var najlepiej = double.infinity;
     for (final o in obiekty) {
