@@ -3,7 +3,14 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.29** (4.12.2026): szczegółowy widok wsi i miast przy dużym powiększeniu (jak na Mapy.com):
+Stan: **0.0.30** (4.12.2026): karta parkingu po dotknięciu znaczka P (opłata, liczba miejsc, nawierzchnia,
+godziny i najdłuższy postój z OSM przez Overpass, od razu to, co wiedzą dane regionu; „Dojazd (Google Maps)”
+i „Dodaj do trasy”). Parkingi bez nazwy wczytywane jako „Parking”. Telefon przy starcie sam pobiera
+zmienione punkty i przeszkody pobranych regionów (poprawka wydania danych, np. parkingi 2.12.2026),
+jak styl; wcześniej „P” nie było do ręcznej aktualizacji regionu. Po odświeżeniu stylu zapisany katalog
+dostaje nowy rozmiar i sumę: bez tego bez internetu żaden region nie był gotowy i zamiast mapy
+otwierała się lista regionów (naprawa także dla stylu odświeżonego przez 0.0.27–0.0.29).
+0.0.29 (4.12.2026): szczegółowy widok wsi i miast przy dużym powiększeniu (jak na Mapy.com):
 własne ikony w sprite'cie mapy (`tool/ikony_mapy.py`, oryginał Protomaps w `tool/sprite-protomaps`):
 kościół, cmentarz, kapliczka, krzyż przydrożny, nocleg, apteka i wzór krzyżyków na cmentarze. Używa ich
 styl z wydania danych (warstwy `pois_miejscowe`, `cmentarze_wzor`; do tego beżowa zabudowa, budynki
