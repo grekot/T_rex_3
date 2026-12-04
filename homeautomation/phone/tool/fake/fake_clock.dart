@@ -284,6 +284,9 @@ class FakeClock extends FakeDevice {
   /// Poranne podsumowanie (`morning`, hub 0.3.44+): `mode` off|alarm|time|both, `at` HH:MM, `min` 1-60.
   Map<String, dynamic> morning = {'mode': 'off', 'at': '07:00', 'min': 10};
   Map<String, dynamic> units = {'temp': 'C', 'press': 'hPa', 'wind': 'kmh'};
+
+  /// Motyw (`theme`); null = poza Config. Zegar salonowy od 2026-12-04: z `list` (tylko odczyt), bez `animations`.
+  Map<String, dynamic>? theme;
   Map<String, dynamic> weather = {'lat': 49.894, 'lon': 20.609, 'place': 'Kraków'};
   Map<String, dynamic> sensor = {'tempOffset': 0.0, 'humOffset': 0, 'comp': true};
   List<dynamic> pages = [];
@@ -405,6 +408,7 @@ class FakeClock extends FakeDevice {
     'clock': clockCfg,
     'morning': morning,
     'units': units,
+    if (theme != null) 'theme': theme,
     'weather': weather,
     'sensor': sensor,
     'pages': pages,
@@ -922,6 +926,9 @@ class FakeClock extends FakeDevice {
       }
     }
     if (v['units'] case final Map u) units = {...units, ...u.cast<String, dynamic>()};
+    if (v['theme'] case final Map t when theme != null) {
+      theme = {...theme!, ...t.cast<String, dynamic>(), if (theme!['list'] != null) 'list': theme!['list']};
+    }
     if (v['weather'] case final Map w) {
       if (w.containsKey('lat') && !_num(w['lat'], -90, 90) || w.containsKey('lon') && !_num(w['lon'], -180, 180)) {
         errors['weather'] = 'range';

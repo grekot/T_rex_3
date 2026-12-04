@@ -489,6 +489,7 @@ class ClockSection extends StatelessWidget {
   static String _themeText(Json? cfg, Json? state) {
     final t = cfg?['theme'] is Map ? cfg!['theme'] as Map : const {};
     if (t['seasonal'] == true) return 'Według pory roku';
+    if (clockThemeList(cfg) != null) return clockSalonTheme('${t['name'] ?? 'window'}').label;
     return clockThemeLabel('${t['name'] ?? 'pastel'}', ClockPack.listFrom(state?['themePacks']));
   }
 

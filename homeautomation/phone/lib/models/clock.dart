@@ -190,8 +190,8 @@ const clockThemes = <String, ClockTheme>{
     tiles: [0xFF3B3F6A, 0xFF2E4E74, 0xFF453F6E, 0xFF4A4660],
   ),
   // Okno (nodes/salonclock README „Motyw Okno”): ekran główny bez kafli - duża godzina i temperatury, po prawej okno
-  // z wymienną sceną pogody; własne sezony (podkład adwentowy 1 XII - 6 I) i ekran „Na zewnątrz” (`outdoor`).
-  // Tylko zegar salonowy (clockThemeOffered) - biurkowy pokazuje go jak Ciemny.
+  // z wymienną sceną pogody i ekran „Na zewnątrz” (`outdoor`). Ten wpis jest dla zegara salonowego fw 0.3.0 (jeden
+  // motyw z sezonami według daty); nowszy ma własną listę motywów - [clockSalonThemes].
   'window': (
     label: 'Okno',
     bg: 0xFF16223A,
@@ -201,11 +201,45 @@ const clockThemes = <String, ClockTheme>{
   ),
 };
 
-/// Motywy tylko zegara salonowego: Szkło i Okno.
+/// Motywy tylko zegarów bez radia (zegar PC, zegar salonowy fw 0.3.0): Szkło i Okno.
 const clockSalonOnlyThemes = {'glass', 'window'};
 
-/// Ekran `outdoor` („Na zewnątrz”): tylko zegar salonowy w motywie Okno (w innych motywach zegar go pomija).
+/// Motyw zegara salonowego (od 2026-12-04, nodes/salonclock README „Motywy”): układ „okno” w wariantach - nazwa,
+/// ściana (gradient od lewej do prawej) i kolor akcentu do podglądu.
+typedef ClockSalonTheme = ({String label, int wall, int wall2, int accent});
+
+/// Motywy zegara salonowego według `theme.name` (nazwy jak w zegarze biurkowym, wygląd własny). Zegar podaje swoją
+/// listę w Config `theme.list` - aplikacja pokazuje tylko ją ([clockThemeList]).
+const clockSalonThemes = <String, ClockSalonTheme>{
+  'window': (label: 'Podstawowy', wall: 0xFF1A1F2F, wall2: 0xFF183C4D, accent: 0xFF7FD0D8),
+  'advent': (label: 'Adwent', wall: 0xFF241B1D, wall2: 0xFF1E372C, accent: 0xFFE8C375),
+  'nicholas': (label: 'Mikołajkowy', wall: 0xFF281B1E, wall2: 0xFF462529, accent: 0xFFFFC9B8),
+};
+
+/// Lista motywów zegara z Config `theme.list` (zegar salonowy); null = zegar bez listy (biurkowy, PC, salonowy 0.3.0).
+List<String>? clockThemeList(Map<String, dynamic>? cfg) {
+  final t = cfg?['theme'];
+  final l = t is Map ? t['list'] : null;
+  return l is List
+      ? [
+          for (final n in l)
+            if (n is String) n,
+        ]
+      : null;
+}
+
+/// Motyw z listy zegara salonowego; nieznany tej wersji aplikacji (nowszy firmware) - pod nazwą motywu zegara
+/// biurkowego albo samą nazwą z zegara, w kolorach Podstawowego.
+ClockSalonTheme clockSalonTheme(String name) {
+  final base = clockSalonThemes['window']!;
+  return clockSalonThemes[name] ??
+      (label: clockThemes[name]?.label ?? name, wall: base.wall, wall2: base.wall2, accent: base.accent);
+}
+
+/// Ekran `outdoor` („Na zewnątrz”): zegar salonowy - z listą motywów zawsze (każdy to układ „okno”), fw 0.3.0 tylko
+/// w motywie Okno (w innych motywach zegar go pomija).
 bool clockHasOutdoor(Map<String, dynamic>? cfg) =>
+    clockThemeList(cfg) != null ||
     !clockHasRadio(cfg) && cfg?['theme'] is Map && (cfg!['theme'] as Map)['name'] == 'window';
 
 /// Motyw na liście w aplikacji: [clockSalonOnlyThemes] tylko dla zegara salonowego (bez radia w Config).

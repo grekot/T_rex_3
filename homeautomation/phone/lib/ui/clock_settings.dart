@@ -1155,14 +1155,55 @@ class _ClockThemePageState extends State<ClockThemePage> with _ClockConfig, _Clo
   @override
   DeviceController<Object?, Object?> get c => widget.controller;
 
-  /// Set `theme` bez `packs` (lista paczek jest tylko do odczytu).
+  /// Set `theme` bez `packs` i `list` (lista paczek i lista motywów są tylko do odczytu).
   Future<Map<String, String>> _setTheme(Json changes) => send({
-    'theme': {...obj('theme'), ...changes}..remove('packs'),
+    'theme': {...obj('theme'), ...changes}
+      ..remove('packs')
+      ..remove('list'),
   });
+
+  /// Zegar salonowy (Config `theme.list`): tylko jego motywy - warianty układu „okno”. Wybór miniatury to wybór
+  /// ręczny, więc wyłącza „według pory roku”.
+  List<Widget> _salonThemes(Json t, List<String> list) {
+    final seasonal = t['seasonal'] == true;
+    final chosen = t['name'] as String? ?? 'window';
+    return [
+      SwitchListTile(
+        key: const Key('clockSeasonal'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Według pory roku'),
+        subtitle: const Text(
+          'Zegar sam zmienia motyw według daty: Adwent 1.12-6.01, Mikołajkowy 6.12, poza tym Podstawowy',
+        ),
+        value: seasonal,
+        onChanged: (v) => _setTheme({'seasonal': v}),
+      ),
+      SectionHeader(seasonal ? 'Motyw (wybór wyłącza porę roku)' : 'Motyw'),
+      GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 1.1,
+        children: [
+          for (final k in list)
+            _WindowTile(
+              key: Key('clockTheme-$k'),
+              theme: clockSalonTheme(k),
+              selected: !seasonal && k == chosen,
+              onTap: () => _setTheme({'name': k, 'seasonal': false}),
+            ),
+        ],
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = obj('theme');
+    final list = clockThemeList(cfg);
+    if (list != null) return page('Motyw', _salonThemes(t, list));
     final chosen = t['name'] as String? ?? 'pastel';
     final seasonal = t['seasonal'] == true;
     final packs = clockHasThemePacks(cfg, c.stateJson);
@@ -1293,6 +1334,90 @@ class _ThemeTile extends StatelessWidget {
                         const SizedBox(width: 4),
                         tile(theme.tiles[2]),
                       ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(theme.label, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ),
+    );
+  }
+}
+
+/// Miniatura ekranu głównego zegara salonowego: ściana w kolorach motywu, godzina i temperatura w pokoju, po prawej
+/// okno z pogodą.
+class _WindowTile extends StatelessWidget {
+  const _WindowTile({super.key, required this.theme, required this.selected, required this.onTap});
+
+  final ClockSalonTheme theme;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const ink = TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(colors: [Color(theme.wall), Color(theme.wall2)]),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: selected ? scheme.primary : scheme.outlineVariant, width: selected ? 3 : 1),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('15:52', style: ink.copyWith(fontWeight: FontWeight.w800, fontSize: 20)),
+                        ),
+                        Container(
+                          width: 28,
+                          height: 3,
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          decoration: BoxDecoration(color: Color(theme.accent), borderRadius: BorderRadius.circular(2)),
+                        ),
+                        const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('21,4°', style: ink),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 2,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFF8FB8DC), Color(0xFF3B4A63)],
+                        ),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.white54),
+                      ),
+                      alignment: const Alignment(0, 0.6),
+                      child: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('-2°', style: ink),
+                      ),
                     ),
                   ),
                 ],
