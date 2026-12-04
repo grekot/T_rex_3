@@ -57,8 +57,11 @@ class _EkranStartowyState extends State<EkranStartowy> {
       // katalog z serwera jest nowszy (regiony, których jeszcze nie ma w telefonie); bez internetu – zapisany
       final online = await magazyn.katalogOnline();
       final katalog = online ?? lokalny;
-      // styl z pobrania regionu, a na serwerze nowszy (zmiana stylu bez nowego wydania danych)
-      if (online != null) await magazyn.odswiezStyl(online);
+      // styl i punkty z pobrania regionu, a na serwerze nowsze (poprawka wydania danych)
+      if (online != null) {
+        await magazyn.odswiezStyl(online);
+        await magazyn.odswiezPunkty(online);
+      }
       if (!mounted) return;
       final mapaDziala = katalog != null &&
           katalog.aktualny &&

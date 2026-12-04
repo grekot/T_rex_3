@@ -100,20 +100,81 @@ class Magazyn implements ZrodloDanych {
   /// w tym samym wydaniu danych (np. szczyty poza regionami 2.12.2026), a telefon czytałby wciąż
   /// stary. Pobiera nowy z serwera danych i sprawdza sumę; bez sieci czy logowania zostaje stary.
   /// True, gdy plik stylu się zmienił.
+  ///
+  /// Zapisany katalog dostaje opis nowego stylu: bez tego [regionGotowy] porównywałby nowy plik
+  /// ze starym rozmiarem i bez internetu (katalog z telefonu) żaden region nie byłby gotowy.
   Future<bool> odswiezStyl(Katalog k) async {
     final f = File(plikStylu);
-    if (!f.existsSync() || crypto.sha256.convert(await f.readAsBytes()).toString() == k.styl.sha256) {
+    if (!f.existsSync()) return false;
+    if (await _zgodny(f, k.styl)) {
+      await _opiszWZapisanym(k.styl, (j) => j['styl']); // naprawa po odświeżeniu przed 0.0.30
       return false;
     }
+    if (!await _podmien(f, k.styl)) return false;
+    await _opiszWZapisanym(k.styl, (j) => j['styl']);
+    return true;
+  }
+
+  /// Punkty i przeszkody pobranych regionów (małe pliki GeoJSON) zmienione na serwerze poprawką
+  /// wydania (np. parkingi przy szlakach 2.12.2026): telefon czytałby stare, dopóki region nie
+  /// zostanie zaktualizowany ręcznie, więc pobiera je sam, jak styl ([odswiezStyl]). Sprawdza sumę;
+  /// bez sieci zostają stare. Zwraca liczbę podmienionych plików.
+  Future<int> odswiezPunkty(Katalog k) async {
+    var ile = 0;
+    for (final r in k.regiony) {
+      for (final (pole, p) in [('punkty', r.punkty), ('przeszkody', r.przeszkody)]) {
+        if (p == null) continue;
+        final f = File(plikMapy(p.plik));
+        if (!f.existsSync()) continue; // region niepobrany
+        Object? wpis(Map<String, dynamic> j) =>
+            (j['regiony'] as List?)?.cast<Map<String, dynamic>>().where((x) => x['id'] == r.id).firstOrNull?[pole];
+        if (await _zgodny(f, p)) {
+          await _opiszWZapisanym(p, wpis);
+          continue;
+        }
+        if (!await _podmien(f, p)) continue;
+        await _opiszWZapisanym(p, wpis);
+        ile++;
+      }
+    }
+    return ile;
+  }
+
+  /// Czy plik [f] w telefonie to [p] (rozmiar i suma).
+  static Future<bool> _zgodny(File f, PlikPaczki p) async =>
+      f.lengthSync() == p.rozmiar && crypto.sha256.convert(await f.readAsBytes()).toString() == p.sha256;
+
+  /// Pobiera [p] z serwera danych w miejsce [f]; false bez sieci albo przy złej sumie (zostaje stary).
+  Future<bool> _podmien(File f, PlikPaczki p) async {
     try {
-      final dane = await _zSieci(k.styl.plik);
-      if (crypto.sha256.convert(dane).toString() != k.styl.sha256) return false;
-      final tymczasowy = File('$plikStylu.part');
+      final dane = await _zSieci(p.plik);
+      if (crypto.sha256.convert(dane).toString() != p.sha256) return false;
+      final tymczasowy = File('${f.path}.part');
       await tymczasowy.writeAsBytes(dane, flush: true);
-      await tymczasowy.rename(plikStylu);
+      await tymczasowy.rename(f.path);
       return true;
     } on Object {
       return false;
+    }
+  }
+
+  /// Wpisuje opis pliku [p] (leżącego już w telefonie) do zapisanego katalogu, w miejsce
+  /// wskazane przez [wpis] (mapa z polami plik, rozmiar, sha256), jeśli tam jest i się różni.
+  Future<void> _opiszWZapisanym(PlikPaczki p, Object? Function(Map<String, dynamic> j) wpis) async {
+    final plik = File(plikKatalogu);
+    if (!plik.existsSync()) return;
+    try {
+      final j = jsonDecode(await plik.readAsString()) as Map<String, dynamic>;
+      final w = wpis(j);
+      if (w is! Map<String, dynamic> || w['plik'] != p.plik) return;
+      if (w['rozmiar'] == p.rozmiar && w['sha256'] == p.sha256) return;
+      w['rozmiar'] = p.rozmiar;
+      w['sha256'] = p.sha256;
+      final tymczasowy = File('$plikKatalogu.part');
+      await tymczasowy.writeAsString(jsonEncode(j), flush: true);
+      await tymczasowy.rename(plikKatalogu);
+    } on Object {
+      // zapisany katalog nieczytelny: zostaje, jak był
     }
   }
 

@@ -142,4 +142,108 @@ void main() {
     expect(await zSiecia.odswiezStyl(katalogNowy), isFalse, reason: 'aktualny styl: bez sieci');
     expect(zapytania, hasLength(2));
   });
+
+  group('poprawka wydania (ten sam katalog, nowe pliki)', () {
+    String suma(String t) => sha256.convert(utf8.encode(t)).toString();
+    Map<String, dynamic> opis(String plik, String tresc) => {
+      'plik': plik,
+      'rozmiar': utf8.encode(tresc).length,
+      'sha256': suma(tresc),
+    };
+
+    /// Katalog jak przy pobraniu Gorców: styl i punkty „stare”.
+    Map<String, dynamic> zapisany() {
+      final j = jsonDecode(jsonEncode(_katalogJson())) as Map<String, dynamic>;
+      j['format'] = wymaganyFormatPaczek;
+      j['styl'] = opis('styl.json', '{"layers":[]}');
+      (j['regiony'] as List)[0]['punkty'] = opis('gorce-punkty.geojson', '{"features":[]}');
+      return j;
+    }
+
+    late Map<String, String> serwer;
+    late List<String> zapytania;
+    late Magazyn zSiecia;
+
+    setUp(() {
+      serwer = {};
+      zapytania = [];
+      zSiecia = Magazyn(
+        katalog.path.replaceAll(r'\', '/'),
+        token: () async => 'token',
+        adres: Uri.parse('https://dane.test/'),
+        klient: MockClient((r) async {
+          zapytania.add(r.url.pathSegments.last);
+          final t = serwer[r.url.pathSegments.last];
+          return t == null ? http.Response('', 404) : http.Response.bytes(utf8.encode(t), 200);
+        }),
+      );
+      // Gorce pobrane ze starym stylem i punktami
+      final z = zapisany();
+      File(zSiecia.plikKatalogu)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode(z));
+      final k = Katalog.zJson(z);
+      final g = k.region('gorce')!;
+      zapisz(zSiecia.plikStylu, 0);
+      File(zSiecia.plikStylu).writeAsStringSync('{"layers":[]}');
+      for (final p in g.pliki) {
+        zapisz(zSiecia.plikMapy(p.plik), p.rozmiar);
+      }
+      File(zSiecia.plikMapy('gorce-punkty.geojson')).writeAsStringSync('{"features":[]}');
+      for (final n in g.rd5) {
+        zapisz(zSiecia.plikRd5(n), 10);
+      }
+      expect(zSiecia.regionGotowy(zSiecia.wczytajKatalog()!, zSiecia.wczytajKatalog()!.region('gorce')!), isTrue);
+    });
+
+    test('nowe punkty (parkingi): telefon pobiera je sam, region bez internetu nadal gotowy', () async {
+      const nowe = '{"features":[{"properties":{"t":"parking","r":3}}]}';
+      serwer['gorce-punkty.geojson'] = nowe;
+      final online = zapisany();
+      (online['regiony'] as List)[0]['punkty'] = opis('gorce-punkty.geojson', nowe);
+      (online['regiony'] as List)[1]['punkty'] = opis('tatry-punkty.geojson', '{"nowe":1}');
+      final k = Katalog.zJson(online);
+      expect(await zSiecia.odswiezPunkty(k), 1);
+      expect(File(zSiecia.plikMapy('gorce-punkty.geojson')).readAsStringSync(), nowe);
+      expect(zapytania, ['gorce-punkty.geojson'], reason: 'Tatr nie ma w telefonie');
+      // bez internetu aplikacja startuje z zapisanego katalogu
+      final lokalny = zSiecia.wczytajKatalog()!;
+      expect(lokalny.region('gorce')!.punkty!.sha256, suma(nowe));
+      expect(zSiecia.regionGotowy(lokalny, lokalny.region('gorce')!), isTrue);
+      expect(await zSiecia.odswiezPunkty(k), 0);
+      expect(zapytania, hasLength(1), reason: 'aktualne punkty: bez sieci');
+    });
+
+    test('zła suma albo brak sieci: zostają stare punkty', () async {
+      serwer['gorce-punkty.geojson'] = '{"zepsuty":1}';
+      final online = zapisany();
+      (online['regiony'] as List)[0]['punkty'] = opis('gorce-punkty.geojson', '{"features":[1]}');
+      expect(await zSiecia.odswiezPunkty(Katalog.zJson(online)), 0);
+      expect(File(zSiecia.plikMapy('gorce-punkty.geojson')).readAsStringSync(), '{"features":[]}');
+      final lokalny = zSiecia.wczytajKatalog()!;
+      expect(zSiecia.regionGotowy(lokalny, lokalny.region('gorce')!), isTrue);
+    });
+
+    test('nowy styl: zapisany katalog z nowym rozmiarem, więc region bez internetu nadal gotowy', () async {
+      const nowy = '{"layers":[{"id":"pois_miejscowe"}]}';
+      serwer['styl.json'] = nowy;
+      final online = zapisany()..['styl'] = opis('styl.json', nowy);
+      expect(await zSiecia.odswiezStyl(Katalog.zJson(online)), isTrue);
+      final lokalny = zSiecia.wczytajKatalog()!;
+      expect(lokalny.styl.sha256, suma(nowy));
+      expect(zSiecia.regionGotowy(lokalny, lokalny.region('gorce')!), isTrue);
+    });
+
+    test('styl odświeżony przez starszą wersję (katalog nie poprawiony): naprawa przy starcie', () async {
+      const nowy = '{"layers":[{"id":"szczyty_baza"}]}';
+      File(zSiecia.plikStylu).writeAsStringSync(nowy); // plik już nowy, katalog jeszcze stary
+      final lokalnyPrzed = zSiecia.wczytajKatalog()!;
+      expect(zSiecia.regionGotowy(lokalnyPrzed, lokalnyPrzed.region('gorce')!), isFalse);
+      final online = zapisany()..['styl'] = opis('styl.json', nowy);
+      expect(await zSiecia.odswiezStyl(Katalog.zJson(online)), isFalse);
+      expect(zapytania, isEmpty);
+      final lokalny = zSiecia.wczytajKatalog()!;
+      expect(zSiecia.regionGotowy(lokalny, lokalny.region('gorce')!), isTrue);
+    });
+  });
 }
