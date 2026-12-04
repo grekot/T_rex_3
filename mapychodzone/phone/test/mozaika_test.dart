@@ -265,7 +265,11 @@ void main() {
       expect((zrodla['teren'] as Map)['bounds'], [-180.0, -85.05, 180.0, 85.05]);
       expect((zrodla['szlaki'] as Map)['bounds'], [1, 2, 3, 4]);
       expect(zrodla['szlaki-online'], containsPair('tiles', ['mozaika://szlakiOnline/{z}/{x}/{y}']));
-      expect([for (final l in s['layers'] as List) (l as Map)['id']], ['ziemia', 'szlaki-online', 'szlak']);
+      // szlaki rowerowe (4.12.2026): ukryte warstwy pod i nad szlakami pieszymi (test/rowery_test.dart)
+      expect(
+        [for (final l in s['layers'] as List) (l as Map)['id']],
+        ['ziemia', 'szlaki-online', 'rowery', 'rowery_mtb', 'szlak', 'rowery_opis'],
+      );
     });
 
     test('szlaki Europy: poza wnętrzem regionu jeden plik Europy, bez Waymarked Trails', () {
@@ -336,7 +340,7 @@ void main() {
       final zrodla = s['sources'] as Map<String, dynamic>;
       expect((zrodla['szlaki'] as Map)['bounds'], [-30.0, 27.0, 70.0, 82.0]);
       expect(zrodla.containsKey('szlaki-online'), isFalse);
-      expect([for (final l in s['layers'] as List) (l as Map)['id']], ['szlak']);
+      expect([for (final l in s['layers'] as List) (l as Map)['id']], ['rowery', 'rowery_mtb', 'szlak', 'rowery_opis']);
     });
 
     test('region w punkcie woli pobrany', () {

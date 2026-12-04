@@ -6,8 +6,9 @@ import '../trasa/trasa.dart';
 import '../wedrowki/slad.dart';
 
 /// Punkty GOT trasy z panelu: po odcinkach między przystankami (gdy są), inaczej cała trasa.
-/// Null poza górami, w których GOT liczy wycieczki.
+/// Null poza górami, w których GOT liczy wycieczki, i dla trasy rowerowej (GOT to odznaka piesza).
 PunktyGot? punktyGotTrasy(Trasa trasa, List<Odcinek> odcinki, {String Function(Odcinek)? opis}) {
+  if (trasa.rowerem) return null;
   if (!trasaWObszarzeGot([for (final p in trasa.punkty) (p.lat, p.lon)])) return null;
   if (odcinki.length < 2) return PunktyGot.calosc(trasa.dlugosc, trasa.podejscia);
   return PunktyGot([

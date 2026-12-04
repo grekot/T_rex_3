@@ -235,6 +235,8 @@ double _sinh(double x) => (exp(x) - exp(-x)) / 2;
 /// W trybie [online] (kafelki z sieci poza regionami, [KafleOnline]) tła nie trzeba: mapa bazowa
 /// i model terenu obejmują cały świat, a pod naszymi szlakami są szlaki Waymarked Trails –
 /// chyba że katalog ma szlaki Europy ([szlakiEuropa]): wtedy źródło `szlaki` sięga ich granic.
+///
+/// [rowery]: szlaki rowerowe widoczne (opcja „Szlaki rowerowe”, [szlakiRowerowe]).
 String stylMozaiki(
   String szablon, {
   required String Function(Warstwa w) kafle,
@@ -244,12 +246,16 @@ String stylMozaiki(
   TloMapy? tlo,
   SzlakiEuropy? szlakiEuropa,
   bool online = false,
+  bool rowery = false,
 }) {
   if (online) tlo = null;
   final granicaSzlakow = szlakiEuropa == null ? granice : _suma(granice, szlakiEuropa.bbox);
   final j = jsonDecode(szablon.replaceAll('{GLIFY}', glify).replaceAll('{SPRITE}', sprite)) as Map<String, dynamic>;
   final zrodla = j['sources'] as Map<String, dynamic>;
-  j['layers'] = szczytyBazy(wyrazneGranice((j['layers'] as List).cast<Map<String, dynamic>>()));
+  j['layers'] = szlakiRowerowe(
+    szczytyBazy(wyrazneGranice((j['layers'] as List).cast<Map<String, dynamic>>())),
+    widoczne: rowery,
+  );
   if (tlo != null) {
     zrodla[Warstwa.tlo.zrodlo] = {
       ...(zrodla[Warstwa.mapa.zrodlo] as Map<String, dynamic>? ?? const {'type': 'vector'}),
@@ -409,6 +415,88 @@ List<Map<String, dynamic>> szczytyBazy(List<Map<String, dynamic>> warstwy) {
     'paint': {'text-color': '#3e2a1c', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6},
   };
   return [...warstwy.sublist(0, i + 1), szczyty, ...warstwy.sublist(i + 1)];
+}
+
+/// Id warstw szlaków rowerowych (jak WARSTWY_ROWEROW w narzedzia/styl.mjs).
+const warstwyRowerow = ['rowery', 'rowery_mtb', 'rowery_opis'];
+
+/// Kolor szlaków rowerowych (KOLOR_ROWEROW w narzedzia/styl.mjs): różowy, inny niż kolory PTTK.
+const kolorRowerow = '#d6188c';
+
+/// Szlaki rowerowe (od 4.12.2026): warstwa „rowery” w kafelkach szlaków (narzedzia/szlaki.mjs
+/// --rowery). Szeroki półprzezroczysty różowy pas pod szlakami pieszymi (MTB przerywany) i numery
+/// szlaków od z12 – jak w `narzedzia/styl.mjs` (`warstwyRowerow`), z widocznością [widoczne].
+///
+/// Styl z danych ma je od wydania po 4.12.2026; starszy styl (zapisany w telefonie, w wydaniu
+/// dane-2026-11-30b) dostaje je tu, tak jak [szczytyBazy]. Pliki szlaków bez warstwy „rowery”
+/// po prostu nic nie rysują. Styl bez źródła szlaków zostaje bez zmian.
+List<Map<String, dynamic>> szlakiRowerowe(List<Map<String, dynamic>> warstwy, {required bool widoczne}) {
+  final widocznosc = widoczne ? 'visible' : 'none';
+  if (warstwy.any((l) => l['id'] == warstwyRowerow.first)) {
+    return [
+      for (final l in warstwy)
+        if (warstwyRowerow.contains(l['id']))
+          {
+            ...l,
+            'layout': {...?(l['layout'] as Map<String, dynamic>?), 'visibility': widocznosc},
+          }
+        else
+          l,
+    ];
+  }
+  final iSzlakow = warstwy.indexWhere((l) => l['source'] == Warstwa.szlaki.zrodlo);
+  if (iSzlakow < 0) return warstwy;
+  const szerokosc = [9, 1.0, 12, 2.0, 14, 3.0, 17, 5.0];
+  final pas = [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    for (var i = 0; i < szerokosc.length; i += 2) ...[szerokosc[i], szerokosc[i + 1] * 2 + 2],
+  ];
+  Map<String, dynamic> linia(String id, List<Object> filtr, {List<double>? kreski}) => {
+    'id': id,
+    'type': 'line',
+    'source': Warstwa.szlaki.zrodlo,
+    'source-layer': 'rowery',
+    'minzoom': 9,
+    'filter': filtr,
+    'layout': {'line-join': 'round', 'line-cap': kreski == null ? 'round' : 'butt', 'visibility': widocznosc},
+    'paint': {
+      'line-color': kolorRowerow,
+      'line-opacity': ['interpolate', ['linear'], ['zoom'], 9, 0.55, 14, 0.4],
+      'line-width': pas,
+      'line-dasharray': ?kreski,
+    },
+  };
+  final pois = warstwy.where((l) => l['source'] == Warstwa.mapa.zrodlo && l['source-layer'] == 'pois').firstOrNull;
+  final opis = <String, dynamic>{
+    'id': warstwyRowerow[2],
+    'type': 'symbol',
+    'source': Warstwa.szlaki.zrodlo,
+    'source-layer': 'rowery',
+    'minzoom': 12,
+    'filter': ['has', 'r'],
+    'layout': {
+      'visibility': widocznosc,
+      'symbol-placement': 'line',
+      'symbol-spacing': 400,
+      'text-field': ['get', 'r'],
+      'text-font': (pois?['layout'] as Map<String, dynamic>?)?['text-font'] ?? ['NotoSans-Regular'],
+      'text-size': 11,
+      'text-max-angle': 30,
+    },
+    'paint': {'text-color': '#9c0d63', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6},
+  };
+  final wynik = [
+    ...warstwy.sublist(0, iSzlakow),
+    linia(warstwyRowerow[0], ['!=', ['get', 't'], 'mtb']),
+    linia(warstwyRowerow[1], ['==', ['get', 't'], 'mtb'], kreski: [1.2, 0.8]),
+    ...warstwy.sublist(iSzlakow),
+  ];
+  // numery nad szlakami, pod szczytami bazy i napisami punktów (jak w styl.mjs)
+  final iSzczytow = wynik.indexWhere((l) => l['id'] == warstwaSzczytowBazy);
+  wynik.insert(iSzczytow < 0 ? wynik.length : iSzczytow, opis);
+  return wynik;
 }
 
 const pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features': <Object>[]};

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mapychodzone/trasa/brouter.dart';
+import 'package:mapychodzone/trasa/plan.dart';
 import 'package:mapychodzone/trasa/trasa.dart';
 
 /// Udawany BRouter: zwraca zadane linie dla zadanych punktów i zapisuje zapytania.
@@ -11,13 +12,18 @@ class _Udawany extends Trasownik {
   final List<(double, double)> Function(List<(double, double)> punkty, List<Omijanie> omijaj) trasy;
   final zapytania = <(List<(double, double)>, List<Omijanie>)>[];
 
+  /// Profil i parametry każdego zapytania (tryb Rowerem: `trekking`).
+  final profile = <(String, Map<String, String>)>[];
+
   @override
   Future<String> geojson(
     List<(double, double)> punkty,
     Map<String, String> parametry, {
     List<Omijanie> omijaj = const [],
+    String profil = profilPieszy,
   }) async {
     zapytania.add((punkty, omijaj));
+    profile.add((profil, parametry));
     return jsonEncode({
       'type': 'FeatureCollection',
       'features': [
@@ -104,5 +110,28 @@ void main() {
     // 0,001° szerokości ≈ 111 m
     expect(odlegloscOdOdcinkaM((20.0, 49.601), (19.99, 49.6), (20.01, 49.6)), closeTo(111, 1));
     expect(odlegloscOdOdcinkaM((20.02, 49.6), (19.99, 49.6), (20.01, 49.6)), closeTo(odlegloscM(49.6, 20.01, 49.6, 20.02), 1));
+  });
+
+  test('tryb Rowerem: profil trekking, szlaki rowerowe według opcji, trasa z czasem jazdy', () async {
+    final b = _Udawany((p, omijaj) => p);
+    final t = await b.oblicz([start, cel], tryb: TrybTrasy.rowerem, unikajStromych: true);
+    expect(b.profile.single.$1, 'trekking');
+    expect(b.profile.single.$2, {'ignore_cycleroutes': '0', 'uphillcost': '80', 'uphillcutoff': '5'});
+    expect(t.rowerem, isTrue);
+    await b.oblicz([start, cel], tryb: TrybTrasy.rowerem, szlakiRowerowe: false);
+    expect(b.profile.last.$1, 'trekking');
+    expect(b.profile.last.$2, {'ignore_cycleroutes': '1'});
+    // piesze tryby jak dotąd: profil górski, bez parametrów rowerowych i bez porównania z rowerem
+    final p = await b.oblicz([start, cel], unikajStromych: true);
+    expect(p.rowerem, isFalse);
+    expect(b.profile.last.$1, 'hiking-mountain');
+    expect(b.profile.last.$2.containsKey('ignore_cycleroutes'), isFalse);
+  });
+
+  test('zapytanie do brouter.de z profilem rowerowym', () {
+    final u = adresBRouteraOnline([start, cel], const {'ignore_cycleroutes': '1'}, profil: profilRowerowy);
+    expect(u.queryParameters['profile'], 'trekking');
+    expect(u.queryParameters['profile:ignore_cycleroutes'], '1');
+    expect(adresBRouteraOnline([start, cel], const {}).queryParameters['profile'], 'hiking-mountain');
   });
 }

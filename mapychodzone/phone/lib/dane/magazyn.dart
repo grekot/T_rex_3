@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../konto/konto.dart';
 import '../trasa/brouter.dart';
+import '../trasa/plan.dart' as trasa;
 import 'adres_danych.dart';
 import 'katalog.dart';
 import 'mapa_trasy_offline.dart';
@@ -54,14 +55,17 @@ class Magazyn implements ZrodloDanych {
   final Future<String?> Function() _token;
 
   /// Zmienić, gdy zmienią się pliki w assets/brouter albo assets/mapa (wymusza ponowną kopię).
-  static const wersjaZasobow = 2;
+  static const wersjaZasobow = 3; // 3: profil rowerowy trekking.brf (4.12.2026)
 
   final String katalog;
 
   String get mapy => '$katalog/mapy';
   String get segmenty => '$katalog/brouter/segments4';
   String get profile => '$katalog/brouter/profile';
-  String get profilPieszy => '$profile/hiking-mountain.brf';
+  String get profilPieszy => plikProfilu(trasa.profilPieszy);
+
+  /// Plik profilu BRoutera `<nazwa>.brf` (kopia z assets/brouter), np. [trasa.profilRowerowy].
+  String plikProfilu(String nazwa) => '$profile/$nazwa.brf';
   String get glify => '$katalog/zasoby/glify';
   String get sprite => '$katalog/zasoby/sprite';
 
@@ -370,6 +374,24 @@ class Magazyn implements ZrodloDanych {
   String? get kamera {
     final f = File(plikKamery);
     return f.existsSync() ? f.readAsStringSync().trim() : null;
+  }
+
+  /// Opcja „Szlaki rowerowe” (plik `rowery.txt`: 1 albo 0); domyślnie wyłączona.
+  String get plikRowerow => '$mapy/rowery.txt';
+
+  bool get szlakiRowerowe {
+    final f = File(plikRowerow);
+    return f.existsSync() && f.readAsStringSync().trim() == '1';
+  }
+
+  void zapiszSzlakiRowerowe(bool wlaczone) {
+    try {
+      File(plikRowerow)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(wlaczone ? '1' : '0');
+    } on Object {
+      // nie zapamiętamy – po uruchomieniu opcja wróci do wyłączonej
+    }
   }
 
   void zapiszKamere(String zapis) {

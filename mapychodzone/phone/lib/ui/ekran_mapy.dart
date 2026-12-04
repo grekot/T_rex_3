@@ -131,6 +131,13 @@ class _EkranMapyState extends State<EkranMapy> {
   bool _powrot = false;
   bool _unikajStromych = false;
 
+  /// Opcja „Szlaki rowerowe” (zapamiętana: telefon w [Magazyn], przeglądarka w localStorage):
+  /// szlaki rowerowe na mapie, a tryb Rowerem prowadzi po nich ([parametryTrasy]).
+  late bool _szlakiRowerowe = switch (widget.dane) {
+    final Magazyn m => m.szlakiRowerowe,
+    _ => odczytajUstawienie('rowery') == '1',
+  };
+
   /// Punkt planu czekający na nowe miejsce (następne dotknięcie albo przytrzymanie mapy).
   int? _przenoszony;
   bool _rysujePunkty = false;
@@ -312,6 +319,7 @@ class _EkranMapyState extends State<EkranMapy> {
           tlo: widget.katalog.tlo,
           szlakiEuropa: widget.katalog.szlakiEuropa,
           online: _mozaika.online != null,
+          rowery: _szlakiRowerowe,
           glify: glify,
           sprite: d.adresSprite,
         );
@@ -1592,6 +1600,29 @@ class _EkranMapyState extends State<EkranMapy> {
     if (powod == SnackBarClosedReason.dismiss && mounted) await _pokazKandydata(null);
   }
 
+  /// Włącza albo wyłącza szlaki rowerowe: warstwy na mapie i (w trybie Rowerem) trasę po nich.
+  Future<void> _ustawSzlakiRowerowe(bool wlaczone) async {
+    setState(() => _szlakiRowerowe = wlaczone);
+    if (widget.dane case final Magazyn m) {
+      m.zapiszSzlakiRowerowe(wlaczone);
+    } else {
+      zapiszUstawienie('rowery', wlaczone ? '1' : '0');
+    }
+    if (wlaczone && !widget.katalog.regiony.any((r) => r.rowery)) {
+      _komunikat('Szlaki rowerowe pojawią się na mapie po aktualizacji danych map (regionów).');
+    }
+    if (_tryb == TrybTrasy.rowerem && _plan.dlugosc >= 2) _przelicz();
+    final c = _mapa;
+    if (c == null || !_stylGotowy) return;
+    for (final id in warstwyRowerow) {
+      try {
+        await c.setLayerVisibility(id, wlaczone);
+      } on Object {
+        // styl bez warstw rowerowych (np. region ze szlakami w GeoJSON)
+      }
+    }
+  }
+
   /// Włącza albo wyłącza zdjęcia lotnicze (źródła dodawane przy pierwszym włączeniu).
   Future<void> _ustawZdjecia(bool wlaczone) async {
     setState(() => _zdjecia = wlaczone);
@@ -2030,7 +2061,12 @@ class _EkranMapyState extends State<EkranMapy> {
       czesci.add(
         c.przelaj
             ? await _trasaNaPrzelaj(punkty)
-            : await widget.dane.trasownik.oblicz(punkty, tryb: _tryb, unikajStromych: _unikajStromych),
+            : await widget.dane.trasownik.oblicz(
+                punkty,
+                tryb: _tryb,
+                unikajStromych: _unikajStromych,
+                szlakiRowerowe: _szlakiRowerowe,
+              ),
       );
     }
     return polaczTrasy(czesci);
@@ -2047,7 +2083,12 @@ class _EkranMapyState extends State<EkranMapy> {
           ? await _trasaNaPrzelaj(plan.wspolrzedne)
           : plan.maPrzelaj
           ? await _trasaMieszana(plan)
-          : await widget.dane.trasownik.oblicz(plan.wspolrzedne, tryb: _tryb, unikajStromych: _unikajStromych);
+          : await widget.dane.trasownik.oblicz(
+              plan.wspolrzedne,
+              tryb: _tryb,
+              unikajStromych: _unikajStromych,
+              szlakiRowerowe: _szlakiRowerowe,
+            );
       if (numer != _numerObliczenia || !mounted) return;
       setState(() {
         _ustawTrase(trasa);
@@ -2319,6 +2360,16 @@ class _EkranMapyState extends State<EkranMapy> {
                 leading: const Icon(Icons.map_outlined),
                 title: Text(_region?.nazwa ?? 'Poza obszarem map'),
                 subtitle: Text('${widget.katalog.regiony.length} regionów map · dane OSM z ${widget.katalog.daneOsm}'),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.directions_bike),
+                title: const Text('Szlaki rowerowe'),
+                subtitle: const Text('Na mapie (różowe), a trasa „Rowerem” prowadzi po nich'),
+                value: _szlakiRowerowe,
+                onChanged: (v) {
+                  Navigator.pop(ctx);
+                  _ustawSzlakiRowerowe(v);
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.bookmark_outline),
@@ -2651,6 +2702,8 @@ class _EkranMapyState extends State<EkranMapy> {
                           onTryb: _zmienTryb,
                           onPowrot: _zmienPowrot,
                           onUnikajStromych: _zmienUnikanieStromych,
+                          szlakiRowerowe: _szlakiRowerowe,
+                          onSzlakiRowerowe: _ustawSzlakiRowerowe,
                           przenoszony: _przenoszony,
                           onPrzenies: _przenies,
                           onUsun: (i) => _ustawPlan(_plan.usun(i)),

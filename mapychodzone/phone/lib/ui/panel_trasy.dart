@@ -43,6 +43,8 @@ class PanelTrasy extends StatefulWidget {
     required this.onTryb,
     required this.onPowrot,
     required this.onUnikajStromych,
+    this.szlakiRowerowe = false,
+    this.onSzlakiRowerowe,
     required this.przenoszony,
     required this.onPrzenies,
     required this.onUsun,
@@ -81,6 +83,11 @@ class PanelTrasy extends StatefulWidget {
   final ValueChanged<TrybTrasy> onTryb;
   final ValueChanged<bool> onPowrot;
   final ValueChanged<bool> onUnikajStromych;
+
+  /// Opcja „Szlaki rowerowe”: widać je na mapie, a tryb Rowerem je woli. Przycisk opcji tylko
+  /// w trybie Rowerem (w pieszych trybach to tylko widok mapy: menu mapy).
+  final bool szlakiRowerowe;
+  final ValueChanged<bool>? onSzlakiRowerowe;
 
   /// Indeks punktu czekającego na nowe miejsce (null = żaden).
   final int? przenoszony;
@@ -379,10 +386,19 @@ class _PanelTrasyState extends State<PanelTrasy> {
                           opis: 'Powrót tą samą drogą',
                           onZmiana: w.onPowrot,
                         ),
+                        if (w.tryb == TrybTrasy.rowerem && w.onSzlakiRowerowe != null)
+                          _Opcja(
+                            ikona: Icons.directions_bike,
+                            wlaczona: w.szlakiRowerowe,
+                            opis: 'Po szlakach rowerowych (i widać je na mapie)',
+                            onZmiana: w.onSzlakiRowerowe!,
+                          ),
                         _Opcja(
                           ikona: Icons.trending_up,
                           wlaczona: w.unikajStromych,
-                          opis: 'Unikaj stromych (podejścia ponad ok. 15 %)',
+                          opis: w.tryb == TrybTrasy.rowerem
+                              ? 'Unikaj stromych (podjazdy ponad ok. 5 %)'
+                              : 'Unikaj stromych (podejścia ponad ok. 15 %)',
                           onZmiana: w.onUnikajStromych,
                         ),
                       ],
@@ -795,6 +811,7 @@ class _WyborTrybu extends StatelessWidget {
     TrybTrasy.szlakami => Icons.hiking,
     TrybTrasy.szlakiISkroty => Icons.alt_route,
     TrybTrasy.najkrocej => Icons.straighten,
+    TrybTrasy.rowerem => Icons.directions_bike,
     TrybTrasy.azymut => Icons.explore,
   };
 
@@ -802,6 +819,7 @@ class _WyborTrybu extends StatelessWidget {
     TrybTrasy.szlakami => 'Trzyma się znakowanych szlaków',
     TrybTrasy.szlakiISkroty => 'Szlaki, ale skraca ścieżkami i drogami leśnymi',
     TrybTrasy.najkrocej => 'Najkrótsza droga po ścieżkach z mapy',
+    TrybTrasy.rowerem => 'Jazda rowerem: drogi dla rowerów, szlaki rowerowe, gdy są włączone',
     TrybTrasy.azymut => 'Na przełaj, z omijaniem urwisk, wody i stromizn',
   };
 

@@ -52,7 +52,7 @@ class PunktPogody {
   );
 }
 
-/// Czas dojścia od startu do punktu [indeks] trasy według DIN 33466: liczony dla kawałka trasy
+/// Czas dojścia (trasy rowerowej: dojazdu) od startu do punktu [indeks] trasy według DIN 33466: liczony dla kawałka trasy
 /// od startu do tego punktu (długość, podejścia, zejścia), tak samo jak czas całej trasy.
 Duration czasDoPunktu(Trasa t, int indeks) {
   if (t.punkty.isEmpty || indeks <= 0) return Duration.zero;
@@ -61,7 +61,7 @@ Duration czasDoPunktu(Trasa t, int indeks) {
     for (final p in t.punkty.take(i + 1))
       if (p.wysokosc != null) p.wysokosc!,
   ]);
-  return czasPrzejscia(dlugoscM: t.punkty[i].odStartu, podejsciaM: gora, zejsciaM: dol);
+  return czasPrzejscia(dlugoscM: t.punkty[i].odStartu, podejsciaM: gora, zejsciaM: dol, rowerem: t.rowerem);
 }
 
 /// Najbliższy punkt trasy do (lat, lon), szukany od indeksu [od] (kolejne punkty planu leżą na

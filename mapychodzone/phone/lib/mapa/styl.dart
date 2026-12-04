@@ -51,6 +51,8 @@ String szlakiZGeojson(String styl, String adres) {
   final zrodla = j['sources'] as Map<String, dynamic>;
   final stare = zrodla['szlaki'] as Map<String, dynamic>? ?? const {};
   zrodla['szlaki'] = {'type': 'geojson', 'data': adres, 'attribution': ?stare['attribution']};
+  // GeoJSON ma tylko szlaki piesze: warstwy rowerowe rysowałyby je drugi raz
+  (j['layers'] as List).removeWhere((l) => (l as Map<String, dynamic>)['source-layer'] == 'rowery');
   for (final l in (j['layers'] as List).cast<Map<String, dynamic>>()) {
     if (l['source'] == 'szlaki') l.remove('source-layer');
   }

@@ -191,6 +191,7 @@ class Nawigator {
       dlugoscM: math.max(0, doM - odStartu),
       podejsciaM: math.max(0, _podejscia[doI] - _podejscia[i]),
       zejsciaM: math.max(0, _zejscia[doI] - _zejscia[i]),
+      rowerem: trasa.rowerem,
     );
     final iKonca = trasa.punkty.length - 1;
     final iCelu = cel == null ? iKonca : _indeksDla(cel.odStartu);

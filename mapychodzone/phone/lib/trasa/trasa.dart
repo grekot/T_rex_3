@@ -28,6 +28,7 @@ class Trasa {
     this.uwagi = const [],
     this.azymuty = const [],
     this.przelaj = const [],
+    this.rowerem = false,
   })
       : dlugosc = punkty.isEmpty ? 0 : punkty.last.odStartu,
         _przewyzszenia = sumaPrzewyzszen([
@@ -49,6 +50,9 @@ class Trasa {
 
   /// Kawałki trasy na przełaj: indeksy w [punkty] (od, do, włącznie). Na mapie linia przerywana.
   final List<(int, int)> przelaj;
+
+  /// Trasa do jazdy rowerem (tryb Rowerem): czas jazdy ([czasJazdy]) zamiast czasu marszu.
+  final bool rowerem;
 
   /// Metry.
   final double dlugosc;
@@ -73,8 +77,9 @@ class Trasa {
     return w;
   }
 
-  /// Czas przejścia według normy DIN 33466 (jak na niemieckich i austriackich drogowskazach).
-  Duration get czas => czasPrzejscia(dlugoscM: dlugosc, podejsciaM: podejscia, zejsciaM: zejscia);
+  /// Czas przejścia według normy DIN 33466 (jak na niemieckich i austriackich drogowskazach),
+  /// a trasy rowerowej czas jazdy ([czasJazdy]).
+  Duration get czas => czasPrzejscia(dlugoscM: dlugosc, podejsciaM: podejscia, zejsciaM: zejscia, rowerem: rowerem);
 
   /// Linia trasy jako GeoJSON do warstwy na mapie.
   Map<String, dynamic> get geojson => {
@@ -131,11 +136,12 @@ class Trasa {
         ...przelaj,
         for (final (od, do_) in przelaj.reversed) (2 * punkty.length - 2 - do_, 2 * punkty.length - 2 - od),
       ],
+      rowerem: rowerem,
     );
   }
 
   /// Wynik BRoutera (FormatJson): FeatureCollection z jedną linią `[lon, lat, wysokość]`.
-  factory Trasa.zGeojsonBRoutera(String tekst) {
+  factory Trasa.zGeojsonBRoutera(String tekst, {bool rowerem = false}) {
     final json = jsonDecode(tekst) as Map<String, dynamic>;
     final cechy = json['features'] as List;
     if (cechy.isEmpty) throw const FormatException('BRouter nie zwrócił trasy');
@@ -153,7 +159,11 @@ class Trasa {
     }
     final wlasciwosci = (cechy.first as Map<String, dynamic>)['properties'];
     final komunikaty = wlasciwosci is Map ? wlasciwosci['messages'] : null;
-    return Trasa(punkty, trudnyTeren: komunikaty is List ? trudnyTerenZKomunikatow(komunikaty) : const {});
+    return Trasa(
+      punkty,
+      trudnyTeren: komunikaty is List ? trudnyTerenZKomunikatow(komunikaty) : const {},
+      rowerem: rowerem,
+    );
   }
 }
 
@@ -203,7 +213,14 @@ Trasa polaczTrasy(List<Trasa> czesci) {
       przelaj.add(((od == 0 ? odLacznika : od) + przesuniecie, do_ + przesuniecie));
     }
   }
-  return Trasa(punkty, trudnyTeren: trudny, uwagi: uwagi, azymuty: azymuty, przelaj: przelaj);
+  return Trasa(
+    punkty,
+    trudnyTeren: trudny,
+    uwagi: uwagi,
+    azymuty: azymuty,
+    przelaj: przelaj,
+    rowerem: czesci.any((t) => t.rowerem),
+  );
 }
 
 /// Stopień trudności SAC (1–6) z tagu OSM `sac_scale`; null dla nieznanych.
@@ -312,15 +329,26 @@ double odlegloscM(double lat1, double lon1, double lat2, double lon2) {
 
 /// DIN 33466: poziomo 4 km/h, w górę 300 m/h, w dół 500 m/h.
 /// Czas = większy z czasów (poziomy, pionowy) + połowa mniejszego.
+/// Z [rowerem]: czas jazdy rowerem ([czasJazdy]).
 Duration czasPrzejscia({
   required double dlugoscM,
   required double podejsciaM,
   required double zejsciaM,
   double kmNaGodzine = 4,
+  bool rowerem = false,
 }) {
+  if (rowerem) return czasJazdy(dlugoscM: dlugoscM, podejsciaM: podejsciaM);
   final poziomo = dlugoscM / 1000 / kmNaGodzine;
   final pionowo = podejsciaM / 300 + zejsciaM / 500;
   final godziny = math.max(poziomo, pionowo) + math.min(poziomo, pionowo) / 2;
+  return Duration(minutes: (godziny * 60).round());
+}
+
+/// Czas jazdy rowerem trekkingowym z bagażem, po drogach i szutrach w górach: 15 km/h
+/// po płaskim i do tego godzina na każde 500 m podejść (zjazdy bez dodatkowego czasu).
+/// Np. 30 km i 600 m w górę: 2 h + 1 h 12 min = 3 h 12 min.
+Duration czasJazdy({required double dlugoscM, required double podejsciaM}) {
+  final godziny = dlugoscM / 1000 / 15 + podejsciaM / 500;
   return Duration(minutes: (godziny * 60).round());
 }
 

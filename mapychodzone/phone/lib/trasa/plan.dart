@@ -46,11 +46,19 @@ enum TrybTrasy {
   /// (w profilu ścieżka T3 kosztuje 2,56 razy więcej, więc trasa omijała skróty na szczyt).
   najkrocej('Najkrócej', 0, bezKaryZaTrudnosc: true),
 
+  /// Jazda rowerem (od 4.12.2026): profil rowerowy BRoutera `trekking` (rower trekkingowy,
+  /// drogi dla rowerów, unika ruchliwych dróg), czas jazdy zamiast czasu marszu ([czasJazdy]).
+  /// Znakowane szlaki rowerowe woli, gdy są włączone („Szlaki rowerowe”), inaczej ich nie liczy.
+  rowerem('Rowerem', 0),
+
   /// Na przełaj, po azymucie: bez BRoutera, z modelu terenu i przeszkód OSM (trasa/na_przelaj.dart).
   azymut('Azymut', -1);
 
   /// Czy trasę liczy BRouter (po drogach i ścieżkach z mapy).
   bool get poDrogach => this != azymut;
+
+  /// Profil BRoutera: rowerowy dla [rowerem], inaczej pieszy górski.
+  String get profil => this == rowerem ? profilRowerowy : profilPieszy;
 
   const TrybTrasy(this.etykieta, this.preferencjaSzlakow, {this.bezKaryZaTrudnosc = false});
 
@@ -66,6 +74,7 @@ enum TrybTrasy {
   /// Zeruje kary profilu za ścieżki trudniejsze lub łatwiejsze od T1 (`SAC_K1`, `SAC_K2`).
   final bool bezKaryZaTrudnosc;
 
+  /// Parametry profilu pieszego (tryb [rowerem] ma swoje: [parametryTrasy]).
   Map<String, String> get parametryBRoutera => {
     'hiking_routes_preference': '$preferencjaSzlakow',
     // szlaki T4–T6 dozwolone (decyzja 27.11; Tatry: Orla Perć, Rysy), aplikacja ostrzega
@@ -84,11 +93,28 @@ const parametryUnikaniaStromych = {
   'downhillcostvalue': '0',
 };
 
-/// Wszystkie parametry profilu BRoutera dla wybranego trybu i opcji.
-Map<String, String> parametryTrasy(TrybTrasy tryb, {bool unikajStromych = false}) => {
-  ...tryb.parametryBRoutera,
-  if (unikajStromych) ...parametryUnikaniaStromych,
-};
+/// Profile BRoutera: pliki `<nazwa>.brf` w assets/brouter (telefon) i te same na brouter.de.
+const profilPieszy = 'hiking-mountain';
+const profilRowerowy = 'trekking';
+
+/// Rowerem z unikaniem stromych: każdy metr podejścia ponad 5 % kosztuje jak 80 m jazdy
+/// (profil `trekking` domyślnie liczy tylko zjazdy, `uphillcost` 0).
+const parametryRoweruUnikaniaStromych = {'uphillcost': '80', 'uphillcutoff': '5'};
+
+/// Wszystkie parametry profilu BRoutera dla wybranego trybu i opcji. [szlakiRowerowe]: opcja
+/// „Szlaki rowerowe”; tryb [TrybTrasy.rowerem] bez niej nie woli znakowanych szlaków rowerowych
+/// (`ignore_cycleroutes`), a z nią traktuje je jak najlepszą drogę (profil `trekking`). Piesze
+/// tryby zostają przy szlakach pieszych (decyzja 4.12.2026: rower to osobny tryb).
+Map<String, String> parametryTrasy(TrybTrasy tryb, {bool unikajStromych = false, bool szlakiRowerowe = true}) =>
+    tryb == TrybTrasy.rowerem
+    ? {
+        'ignore_cycleroutes': szlakiRowerowe ? '0' : '1', // brouter.de nie przyjmuje true/false (błąd 500)
+        if (unikajStromych) ...parametryRoweruUnikaniaStromych,
+      }
+    : {
+        ...tryb.parametryBRoutera,
+        if (unikajStromych) ...parametryUnikaniaStromych,
+      };
 
 /// Tryby, które trzeba policzyć dla wybranego trybu; aplikacja bierze najkrótszy wynik.
 ///
@@ -98,11 +124,12 @@ Map<String, String> parametryTrasy(TrybTrasy tryb, {bool unikajStromych = false}
 /// Przykład (Modyń od północy): Szlakami 1,88 km, Najkrócej 2,44 km. Dlatego tryb mniej
 /// przywiązany do szlaków porównuje się z bardziej przywiązanymi: Najkrócej nigdy nie jest
 /// dłuższa od Ze skrótami i Szlakami, a Ze skrótami od Szlakami.
+/// Rower ma inny profil: z pieszymi trybami go nie porównujemy.
 List<TrybTrasy> trybyDoPorownania(TrybTrasy tryb, {bool unikajStromych = false}) => [
   tryb,
-  if (unikajStromych)
+  if (unikajStromych && tryb != TrybTrasy.rowerem)
     for (final t in TrybTrasy.values)
-      if (t.preferencjaSzlakow > tryb.preferencjaSzlakow) t,
+      if (t.preferencjaSzlakow > tryb.preferencjaSzlakow && t != TrybTrasy.rowerem) t,
 ];
 
 /// Kolejne punkty trasy. Niezmienny: każda operacja zwraca nowy plan.
@@ -316,6 +343,7 @@ class Odcinek {
     required this.podejscia,
     required this.zejscia,
     this.powrot = false,
+    this.rowerem = false,
   });
 
   /// Indeksy punktów planu na początku i końcu odcinka.
@@ -328,7 +356,10 @@ class Odcinek {
   /// Odcinek powrotu tą samą drogą (z celu do startu).
   final bool powrot;
 
-  Duration get czas => czasPrzejscia(dlugoscM: dlugosc, podejsciaM: podejscia, zejsciaM: zejscia);
+  /// Odcinek trasy rowerowej: czas jazdy zamiast marszu.
+  final bool rowerem;
+
+  Duration get czas => czasPrzejscia(dlugoscM: dlugosc, podejsciaM: podejscia, zejsciaM: zejscia, rowerem: rowerem);
 }
 
 /// Dzieli trasę na odcinki na przystankach (punkty „przez” nie dzielą).
@@ -354,6 +385,7 @@ List<Odcinek> odcinki(Trasa trasa, PlanTrasy plan, {bool powrot = false}) {
         dlugosc: trasa.punkty[b].odStartu - trasa.punkty[a].odStartu,
         podejscia: gora,
         zejscia: dol,
+        rowerem: trasa.rowerem,
       ),
     );
     poczatek = k;
@@ -371,6 +403,7 @@ List<Odcinek> odcinki(Trasa trasa, PlanTrasy plan, {bool powrot = false}) {
         podejscia: gora,
         zejscia: dol,
         powrot: true,
+        rowerem: trasa.rowerem,
       ),
     );
   }

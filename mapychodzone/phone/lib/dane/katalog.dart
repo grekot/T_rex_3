@@ -41,6 +41,7 @@ class RegionPaczki {
     this.przeszkody,
     required this.rd5,
     this.grupa = 'Polska',
+    this.rowery = false,
   });
 
   final String id;
@@ -70,6 +71,9 @@ class RegionPaczki {
   /// Pliki danych tras BRouter (np. `E20_N45`) potrzebne w tym regionie.
   final List<String> rd5;
 
+  /// Plik szlaków ma warstwę szlaków rowerowych (pole „rowery” katalogu, od 4.12.2026).
+  final bool rowery;
+
   /// Pliki regionu z wydania (bez stylu i danych tras, które są wspólne).
   List<PlikPaczki> get pliki => [mapa, szlaki, ?punkty, ?poziomice, ?teren, ?przeszkody];
 
@@ -92,6 +96,7 @@ class RegionPaczki {
         przeszkody: j['przeszkody'] == null ? null : PlikPaczki.zJson(j['przeszkody'] as Map<String, dynamic>),
         rd5: (j['rd5'] as List).cast<String>(),
         grupa: (j['grupa'] as String?) ?? 'Polska',
+        rowery: j['rowery'] == true,
       );
 }
 

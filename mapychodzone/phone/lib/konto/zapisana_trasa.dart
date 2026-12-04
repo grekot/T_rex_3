@@ -105,16 +105,18 @@ class ZapisanaTrasa {
       for (final e in (m['trudnyTeren'] as Map? ?? const {}).entries)
         ?int.tryParse('${e.key}'): (e.value as num).toDouble(),
     };
+    final tryb = TrybTrasy.values.asNameMap()[m['tryb']] ?? TrybTrasy.szlakami;
     return ZapisanaTrasa(
       id: id,
       nazwa: m['nazwa'] as String? ?? 'Trasa',
       region: m['region'] as String? ?? '',
       plan: PlanTrasy(punkty),
-      tryb: TrybTrasy.values.asNameMap()[m['tryb']] ?? TrybTrasy.szlakami,
+      tryb: tryb,
       powrot: m['powrot'] == true,
       unikajStromych: m['unikajStromych'] == true,
       tam: Trasa(
         odkodujSlad(m['slad'] as String? ?? ''),
+        rowerem: tryb == TrybTrasy.rowerem,
         trudnyTeren: trudny,
         uwagi: [for (final u in m['uwagi'] as List? ?? const []) '$u'],
         azymuty: [

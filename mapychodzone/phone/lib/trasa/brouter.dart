@@ -26,30 +26,36 @@ String nogosBRoutera(List<Omijanie> omijaj) => [
         '${o.lon.toStringAsFixed(6)},${o.lat.toStringAsFixed(6)},${o.promien.round()},${o.kara.round()}',
     ].join('|');
 
-/// Liczenie tras profilem pieszym górskim BRoutera (`hiking-mountain`).
+/// Liczenie tras BRouterem: profilem pieszym górskim (`hiking-mountain`) albo rowerowym
+/// (`trekking`, tryb Rowerem).
 abstract class Trasownik {
-  /// GeoJSON trasy z BRoutera dla punktów (lon, lat) i parametrów profilu; [omijaj]: miejsca,
-  /// które trasa ma obchodzić. Błędy zgłasza jako [BladTrasy].
+  /// GeoJSON trasy z BRoutera dla punktów (lon, lat), profilu [profil] ([profilPieszy],
+  /// [profilRowerowy]) i jego parametrów; [omijaj]: miejsca, które trasa ma obchodzić.
+  /// Błędy zgłasza jako [BladTrasy].
   Future<String> geojson(
     List<(double, double)> punkty,
     Map<String, String> parametry, {
     List<Omijanie> omijaj = const [],
+    String profil = profilPieszy,
   });
 
   /// [punkty]: (lon, lat) w kolejności start, punkty pośrednie, cel.
   ///
   /// Z unikaniem stromych liczy też tryby bardziej przywiązane do szlaków i zwraca
   /// najkrótszą trasę (patrz [trybyDoPorownania]). Błąd w dodatkowym trybie nie psuje wyniku.
+  ///
+  /// [szlakiRowerowe]: opcja „Szlaki rowerowe” (tylko dla trybu Rowerem, [parametryTrasy]).
   Future<Trasa> oblicz(
     List<(double, double)> punkty, {
     TrybTrasy tryb = TrybTrasy.szlakami,
     bool unikajStromych = false,
+    bool szlakiRowerowe = true,
   }) async {
     final tryby = trybyDoPorownania(tryb, unikajStromych: unikajStromych);
-    var najlepsza = await _jedna(punkty, tryby.first, unikajStromych);
+    var najlepsza = await _jedna(punkty, tryby.first, unikajStromych, szlakiRowerowe);
     for (final t in tryby.skip(1)) {
       try {
-        final inna = await _jedna(punkty, t, unikajStromych);
+        final inna = await _jedna(punkty, t, unikajStromych, szlakiRowerowe);
         if (inna.dlugosc < najlepsza.dlugosc) najlepsza = inna;
       } on BladTrasy {
         // zostaje wynik wybranego trybu
@@ -61,9 +67,10 @@ abstract class Trasownik {
   /// Jedna trasa przez wszystkie punkty. Gdy zanim dojdzie do punktu „przez”, mija któryś
   /// z dalszych punktów (np. cel: tam i z powrotem do punktu za celem), odcinki liczy osobno
   /// i każe im omijać dalsze punkty – trasa idzie wtedy po kolei, choćby leśnymi drogami.
-  Future<Trasa> _jedna(List<(double, double)> punkty, TrybTrasy tryb, bool unikajStromych) async {
-    final parametry = parametryTrasy(tryb, unikajStromych: unikajStromych);
-    final trasa = Trasa.zGeojsonBRoutera(await geojson(punkty, parametry));
+  Future<Trasa> _jedna(List<(double, double)> punkty, TrybTrasy tryb, bool unikajStromych, bool szlakiRowerowe) async {
+    final parametry = parametryTrasy(tryb, unikajStromych: unikajStromych, szlakiRowerowe: szlakiRowerowe);
+    final profil = tryb.profil, rowerem = tryb == TrybTrasy.rowerem;
+    final trasa = Trasa.zGeojsonBRoutera(await geojson(punkty, parametry, profil: profil), rowerem: rowerem);
     final omijaj = omijanieNaOdcinkach(punkty, trasa);
     if (omijaj == null) return trasa;
     try {
@@ -73,14 +80,14 @@ abstract class Trasownik {
         String? wynik;
         if (omijaj[k].isNotEmpty) {
           try {
-            wynik = await geojson(odcinek, parametry, omijaj: omijaj[k]);
+            wynik = await geojson(odcinek, parametry, omijaj: omijaj[k], profil: profil);
           } on BladTrasy {
             // bez obejścia: ten odcinek jak dotąd
           }
         }
-        czesci.add(wynik ?? await geojson(odcinek, parametry));
+        czesci.add(wynik ?? await geojson(odcinek, parametry, profil: profil));
       }
-      return Trasa.zGeojsonBRoutera(polaczGeojsonyBRoutera(czesci));
+      return Trasa.zGeojsonBRoutera(polaczGeojsonyBRoutera(czesci), rowerem: rowerem);
     } on BladTrasy {
       return trasa;
     }
@@ -208,12 +215,13 @@ class BRouter extends Trasownik {
     List<(double, double)> punkty,
     Map<String, String> parametry, {
     List<Omijanie> omijaj = const [],
+    String profil = profilPieszy,
   }) async {
     try {
       final wynik = await _kanal.invokeMethod<String>('oblicz', {
         'nogos': nogosBRoutera(omijaj),
         'segmenty': magazyn.segmenty,
-        'profil': magazyn.profilPieszy,
+        'profil': magazyn.plikProfilu(profil),
         'punkty': [
           for (final (lon, lat) in punkty) [lon, lat],
         ],
@@ -227,8 +235,8 @@ class BRouter extends Trasownik {
   }
 }
 
-/// Trasy w przeglądarce: publiczny serwer brouter.de z tym samym profilem
-/// (`hiking-mountain`, identyczny z kopią w assets/brouter) i tymi samymi parametrami.
+/// Trasy w przeglądarce: publiczny serwer brouter.de z tymi samymi profilami
+/// (`hiking-mountain`, `trekking`; kopie w assets/brouter) i tymi samymi parametrami.
 /// Wymaga internetu; serwer zezwala na zapytania z innych stron (CORS).
 class BRouterOnline extends Trasownik {
   BRouterOnline({http.Client? klient}) : _klient = klient ?? http.Client();
@@ -240,11 +248,12 @@ class BRouterOnline extends Trasownik {
     List<(double, double)> punkty,
     Map<String, String> parametry, {
     List<Omijanie> omijaj = const [],
+    String profil = profilPieszy,
   }) async {
     final http.Response odp;
     try {
       odp = await _klient
-          .get(adresBRouteraOnline(punkty, parametry, omijaj: omijaj))
+          .get(adresBRouteraOnline(punkty, parametry, omijaj: omijaj, profil: profil))
           .timeout(const Duration(seconds: 60));
     } on Object {
       throw BladTrasy(bladBrakSerwera);
@@ -269,16 +278,17 @@ class TrasownikMieszany extends Trasownik {
     List<(double, double)> punkty,
     Map<String, String> parametry, {
     List<Omijanie> omijaj = const [],
+    String profil = profilPieszy,
   }) async {
     if (maDane(punkty)) {
       try {
-        return await offline.geojson(punkty, parametry, omijaj: omijaj);
+        return await offline.geojson(punkty, parametry, omijaj: omijaj, profil: profil);
       } on BladTrasy catch (e) {
         if (e.komunikat != bladPozaDanymi) rethrow;
       }
     }
     try {
-      return await online.geojson(punkty, parametry, omijaj: omijaj);
+      return await online.geojson(punkty, parametry, omijaj: omijaj, profil: profil);
     } on BladTrasy catch (e) {
       if (e.komunikat != bladBrakSerwera) rethrow;
       throw BladTrasy('Tu nie ma pobranych danych tras, a bez internetu trasy nie policzę. '
@@ -295,12 +305,13 @@ Uri adresBRouteraOnline(
   List<(double, double)> punkty,
   Map<String, String> parametry, {
   List<Omijanie> omijaj = const [],
+  String profil = profilPieszy,
 }) {
   final lonlaty = punkty.map((p) => '${p.$1},${p.$2}').join('|');
   final param = [
     'lonlats=$lonlaty',
     if (omijaj.isNotEmpty) 'nogos=${nogosBRoutera(omijaj)}',
-    'profile=hiking-mountain',
+    'profile=$profil',
     'alternativeidx=0',
     'format=geojson',
     for (final e in parametry.entries) 'profile:${e.key}=${e.value}',
@@ -315,10 +326,11 @@ String opisBleduBRoutera(String komunikat) {
     return bladPozaDanymi;
   }
   if (k.contains('no track found') || k.contains('nie znaleziono')) {
-    return 'Nie da się dojść między tymi punktami po ścieżkach z mapy.';
+    return 'Nie da się przejść ani przejechać między tymi punktami po drogach i ścieżkach z mapy.';
   }
   if (k.contains('timeout') || k.contains('operation killed')) {
     return 'Liczenie trasy trwało za długo. Spróbuj z punktem pośrednim.';
   }
+  if (k.trim().isEmpty) return 'Serwer tras nie policzył trasy (błąd bez opisu). Spróbuj ponownie.';
   return 'Nie udało się wyznaczyć trasy: $komunikat';
 }
