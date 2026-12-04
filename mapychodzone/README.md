@@ -3,7 +3,12 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.28** (3.12.2026): Moje miejsca (parking, nocleg, źródło…): „Zapisz miejsce” w menu mapy,
+Stan: **0.0.29** (4.12.2026): szczegółowy widok wsi i miast przy dużym powiększeniu (jak na Mapy.com):
+własne ikony w sprite'cie mapy (`tool/ikony_mapy.py`, oryginał Protomaps w `tool/sprite-protomaps`):
+kościół, cmentarz, kapliczka, krzyż przydrożny, nocleg, apteka i wzór krzyżyków na cmentarze. Używa ich
+styl z wydania danych (warstwy `pois_miejscowe`, `cmentarze_wzor`; do tego beżowa zabudowa, budynki
+z obrysem, numery domów od z17, przystanki od z16). Dane bez zmian: budynki i adresy już są w paczkach.
+0.0.28 (3.12.2026): Moje miejsca (parking, nocleg, źródło…): „Zapisz miejsce” w menu mapy,
 znaczki na mapie, lista w menu, pierwsze w wyszukiwarce; zapis lokalny, po zalogowaniu scalanie
 z Firestore `miejsca/{id}`. Wczytywanie trasy z pliku GPX (menu „Wczytaj GPX” i „Otwórz za pomocą”
 z innych aplikacji; ślad bez przeliczania BRouterem, punkty wpt przy trasie jako przystanki).
