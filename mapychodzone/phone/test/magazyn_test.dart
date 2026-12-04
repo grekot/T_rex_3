@@ -104,6 +104,16 @@ void main() {
     expect(m.regionCzesciowo(gorce), isTrue);
   });
 
+  test('do aktualizacji po starcie: tylko pobrane regiony z nowszymi plikami (niepobrane nie)', () {
+    expect(m.regionyDoAktualizacji(k), isEmpty);
+    pobierz(gorce);
+    expect(m.regionyDoAktualizacji(k), isEmpty);
+    // na serwerze nowsza mapa Gorców (inny rozmiar); Tatr nie ma na telefonie
+    final nowy = _katalogJson();
+    ((nowy['regiony'] as List)[0] as Map)['mapa'] = {'plik': 'gorce.pmtiles', 'rozmiar': 5, 'sha256': 'y'};
+    expect(m.regionyDoAktualizacji(Katalog.zJson(nowy)).map((r) => r.id), ['gorce']);
+  });
+
   test('mapa online bez logowania: BrakLogowania (jak brak sieci) i brak katalogu z serwera', () async {
     final bez = Magazyn(Directory.systemTemp.path, token: () async => null);
     await expectLater(bez.zakresZSieci('tlo.pmtiles', 0, 127), throwsA(isA<BrakLogowania>()));

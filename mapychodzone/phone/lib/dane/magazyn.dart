@@ -353,6 +353,12 @@ class Magazyn implements ZrodloDanych {
           if (regionGotowy(k, r)) r,
       ];
 
+  /// Regiony pobrane na telefon, dla których katalog [k] (z serwera) ma nowsze pliki.
+  List<RegionPaczki> regionyDoAktualizacji(Katalog k) => [
+        for (final r in k.regiony)
+          if (regionCzesciowo(r) && !regionGotowy(k, r)) r,
+      ];
+
   String? get aktywnyRegion {
     final f = File(plikAktywnego);
     return f.existsSync() ? f.readAsStringSync().trim() : null;

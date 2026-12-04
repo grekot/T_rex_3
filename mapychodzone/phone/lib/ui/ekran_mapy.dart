@@ -73,10 +73,21 @@ const _pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features':
 /// opcjonalnie omijając strome podejścia.
 /// Po zalogowaniu trasę można zapisać na koncie i otworzyć w telefonie albo w przeglądarce („Moje trasy”).
 class EkranMapy extends StatefulWidget {
-  const EkranMapy({super.key, required this.dane, required this.katalog, this.naStart, this.otworz, this.pokaz});
+  const EkranMapy({
+    super.key,
+    required this.dane,
+    required this.katalog,
+    this.naStart,
+    this.otworz,
+    this.pokaz,
+    this.doAktualizacji = const [],
+  });
 
   final ZrodloDanych dane;
   final Katalog katalog;
+
+  /// Pobrane regiony z nowszą wersją na serwerze: po otwarciu mapy komunikat z „Zaktualizuj”.
+  final List<RegionPaczki> doAktualizacji;
 
   /// Region, na którym mapa ma się otworzyć (np. po pobraniu); bez niego – ostatni widok.
   /// Mapa nie jest przywiązana do regionu: pokazuje wszystkie, pobrane i z serwera.
@@ -250,6 +261,29 @@ class _EkranMapyState extends State<EkranMapy> {
     if (Rejestrator.dostepny) _wznowNagrywanie();
     // plik GPX otwarty z innej aplikacji („Otwórz za pomocą”, „Udostępnij”)
     sluchajOtwartychPlikow(_wczytajGpx, (e) => _komunikat('Nie udało się otworzyć pliku: $e'));
+    if (widget.doAktualizacji.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _pokazAktualizacje());
+  }
+
+  /// Komunikat po starcie: pobrany region ma nowszą wersję na serwerze (np. poprawione punkty).
+  void _pokazAktualizacje() {
+    if (!mounted) return;
+    final nazwy = widget.doAktualizacji.map((r) => r.nazwa).join(', ');
+    final tekst = widget.doAktualizacji.length == 1
+        ? 'Jest nowsza wersja regionu $nazwy.'
+        : 'Są nowsze wersje regionów: $nazwy.';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tekst),
+        duration: const Duration(seconds: 12),
+        action: SnackBarAction(label: 'Zaktualizuj', onPressed: _otworzRegiony),
+      ),
+    );
+  }
+
+  void _otworzRegiony() {
+    if (widget.dane case final Magazyn magazyn) {
+      Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => EkranRegionow(magazyn: magazyn)));
+    }
   }
 
   Future<void> _wczytajStyl() async {
@@ -2335,16 +2369,18 @@ class _EkranMapyState extends State<EkranMapy> {
                   _wczytajGpx();
                 },
               ),
-              if (widget.dane case final Magazyn magazyn)
+              if (widget.dane is Magazyn)
                 ListTile(
                   leading: const Icon(Icons.download),
                   title: const Text('Regiony map'),
-                  subtitle: const Text('Pobieranie, aktualizacja i usuwanie'),
+                  subtitle: Text(
+                    widget.doAktualizacji.isEmpty
+                        ? 'Pobieranie, aktualizacja i usuwanie'
+                        : 'Do aktualizacji: ${widget.doAktualizacji.map((r) => r.nazwa).join(', ')}',
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
-                    Navigator.of(
-                      context,
-                    ).pushReplacement(MaterialPageRoute<void>(builder: (_) => EkranRegionow(magazyn: magazyn)));
+                    _otworzRegiony();
                   },
                 ),
               if (Rejestrator.dostepny) ...[

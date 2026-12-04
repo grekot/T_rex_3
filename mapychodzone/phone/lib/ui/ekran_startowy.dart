@@ -67,7 +67,12 @@ class _EkranStartowyState extends State<EkranStartowy> {
           katalog.aktualny &&
           (online != null || magazyn.gotoweRegiony(katalog).isNotEmpty);
       final Widget cel = mapaDziala
-          ? EkranMapy(dane: magazyn, katalog: katalog)
+          ? EkranMapy(
+              dane: magazyn,
+              katalog: katalog,
+              // bez internetu nie wiemy, czy na serwerze jest coś nowszego
+              doAktualizacji: online == null ? const [] : magazyn.regionyDoAktualizacji(online),
+            )
           : EkranRegionow(magazyn: magazyn, aktualizacja: lokalny != null && !lokalny.aktualny);
       Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => cel));
     } on Object catch (e) {
