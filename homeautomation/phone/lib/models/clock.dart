@@ -215,6 +215,8 @@ const clockSalonThemes = <String, ClockSalonTheme>{
   'advent': (label: 'Adwent', wall: 0xFF241B1D, wall2: 0xFF1E372C, accent: 0xFFE8C375),
   'nicholas': (label: 'Mikołajkowy', wall: 0xFF281B1E, wall2: 0xFF462529, accent: 0xFFFFC9B8),
   'xmas': (label: 'Boże Narodzenie', wall: 0xFF4A0709, wall2: 0xFF0C2A18, accent: 0xFFFFD27A),
+  // Noworoczny (fw 0.9.5, 31 XII i 1 I według pory roku): granat w śliwkę, szampańskie złoto
+  'newYear': (label: 'Noworoczny', wall: 0xFF09142B, wall2: 0xFF200D22, accent: 0xFFF3D79A),
   // Zima: trzy podkłady według pogody za oknem (słoneczna, mroźna, śnieżna) - miniatura w kolorach mroźnej
   'winter': (label: 'Zima', wall: 0xFF0E1B26, wall2: 0xFF17425A, accent: 0xFFB4D4EC),
 };

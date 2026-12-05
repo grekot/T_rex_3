@@ -581,7 +581,7 @@ void main() {
       ..theme = {
         'name': 'window',
         'seasonal': true,
-        'list': ['window', 'advent', 'nicholas', 'xmas', 'winter'],
+        'list': ['window', 'advent', 'nicholas', 'xmas', 'newYear', 'winter'],
       };
     final (hub, conns, _) = await _home(clock: fake);
     final c = hub.controller('zegar-ab12cd')!;
@@ -594,6 +594,7 @@ void main() {
       ('advent', 'Adwent'),
       ('nicholas', 'Mikołajkowy'),
       ('xmas', 'Boże Narodzenie'),
+      ('newYear', 'Noworoczny'),
       ('winter', 'Zima'),
     ]) {
       await tester.ensureVisible(find.byKey(Key('clockTheme-$k')));
@@ -612,18 +613,19 @@ void main() {
     await tester.tap(find.byKey(const Key('clockTheme-advent')));
     await tester.pumpAndSettle();
     expect(conn.sent.last['theme'], {'name': 'advent', 'seasonal': false});
-    expect(fake.theme!['list'], ['window', 'advent', 'nicholas', 'xmas', 'winter']);
+    expect(fake.theme!['list'], ['window', 'advent', 'nicholas', 'xmas', 'newYear', 'winter']);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('clockSeasonal')));
     await tester.pumpAndSettle();
     expect(conn.sent.last['theme'], {'name': 'advent', 'seasonal': true});
     // ekran „Na zewnątrz” w każdym motywie z listy; nazwa motywu nieznanego aplikacji
-    expect(clockThemeList(fake.configJson()), ['window', 'advent', 'nicholas', 'xmas', 'winter']);
+    expect(clockThemeList(fake.configJson()), ['window', 'advent', 'nicholas', 'xmas', 'newYear', 'winter']);
     expect(clockThemeList(FakeClock().configJson()), isNull);
     expect(clockHasOutdoor(fake.configJson()), true);
     expect(clockSalonTheme('nicholas').label, 'Mikołajkowy');
     expect(clockSalonTheme('winter').label, 'Zima');
+    expect(clockSalonTheme('newYear').label, 'Noworoczny');
     expect(clockSalonTheme('spring').label, 'Wiosna');
     expect(clockSalonTheme('nowy').label, 'nowy');
     expect(find.byKey(const Key('clockPeekMin')), findsNothing); // zegar bez theme.peekMin (przed 0.9.1)
