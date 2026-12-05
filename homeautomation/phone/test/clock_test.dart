@@ -650,6 +650,59 @@ void main() {
     await tester.tap(find.text('wyłączona').last);
     await tester.pumpAndSettle();
     expect(conn.sent.last['theme'], {'name': 'window', 'seasonal': true, 'peekMin': 0});
+    expect(find.byKey(const Key('clockPeekSec')), findsNothing); // fw 0.9.1: tylko peekMin
+    hub.dispose();
+  });
+
+  testWidgets('zegar salonowy 0.9.2: theme.peekSec i theme.peekEndS', (tester) async {
+    final fake = FakeClock(withRadio: false)
+      ..theme = {
+        'name': 'window',
+        'seasonal': true,
+        'peekSec': 0,
+        'peekEndS': 2,
+        'list': ['window', 'advent', 'nicholas', 'xmas', 'winter'],
+      };
+    final (hub, conns, _) = await _home(clock: fake);
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockThemePage(controller: c, loadIndex: () async => [])));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('clockPeekMin')), findsNothing);
+    expect(find.text('brak'), findsOneWidget);
+    expect(find.text('2 s przed'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('clockPeekSec')));
+    await tester.pumpAndSettle();
+    expect(find.text('30 s'), findsWidgets);
+    expect(find.text('5 min'), findsWidgets);
+    await tester.tap(find.text('1 min 30 s').last);
+    await tester.pumpAndSettle();
+    expect(conn.sent.last['theme'], {'name': 'window', 'seasonal': true, 'peekSec': 90, 'peekEndS': 2});
+    hub.dispose();
+  });
+
+  testWidgets('zegar salonowy 0.9.2: theme.peekEndS - koniec przed zmianą ekranu', (tester) async {
+    final fake = FakeClock(withRadio: false)
+      ..theme = {
+        'name': 'window',
+        'seasonal': true,
+        'peekSec': 0,
+        'peekEndS': 2,
+        'list': ['window', 'advent', 'nicholas', 'xmas', 'winter'],
+      };
+    final (hub, conns, _) = await _home(clock: fake);
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockThemePage(controller: c, loadIndex: () async => [])));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('clockPeekEndS')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 s przed'), findsWidgets);
+    await tester.tap(find.text('4 s przed').last);
+    await tester.pumpAndSettle();
+    expect(conn.sent.last['theme'], {'name': 'window', 'seasonal': true, 'peekSec': 0, 'peekEndS': 4});
     hub.dispose();
   });
 

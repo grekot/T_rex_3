@@ -1162,6 +1162,14 @@ class _ClockThemePageState extends State<ClockThemePage> with _ClockConfig, _Clo
       ..remove('list'),
   });
 
+  /// Opis `theme.peekSec`: 0 = brak, pełne minuty jako „N min”, reszta „N min S s” albo „S s”.
+  static String _peekSecLabel(int s) {
+    if (s == 0) return 'brak';
+    final m = s ~/ 60, r = s % 60;
+    if (m == 0) return '$r s';
+    return r == 0 ? '$m min' : '$m min $r s';
+  }
+
   /// Zegar salonowy (Config `theme.list`): tylko jego motywy - warianty układu „okno”. Wybór miniatury to wybór
   /// ręczny, więc wyłącza „według pory roku”.
   List<Widget> _salonThemes(Json t, List<String> list) {
@@ -1193,6 +1201,38 @@ class _ClockThemePageState extends State<ClockThemePage> with _ClockConfig, _Clo
                 DropdownMenuItem(value: v, child: Text(v == 0 ? 'wyłączona' : '$v min')),
             ],
             onChanged: (v) => _setTheme({'peekMin': v}),
+          ),
+        ),
+      // Config `theme.peekSec` (zegar salonowy 0.9.2+): przy stojącym ekranie postać co N s, 0 = wcale
+      if (t['peekSec'] is int)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Postać w oknie co'),
+          subtitle: const Text('Gdy ekrany się nie zmieniają. Przy pokazie ekranów postać zagląda przy każdym ekranie głównym'),
+          trailing: DropdownButton<int>(
+            key: const Key('clockPeekSec'),
+            value: t['peekSec'] as int,
+            items: [
+              for (final v in {0, 30, 60, 90, 120, 180, 300, t['peekSec'] as int})
+                DropdownMenuItem(value: v, child: Text(_peekSecLabel(v))),
+            ],
+            onChanged: (v) => _setTheme({'peekSec': v}),
+          ),
+        ),
+      // Config `theme.peekEndS` (zegar salonowy 0.9.2+): postać chowa się N s przed zmianą ekranu
+      if (t['peekEndS'] is int)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Postać chowa się'),
+          subtitle: const Text('Koniec przed zmianą ekranu'),
+          trailing: DropdownButton<int>(
+            key: const Key('clockPeekEndS'),
+            value: t['peekEndS'] as int,
+            items: [
+              for (final v in {1, 2, 3, 4, 5, t['peekEndS'] as int})
+                DropdownMenuItem(value: v, child: Text('$v s przed')),
+            ],
+            onChanged: (v) => _setTheme({'peekEndS': v}),
           ),
         ),
       SectionHeader(seasonal ? 'Motyw (wybór wyłącza porę roku)' : 'Motyw'),
