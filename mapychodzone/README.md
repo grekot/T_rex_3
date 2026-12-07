@@ -3,7 +3,14 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.30** (4.12.2026): karta parkingu po dotknięciu znaczka P (opłata, liczba miejsc, nawierzchnia,
+Stan: **0.0.31** (7.12.2026): szlaki rowerowe (relacje OSM `route=bicycle` i `route=mtb`; warstwa
+`rowery` w kafelkach szlaków regionów od poprawki wydania danych 7.12.2026) jako różowy pas pod pieszymi
+(MTB przerywany) z numerami, włączane przełącznikiem „Szlaki rowerowe” w menu (domyślnie wyłączone,
+zapamiętywane). Tryb trasy „Rowerem”: profil BRoutera `trekking` (telefon offline, strona brouter.de),
+ze szlakami rowerowymi albo bez nich (ikona roweru w panelu), czas 15 km/h + 1 h na 500 m podjazdów,
+bez punktów GOT. Po starcie komunikat, gdy pobrany region ma nowszą wersję na serwerze („Zaktualizuj”
+otwiera Regiony map; w menu „Do aktualizacji: …”).
+0.0.30 (4.12.2026): karta parkingu po dotknięciu znaczka P (opłata, liczba miejsc, nawierzchnia,
 godziny i najdłuższy postój z OSM przez Overpass, od razu to, co wiedzą dane regionu; „Dojazd (Google Maps)”
 i „Dodaj do trasy”). Parkingi bez nazwy wczytywane jako „Parking”. Telefon przy starcie sam pobiera
 zmienione punkty i przeszkody pobranych regionów (poprawka wydania danych, np. parkingi 2.12.2026),
