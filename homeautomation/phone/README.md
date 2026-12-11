@@ -325,6 +325,14 @@ Ikona zegarka na pasku pulpitu (tylko z kontem). Osobny od pulpitów telefonu, d
 Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran huba**:
 - stan (urządzenia dostępne, sceny, automatyki, łącze, chmura, ostatnie wykonanie); gdy hub nie zna czasu -
   „Z telefonu” (`POST /api/time`);
+- **Wymiana huba** (kontrakt „Kopia konfiguracji”; właściciel, w domu jest inny hub, ten hub w sieci domowej z `config`;
+  `hub_replace.dart`, `hub_replace_screen.dart`): wybór starego huba → kopia `homes/{h}/hubBackups/{stary}` (data,
+  firmware, urządzenia - tylko id, nazwa, rodzaj, bez tokenów i haseł; ponad 64 kB - blokada) →
+  `POST nowy/api/backup/restore` (wynik: urządzenia, ustawienia, pominięte z powodem) → `deviceIndex/{id}/via` wszystkich
+  urządzeń starego huba (także spoza kopii) na nowy, odwołania do starego id w pulpitach (wspólnych i moich), automatykach
+  i scenach (nowy `updatedAt`), pilotach / zegarkach (`hub`), wyjątki dostępu domowników, `via` w telefonie, strony
+  i czujniki zegarów (Set, gdy dostępne) → „Wyłącz stary hub” (urządzenia wrócą w ciągu ok. 5 min) i po potwierdzeniu
+  usunięcie starego huba z domu (opcjonalnie z kopią). Zegarki i piloty Bluetooth trzeba sparować z nowym hubem;
 - **Urządzenia huba** (w domu): `GET /api/devices` (dostępność, błąd, „w chmurze” / „tylko w domu”), przełącznik
   (`POST /api/devices/{id}/set`, `202 pending` = urządzenie odpowie za chwilę), „Do chmury” (właściciel wpisuje
   `deviceIndex/{id}` z `via`; to samo na ekranie urządzenia za hubem - sekcja „Chmura”: „W chmurze przez <hub>” /

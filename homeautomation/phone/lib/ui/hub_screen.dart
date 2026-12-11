@@ -29,6 +29,7 @@ import 'dashboard_tiles.dart' show weatherLabel;
 import 'device_admin_section.dart';
 import 'format.dart';
 import 'hub_ble_screen.dart';
+import 'hub_replace_screen.dart';
 import 'hub_warnings_screen.dart';
 import 'weather_compare_screen.dart';
 import 'widget_editor.dart';
@@ -324,6 +325,22 @@ class _HubScreenState extends State<HubScreen> {
             subtitle: Text('Dzień wcześniej o ${cfg?['calendarNotifyAt'] ?? '19:00'} (wywóz śmieci, urodziny, daty)'),
             enabled: c.canConfig,
             onTap: () => _calendarNotifyAt(cfg?['calendarNotifyAt']),
+          ),
+        // Wymiana huba (kontrakt „Kopia konfiguracji”): ten hub przejmuje urządzenia innego huba z jego kopii w chmurze.
+        if (canReplaceHub(widget.hub, c.device.id))
+          ListTile(
+            key: const Key('hubReplace'),
+            leading: const Icon(Icons.swap_horiz),
+            title: const Text('Wymiana huba'),
+            subtitle: Text(
+              local && c.canConfig
+                  ? 'Przejmij urządzenia starego huba z jego kopii w chmurze'
+                  : 'W sieci domowej, z pełnym dostępem do tego huba',
+            ),
+            enabled: local && c.canConfig,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<bool>(builder: (_) => HubReplaceScreen(newHub: c, hub: widget.hub)),
+            ),
           ),
         DeviceAdminSection(
           controller: c,
