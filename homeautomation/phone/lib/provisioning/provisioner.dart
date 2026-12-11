@@ -20,6 +20,7 @@ class HaPairResult {
     required this.token,
     required this.api,
     this.access = 'config',
+    this.network,
   });
 
   final String id;
@@ -29,6 +30,11 @@ class HaPairResult {
 
   /// Poziom tokenu - telefon, który konfiguruje urządzenie, ma `config` (pkt 9.2).
   final String access;
+
+  /// `"ethernet"` - hub z kablem (pkt 9.5): Bluetooth tylko do sparowania, bez sieci WiFi; null - zwykle WiFi.
+  final String? network;
+
+  bool get ethernet => network == 'ethernet';
 
   factory HaPairResult.fromJson(Map<String, dynamic> j) {
     final id = j['id'], token = j['token'];
@@ -41,6 +47,7 @@ class HaPairResult {
       token: token,
       api: j['api'] is num ? (j['api'] as num).toInt() : 2,
       access: j['access'] is String ? j['access'] as String : 'config',
+      network: j['network'] is String ? j['network'] as String : null,
     );
   }
 }

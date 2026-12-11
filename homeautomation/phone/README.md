@@ -484,6 +484,8 @@ Urządzenie w trybie konfiguracji (pierwsze uruchomienie, reset fabryczny albo p
    odpytywanie stanu aż `connected` (z adresem IP) albo `auth_error` / `ap_not_found`.
    Pusta lista sieci - drugi skan sam po 1 s, potem przycisk „Szukaj sieci ponownie”.
 5. Urządzenie wyłącza Bluetooth. Aplikacja znajduje je przez mDNS (albo pod IP ze stanu) i zapisuje adres.
+   Hub z kablem (pkt 9.5, `ha-pair` z `"network":"ethernet"`): bez kroków 4 (skan i wybór WiFi) - zaraz po
+   `ha-pair` szukanie przez mDNS po id; hub wyłącza Bluetooth ok. 3 s po `ha-pair`.
    Gdy po `apply` łącze Bluetooth zerwie się przed odczytem stanu (urządzenie kończy konfigurację - np. zegar
    salonowy; `FlutterBluePlusException` „Device is disconnected”), to nie błąd: szukanie przez mDNS po id
    z `ha-pair`; błąd („rozłączyło Bluetooth, zanim potwierdziło…”, powrót do szukania) tylko bez urządzenia w sieci.

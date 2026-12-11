@@ -183,6 +183,15 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
       await services.store.saveDevice(device);
       _device = device;
 
+      // Hub z kablem (pkt 9.5, `"network":"ethernet"`): Bluetooth tylko do sparowania - hub wyłącza go ~3 s po
+      // `ha-pair`. Bez wyboru sieci WiFi: od razu szukanie w sieci domowej przez mDNS po id.
+      if (pair.ethernet) {
+        await _transport?.close();
+        _transport = null;
+        await _find(null);
+        return;
+      }
+
       _canScan = widget.softAp || services.provisioning.canScan(transport);
       if (_canScan) {
         setState(() => _progress = 'Urządzenie szuka sieci WiFi…');

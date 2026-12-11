@@ -321,6 +321,48 @@ void main() {
     expect(await store.token('zegar-3cf5fc'), 'a1b2c3', reason: 'token z ha-pair, nie parowanie kodem');
   });
 
+  testWidgets('hub z Ethernetem (ha-pair „network”: „ethernet”): bez kroku WiFi, od razu szukanie w sieci', (
+    tester,
+  ) async {
+    final device = FakeProvDevice(
+      pop: 'ab12cd34',
+      id: 'hub-885188',
+      type: 'hub',
+      pairResponse: {
+        'id': 'hub-885188',
+        'type': 'hub',
+        'token': 'tok-hub',
+        'api': 2,
+        'access': 'config',
+        'network': 'ethernet',
+      },
+    );
+    final store = MemoryDeviceStore();
+    await tester.pumpWidget(
+      _app(
+        store: store,
+        ble: _FakeBle(device),
+        discovery: _Found([
+          DiscoveredDevice(id: 'hub-885188', endpoint: const LocalEndpoint('192.168.1.131'), type: DeviceType.hub),
+        ]),
+        home: const BleSetupScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ble-hub-885188')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('pop')), 'ab12cd34');
+    await tester.tap(find.byKey(const Key('popNext')));
+    await _pumpUntil(tester, find.byKey(const Key('bleDone')));
+    expect(find.byKey(const Key('wifiJoin')), findsNothing);
+    expect(device.log, isNot(contains('prov-scan')), reason: 'hub z kablem nie szuka sieci WiFi');
+    expect(device.log, isNot(contains('prov-config')));
+    expect(find.byKey(const Key('bleError')), findsNothing);
+    final saved = (await store.devices()).single;
+    expect((saved.id, saved.type, saved.lastEndpoint?.host), ('hub-885188', DeviceType.hub, '192.168.1.131'));
+    expect(await store.token('hub-885188'), 'tok-hub');
+  });
+
   testWidgets('Bluetooth zerwany po zapisaniu sieci, urządzenia nie ma w sieci: błąd i powrót do szukania', (
     tester,
   ) async {
