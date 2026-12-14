@@ -20,7 +20,9 @@ class FakeClock extends FakeDevice {
     bool withBubbles = true,
     bool withAlarms = true,
     bool withPhotos = true,
+    bool withBalance = false,
   }) : _name = name,
+       display = {'brightness': 80, 'auto': true, 'rotation': 0, if (withBalance) 'balance': 0},
        photoCfg = withPhotos ? {'caption': true, 'showS': 0, 'changeMin': 15} : null,
        alarms = withAlarms
            ? [
@@ -271,7 +273,9 @@ class FakeClock extends FakeDevice {
     'holdS': 0,
     'manual': <String>[], // od 2026-12-03: ekrany tylko przyciskami, poza pokazem
   };
-  Map<String, dynamic> display = {'brightness': 80, 'auto': true, 'rotation': 0};
+
+  /// `balance` (-30..30 %, >0 prawy ekran jaśniejszy) tylko w zegarze z dwoma ekranami (salonduo, `withBalance`).
+  Map<String, dynamic> display;
   Map<String, dynamic> night = {
     'mode': 'schedule',
     'window': '23:00-06:30',
@@ -895,6 +899,10 @@ class FakeClock extends FakeDevice {
         errors['display.brightness'] = 'range';
       } else if (d.containsKey('rotation') && d['rotation'] != 0 && d['rotation'] != 180) {
         errors['display.rotation'] = 'value';
+      } else if (d.containsKey('balance') && display.containsKey('balance') && d['balance'] is! int) {
+        errors['display.balance'] = 'type';
+      } else if (d.containsKey('balance') && display.containsKey('balance') && !_num(d['balance'], -30, 30)) {
+        errors['display.balance'] = 'range';
       } else {
         display = {...display, ...d.cast<String, dynamic>()};
       }

@@ -422,8 +422,10 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   `clock_buttons.dart`, model `models/clock.dart`): ekran urządzenia - pokój (temp., wilg., ciśn., komfort, „rozgrzewanie”,
   „awaria czujnika”), pogoda teraz, „Pokaż ekran” (`showScreen`), „Pokaż, który to”; ustawienia: **Ekrany** (włączanie,
   kolejność przeciąganiem, czas, ×1-×4 na głównym, przejście `cards|slide|cover|fade|none` z podglądem), **Jasność i noc**
-  (`lux|both` tylko z czujnikiem światła), **Pogoda i jednostki** (z huba; lokalizacja awaryjna „jak hub” / „z telefonu”),
-  **Czujnik** (surowa i po korekcie, `tempOffset`, `humOffset`, `comp`), **Zegar** (sekundy, `dateFormat` `long|short`),
+  (`lux|both` tylko z czujnikiem światła; zegar z dwoma ekranami z `display.balance` w Config - suwak „Korekta jasności
+  ekranów” -30..30 % co 5 %, >0 prawy jaśniejszy, <0 lewy, ogólna jasność bez zmian),
+  **Pogoda i jednostki** (z huba; lokalizacja awaryjna „jak hub” / „z telefonu”), **Czujnik** (surowa i po korekcie,
+  `tempOffset`, `humOffset`, `comp`), **Zegar** (sekundy, `dateFormat` `long|short`),
   **Strony z widżetami** (do 4, siatka 4×3, podgląd 320×240 w stylu C, tylko urządzenia znane hubowi zegara - `via` i
   `GET /api/devices` huba; „Z pulpitu telefonu…” - pulpit albo sekcja, sterowanie jako stan, sceny pominięte; przy
   zapisie `label`, `unit`, `decimals`, `labels`, `min`/`max` z `describe`, `room` → `items` + `members`, `thermostat` /

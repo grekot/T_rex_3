@@ -52,6 +52,7 @@ const fieldLabels = <String, String>{
   'radio.tone.presence': 'Korektor - środek',
   'radio.tone.treble': 'Korektor - góra',
   'screens.holdS': 'Po ręcznej zmianie ekranu',
+  'display.balance': 'Korekta jasności ekranów',
   'alarms': 'Budziki',
   'alarmStop': 'Wyłączenie budzika',
   'alarmSnooze': 'Drzemka',

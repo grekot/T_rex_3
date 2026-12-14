@@ -405,6 +405,9 @@ class _ClockTransitionPreviewState extends State<ClockTransitionPreview> {
 
 // ---------------------------------------------------------------- Jasność i noc
 
+/// Opis `display.balance` (zegar z dwoma ekranami): 0 „równo”, 15 „prawy +15 %”, -15 „lewy +15 %”.
+String clockBalanceLabel(int v) => v == 0 ? 'równo' : '${v > 0 ? 'prawy' : 'lewy'} +${v.abs()} %';
+
 class ClockDisplayPage extends StatefulWidget {
   const ClockDisplayPage({super.key, required this.controller});
 
@@ -418,7 +421,7 @@ class _ClockDisplayPageState extends State<ClockDisplayPage> with _ClockConfig {
   @override
   DeviceController<Object?, Object?> get c => widget.controller;
 
-  double? _bright, _nightBright;
+  double? _bright, _nightBright, _balance;
 
   Future<void> _window(String current, {required bool start}) async {
     final parts = current.split('-');
@@ -437,6 +440,7 @@ class _ClockDisplayPageState extends State<ClockDisplayPage> with _ClockConfig {
         builder: (context) {
           final d = obj('display');
           final b = _bright ?? ((d['brightness'] as num?)?.toDouble() ?? 80).clamp(5, 100).toDouble();
+          final bal = d['balance'] is int ? _balance ?? (d['balance'] as int).clamp(-30, 30).toDouble() : null;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -469,6 +473,37 @@ class _ClockDisplayPageState extends State<ClockDisplayPage> with _ClockConfig {
                 value: d['auto'] == true,
                 onChanged: (v) => setIn('display', {'auto': v}),
               ),
+              // Config `display.balance` (zegar z dwoma ekranami, salonduo): -30..30 %, >0 prawy jaśniejszy, <0 lewy
+              if (d['balance'] is int) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Korekta jasności ekranów'),
+                  subtitle: const Text('Przesuń w stronę ekranu, który ma świecić jaśniej'),
+                  trailing: Text(clockBalanceLabel(bal!.round())),
+                ),
+                Slider(
+                  key: const Key('clockBalance'),
+                  value: bal,
+                  min: -30,
+                  max: 30,
+                  divisions: 12,
+                  onChanged: (v) => setState(() => _balance = v),
+                  onChangeEnd: (v) async {
+                    await setIn('display', {'balance': v.round()});
+                    if (mounted) setState(() => _balance = null);
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('lewy', style: Theme.of(context).textTheme.bodySmall),
+                      Text('prawy', style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+              ],
               SwitchListTile(
                 key: const Key('clockRotation'),
                 contentPadding: EdgeInsets.zero,

@@ -684,6 +684,61 @@ void main() {
     hub.dispose();
   });
 
+  testWidgets('zegar z dwoma ekranami: korekta jasności display.balance (lewy / prawy jaśniejszy)', (tester) async {
+    // Zegar bez display.balance (zwykły salonowy, biurkowy) - suwaka nie ma
+    final (hub0, _, _) = await _home(clock: FakeClock(withRadio: false));
+    final c0 = hub0.controller('zegar-ab12cd')!;
+    await tester.runAsync(c0.connect);
+    await tester.pumpWidget(_app(ClockDisplayPage(controller: c0)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('clockBrightness')), findsOneWidget);
+    expect(find.byKey(const Key('clockBalance')), findsNothing);
+    expect(find.text('Korekta jasności ekranów'), findsNothing);
+    hub0.dispose();
+
+    // salonduo: suwak na 0 („równo”), w prawo - prawy jaśniejszy, w lewo - lewy; reszta display bez zmian
+    final fake = FakeClock(withRadio: false, withBalance: true);
+    final (hub, conns, _) = await _home(clock: fake);
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockDisplayPage(controller: c)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('clockBalance')), findsOneWidget);
+    expect(tester.widget<Slider>(find.byKey(const Key('clockBalance'))).value, 0);
+    expect(find.text('równo'), findsOneWidget);
+    await tester.drag(find.byKey(const Key('clockBalance')), const Offset(2000, 0));
+    await tester.pumpAndSettle();
+    expect(conn.sent.last, {
+      'display': {'brightness': 80, 'auto': true, 'rotation': 0, 'balance': 30},
+    });
+    expect(fake.display['balance'], 30);
+    expect(find.text('prawy +30 %'), findsOneWidget);
+    await tester.drag(find.byKey(const Key('clockBalance')), const Offset(-2000, 0));
+    await tester.pumpAndSettle();
+    expect((conn.sent.last['display'] as Map)['balance'], -30);
+    expect(find.text('lewy +30 %'), findsOneWidget);
+    expect(tester.widget<Slider>(find.byKey(const Key('clockBalance'))).divisions, 12); // krok 5 %
+    expect(clockBalanceLabel(0), 'równo');
+    expect(clockBalanceLabel(15), 'prawy +15 %');
+    expect(clockBalanceLabel(-15), 'lewy +15 %');
+    // Błędy z zegara
+    expect(
+      fake.applySet({
+        'display': {'balance': 31},
+      }),
+      {'display.balance': 'range'},
+    );
+    expect(
+      fake.applySet({
+        'display': {'balance': 1.5},
+      }),
+      {'display.balance': 'type'},
+    );
+    expect(describeErrors({'display.balance': 'range'}), 'Korekta jasności ekranów: poza zakresem');
+    hub.dispose();
+  });
+
   testWidgets('zegar salonowy 0.9.2: theme.peekEndS - koniec przed zmianą ekranu', (tester) async {
     final fake = FakeClock(withRadio: false)
       ..theme = {
