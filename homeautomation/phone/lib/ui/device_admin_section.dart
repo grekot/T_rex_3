@@ -4,6 +4,7 @@ import '../controllers/device_controller.dart';
 import '../data/cloud_access.dart';
 import '../data/cloud_connection.dart' show cloudDevicePath;
 import '../data/cloud_store.dart' show toJsonObject;
+import '../data/device_hub_lookup.dart';
 import '../data/device_store.dart';
 import '../data/errors.dart';
 import '../data/local_api.dart';
@@ -52,10 +53,24 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
   /// Urządzenie z wyborem punktu sieci mesh (`GET /api/wifi` odpowiada, pkt 9.6) - lokalnie, poziom `config`.
   bool _wifiAp = false;
 
-  /// Za hubem: czy `deviceIndex/{id}/via` wskazuje ten hub (hub prowadzi lustro w chmurze); null = jeszcze nie wiadomo.
+  /// Za hubem: czy `deviceIndex/{id}/via` wskazuje hub, który jest w domu (hub prowadzi lustro w chmurze); null =
+  /// jeszcze nie wiadomo.
   bool? _viaLinked;
   String? _hubName;
   bool _viaLoading = false;
+
+  /// Hub z `deviceIndex/{id}/via` (gdy jest w domu), inaczej zapamiętany w telefonie.
+  String? _viaHub;
+
+  /// Hub zapamiętany w telefonie nie jest już w domu (np. po wymianie huba).
+  bool _viaGone = false;
+
+  /// „Nazwa (id)” - stary i nowy hub mogą mieć tę samą nazwę.
+  String get _hubLabel {
+    final id = _viaHub ?? _via ?? '';
+    final name = _hubName;
+    return name == null || name == id ? id : '$name ($id)';
+  }
 
   /// Hub, przez który urządzenie jest dostępne (pkt 11); null = własne połączenie.
   String? get _via => c.device.via;
@@ -87,31 +102,72 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
     final services = Services.of(context);
     final cloud = services.cloud, via = _via!;
     _viaLoading = true;
-    final hubName = (await services.store.devices().catchError(
-      (_) => const <PairedDevice>[],
-    )).where((d) => d.id == via).firstOrNull?.name;
-    var linked = false;
+    final paired = await services.store.devices().catchError((_) => const <PairedDevice>[]);
+    var linked = false, gone = false;
+    String? hub = via;
+    var hubs = const <String, String>{};
     final h = cloud.homeId;
     if (cloud.available && h != null) {
-      linked = await cloud.store.read('homes/$h/deviceIndex/${c.device.id}/via').catchError((_) => null) == via;
+      hubs = await homeHubs(cloud.store, h).catchError((_) => const <String, String>{});
+      final indexVia = await cloud.store.read('homes/$h/deviceIndex/${c.device.id}/via').catchError((_) => null);
+      // W chmurze przez hub, który jest w domu - także gdy telefon pamięta inny (stary) hub.
+      linked = indexVia is String && (hubs.isEmpty || hubs.containsKey(indexVia));
+      if (linked) hub = indexVia;
+      gone = hubs.isNotEmpty && !hubs.containsKey(via);
     }
     if (!mounted) return;
     setState(() {
-      _hubName = hubName;
+      _viaHub = hub;
+      _hubName = hubs[hub] ?? paired.where((d) => d.id == hub).firstOrNull?.name;
       _viaLinked = linked;
+      _viaGone = gone;
       _viaLoading = false;
     });
   }
 
   /// Jak „Do chmury” na ekranie huba: właściciel wpisuje `deviceIndex/{id}` z `via`, hub zakłada lustro (do 5 min).
   /// Sam zapis w bazie - działa też spoza domu.
+  /// Hub bierze się z huba, który naprawdę ma urządzenie (`GET /api/devices` w sieci domowej), nie z `via`
+  /// w telefonie - po wymianie huba bywało to stary hub (nowy dostawał 401 przy lustrze).
   Future<void> _linkViaHub(CloudAccess cloud) async {
     final messenger = ScaffoldMessenger.of(context);
+    final store = Services.of(context).store;
     final d = c.device;
     try {
-      await writeDeviceIndex(cloud.store, cloud.homeId!, d.id, d.type, d.name, via: _via);
-      if (mounted) setState(() => _viaLinked = true);
-      messenger.showSnackBar(SnackBar(content: Text('Zapisano. Hub połączy „${d.name}” z chmurą w ciągu 5 minut.')));
+      final hub = await findDeviceHub(
+        cloud: cloud.store,
+        homeId: cloud.homeId!,
+        store: store,
+        deviceId: d.id,
+        remembered: _via,
+      );
+      if (hub == null) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Nie wiadomo, który hub ma to urządzenie. Spróbuj w sieci domowej albo dodaj je na ekranie huba.',
+            ),
+          ),
+        );
+        return;
+      }
+      await writeDeviceIndex(cloud.store, cloud.homeId!, d.id, d.type, d.name, via: hub);
+      // Telefon pamiętał inny hub - od teraz ten, który ma urządzenie.
+      if (hub != d.via) {
+        final local = (await store.devices()).where((x) => x.id == d.id).firstOrNull;
+        if (local != null) await store.saveDevice(local.copyWith(via: hub));
+      }
+      if (mounted) {
+        setState(() {
+          _viaLinked = true;
+          _viaHub = hub;
+          _viaGone = false;
+        });
+        await _loadVia();
+      }
+      messenger.showSnackBar(
+        SnackBar(content: Text('Zapisano. Hub $hub połączy „${d.name}” z chmurą w ciągu 5 minut.')),
+      );
     } on Object catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Nie zapisano: $e')));
     }
@@ -153,7 +209,7 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
   /// Sekcja „Chmura” urządzenia za hubem: stan lustra przez hub i „Do chmury”.
   List<Widget> _viaCloud(CloudAccess cloud) {
     final linked = _viaLinked;
-    final hub = _hubName ?? 'hub';
+    final hub = _hubLabel;
     final canLink = cloud.available && cloud.isHomeOwner && cloud.homeId != null;
     return [
       const SectionHeader('Chmura'),
@@ -407,7 +463,19 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
                 Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FirmwareScreen(controller: c))),
           ),
         ],
-        if (_via != null) ListTile(dense: true, title: const Text('Przez hub'), trailing: Text(_hubName ?? _via!)),
+        if (_via != null)
+          ListTile(
+            key: const Key('viaHub'),
+            dense: true,
+            title: const Text('Przez hub'),
+            subtitle: _viaGone && _viaLinked != true
+                ? Text(
+                    'Hub $_via nie jest już w domu - dodaj urządzenie w nowym hubie albo użyj „Do chmury”.',
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  )
+                : null,
+            trailing: Text(_hubLabel),
+          ),
         if (!_foreign) _diagTile(Services.of(context).cloud),
         ListTile(dense: true, title: const Text('Identyfikator'), trailing: Text(c.device.id)),
         ListTile(dense: true, title: const Text('Typ'), trailing: Text(c.device.type.label)),

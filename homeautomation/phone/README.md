@@ -328,15 +328,18 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
 - **Wymiana huba** (kontrakt „Kopia konfiguracji”; właściciel, w domu jest inny hub, ten hub w sieci domowej z `config`;
   `hub_replace.dart`, `hub_replace_screen.dart`): wybór starego huba → kopia `homes/{h}/hubBackups/{stary}` (data,
   firmware, urządzenia - tylko id, nazwa, rodzaj, bez tokenów i haseł; ponad 64 kB - blokada) →
-  `POST nowy/api/backup/restore` (wynik: urządzenia, ustawienia, pominięte z powodem) → `deviceIndex/{id}/via` wszystkich
-  urządzeń starego huba (także spoza kopii) na nowy, odwołania do starego id w pulpitach (wspólnych i moich), automatykach
+  `POST nowy/api/backup/restore` (wynik: urządzenia, ustawienia, pominięte z powodem) → `deviceIndex/{id}/via` na nowy:
+  `via` == stary, a także wszystko z kopii i z `GET /api/devices` nowego huba, co jest w `deviceIndex` (puste albo inne
+  `via` dawało nowemu hubowi 401 przy lustrze, 2026-12-11), odwołania do starego id w pulpitach (wspólnych i moich), automatykach
   i scenach (nowy `updatedAt`), pilotach / zegarkach (`hub`), wyjątki dostępu domowników, `via` w telefonie, strony
   i czujniki zegarów (Set, gdy dostępne) → „Wyłącz stary hub” (urządzenia wrócą w ciągu ok. 5 min) i po potwierdzeniu
   usunięcie starego huba z domu (opcjonalnie z kopią). Zegarki i piloty Bluetooth trzeba sparować z nowym hubem;
 - **Urządzenia huba** (w domu): `GET /api/devices` (dostępność, błąd, „w chmurze” / „tylko w domu”), przełącznik
   (`POST /api/devices/{id}/set`, `202 pending` = urządzenie odpowie za chwilę), „Do chmury” (właściciel wpisuje
   `deviceIndex/{id}` z `via`; to samo na ekranie urządzenia za hubem - sekcja „Chmura”: „W chmurze przez <hub>” /
-  „Tylko w domu” + „Do chmury”, także spoza domu; czujnik Bluetooth i urządzenia innych firm bez opcji węzła:
+  „Tylko w domu” + „Do chmury”, także spoza domu (hub = ten, który ma urządzenie na liście `GET /api/devices`, inaczej
+  jedyny hub domu, a zapamiętany w telefonie tylko, gdy jest jeszcze w domu - `findDeviceHub`; „Przez hub” z id
+  i ostrzeżeniem, gdy tego huba nie ma już w domu); czujnik Bluetooth i urządzenia innych firm bez opcji węzła:
   WiFi, ntfy, telefony, firmware), usuwanie (z wpisami w bazie); **Szukaj w sieci**: `GET /api/discover` co 1 s, aż
   `scanning: false`, dodanie z nazwą, hasłem (Shelly, Tasmota) i kanałem; Tuya - komunikat (faza 4); własny węzeł
   (`ownNode`) - wskazówka „sparuj w telefonie, potem Przypisz do huba” (token wystawia węzeł, bez niego hub odpowie

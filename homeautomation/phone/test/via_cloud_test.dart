@@ -143,7 +143,7 @@ void main() {
       'name': 'Czujnik BT',
       'via': 'hub-51e96c',
     });
-    expect(find.text('W chmurze przez Hub w garażu'), findsOneWidget);
+    expect(find.text('W chmurze przez Hub w garażu (hub-51e96c)'), findsOneWidget);
     expect(find.byKey(const Key('linkViaHub')), findsNothing);
   });
 
@@ -158,7 +158,25 @@ void main() {
     final cloud = MemoryCloudStore()
       ..set('homes/h1/deviceIndex/ble-b8f862d84911', {'type': 'sensor', 'name': 'Czujnik BT', 'via': 'hub-51e96c'});
     await _pump(tester, cloud);
-    expect(find.text('W chmurze przez Hub w garażu'), findsOneWidget);
+    expect(find.text('W chmurze przez Hub w garażu (hub-51e96c)'), findsOneWidget);
     expect(find.byKey(const Key('linkViaHub')), findsNothing);
+  });
+
+  testWidgets('po wymianie huba: telefon pamięta stary hub - ostrzeżenie, „Do chmury” wpisuje hub, który jest w domu', (
+    tester,
+  ) async {
+    // Stary hub-51e96c usunięty z domu, w domu tylko hub-885188 (ta sama nazwa „Hub”).
+    final cloud = MemoryCloudStore()
+      ..set('homes/h1/deviceIndex/hub-885188', {'type': 'hub', 'name': 'Hub'})
+      ..set('homes/h1/deviceIndex/ble-b8f862d84911', {'type': 'sensor', 'name': 'Czujnik BT', 'via': 'hub-51e96c'});
+    await _pump(tester, cloud);
+    expect(find.text('Tylko w domu'), findsOneWidget, reason: 'via wskazuje hub, którego nie ma w domu');
+    await tester.scrollUntilVisible(find.byKey(const Key('viaHub')), 200);
+    expect(find.textContaining('Hub hub-51e96c nie jest już w domu'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const Key('linkViaHub')), -200);
+    await tester.tap(find.byKey(const Key('linkViaHub')));
+    await tester.pumpAndSettle();
+    expect(cloud.get('homes/h1/deviceIndex/ble-b8f862d84911/via'), 'hub-885188');
+    expect(find.text('W chmurze przez Hub (hub-885188)'), findsOneWidget);
   });
 }

@@ -22,7 +22,14 @@ enum _Step { choose, review, running, done }
 typedef _Line = ({String text, bool ok, String? detail});
 
 class HubReplaceScreen extends StatefulWidget {
-  const HubReplaceScreen({super.key, required this.newHub, required this.hub, this.replace, this.restore});
+  const HubReplaceScreen({
+    super.key,
+    required this.newHub,
+    required this.hub,
+    this.replace,
+    this.restore,
+    this.newHubDevices,
+  });
 
   /// Nowy hub (w sieci domowej, `config`).
   final DeviceController<Object?, Object?> newHub;
@@ -31,6 +38,9 @@ class HubReplaceScreen extends StatefulWidget {
   /// Do testów: operacje w chmurze i przywracanie kopii.
   final HubReplace? replace;
   final Future<HubRestoreResult> Function(Json data)? restore;
+
+  /// Do testów: id urządzeń z `GET /api/devices` nowego huba po przywróceniu kopii.
+  final Future<List<String>> Function()? newHubDevices;
 
   @override
   State<HubReplaceScreen> createState() => _HubReplaceScreenState();
@@ -72,7 +82,7 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
     try {
       final r = _replace;
       final backup = await r.backup(id);
-      final via = await r.devicesVia(id);
+      final via = await r.devicesToMove(id, _new, also: [for (final d in backup?.devices ?? const []) d.id]);
       if (!mounted) return;
       setState(() {
         _backup = backup;
@@ -115,9 +125,20 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
       setState(() => _error = 'Nic nie zostało przepisane. Popraw i spróbuj ponownie.');
       return;
     }
-    // 2-3. Chmura: via i odwołania.
+    // 2-3. Chmura: via i odwołania. Na nowy hub przechodzi też wszystko z kopii i z jego własnej listy - nie tylko
+    // wpisy z `via` == stary (puste / inne `via` dawało nowemu hubowi 401 przy lustrze).
+    final also = <String>{for (final d in backup.devices) d.id};
     try {
-      final n = await r.rewriteVia(old, _new);
+      final list =
+          widget.newHubDevices ?? () async => [for (final d in await HubApi(widget.newHub.localApi!).devices()) d.id];
+      also.addAll(await list().timeout(const Duration(seconds: 10)));
+    } on Object {
+      // Lista nowego huba to tylko uzupełnienie - wystarczy kopia i `via` == stary.
+    }
+    List<String> moved;
+    try {
+      moved = await r.devicesToMove(old, _new, also: also);
+      final n = await r.rewriteVia(old, _new, also: also);
       final report = await r.rewriteReferences(old, _new)
         ..via = n;
       _report = report;
@@ -131,10 +152,10 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
       setState(() => _error = 'Kopia jest już w nowym hubie - spróbuj ponownie, przepisanie jest bezpieczne.');
       return;
     }
-    // 4. Ten telefon: urządzenia sparowane tutaj ze starym `via`.
+    // 4. Ten telefon: urządzenia sparowane tutaj ze starym `via` albo przeniesione na nowy hub.
     var local = 0;
     for (final d in await store.devices()) {
-      if (d.via != old) continue;
+      if (d.via == _new || (d.via != old && !moved.contains(d.id))) continue;
       await store.saveDevice(d.copyWith(via: _new));
       local++;
     }
@@ -303,8 +324,8 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
             ),
           const SizedBox(height: 8),
           Text(
-            'W chmurze za tym hubem: ${_via.length} ${_devices(_via.length)} - wszystkie przejdą na nowy hub '
-            '(także spoza kopii). Wrócą online w ciągu ok. 5 min.',
+            'W chmurze do przeniesienia na nowy hub: ${_via.length} ${_devices(_via.length)} (za starym hubem '
+            'i z kopii). Wrócą online w ciągu ok. 5 min.',
             style: t.bodySmall,
           ),
           const SizedBox(height: 4),

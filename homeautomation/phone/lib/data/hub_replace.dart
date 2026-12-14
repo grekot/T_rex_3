@@ -184,10 +184,27 @@ class HubReplace {
     ]..sort();
   }
 
-  /// `via` wszystkich urządzeń starego huba → nowy (jedną operacją), także spoza kopii. Bez tego nowy hub nie pisze
-  /// lustra i nie wykonuje poleceń (sprawdza `via` co 5 min).
-  Future<int> rewriteVia(String from, String to) async {
-    final ids = await devicesVia(from);
+  /// Urządzenia do przypisania nowemu hubowi: `via` == stary oraz [also] (urządzenia z kopii i z listy nowego huba),
+  /// o ile są w `deviceIndex`, nie są hubem i nie mają już `via` == [to]. Zdarzało się, że urządzenie huba miało
+  /// w `deviceIndex` puste albo inne `via` (np. zegar z własnym kontem chmury, czujnik Bluetooth) - wtedy nowy hub
+  /// dostawał 401 przy zapisie lustra (2026-12-11, hub-51e96c → hub-885188).
+  Future<List<String>> devicesToMove(String from, String to, {Iterable<String> also = const []}) async {
+    final j = toJsonObject(await store.read('$_home/deviceIndex')) ?? const {};
+    final extra = also.toSet();
+    return [
+      for (final e in j.entries)
+        if (e.value is Map &&
+            (e.value as Map)['type'] != 'hub' &&
+            (e.value as Map)['via'] != to &&
+            ((e.value as Map)['via'] == from || extra.contains(e.key)))
+          e.key,
+    ]..sort();
+  }
+
+  /// `via` urządzeń starego huba (i [also]) → nowy, jedną operacją. Bez tego nowy hub nie pisze lustra i nie wykonuje
+  /// poleceń (sprawdza `via` co 5 min).
+  Future<int> rewriteVia(String from, String to, {Iterable<String> also = const []}) async {
+    final ids = await devicesToMove(from, to, also: also);
     if (ids.isEmpty) return 0;
     await store.update('$_home/deviceIndex', {for (final id in ids) '$id/via': to});
     return ids.length;

@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/controllers/device_hub.dart';
 import 'package:homeautomation/data/connection_manager.dart';
 import 'package:homeautomation/data/dashboard_store.dart';
+import 'package:homeautomation/data/device_hub_lookup.dart';
 import 'package:homeautomation/data/device_icons.dart';
 import 'package:homeautomation/data/device_store.dart';
 import 'package:homeautomation/data/discovery.dart';
@@ -84,6 +85,9 @@ MemoryCloudStore _cloud() => MemoryCloudStore()
     'shelly-1': {'type': 'switch', 'name': 'Taras', 'via': _old},
     'ble-8856a677b836': {'type': 'sensor', 'name': 'Salon czerwony', 'via': _old},
     'termostat-ab12cd': {'type': 'thermostat', 'name': 'Salon'},
+    // Jak u użytkownika 2026-12-11: zegar z kopii bez `via`, czujnik z `via` innego huba - też muszą przejść.
+    'zegar-a32af8': {'type': 'clock', 'name': 'Biurko'},
+    'ble-112233445566': {'type': 'sensor', 'name': 'Ogród', 'via': 'hub-gone'},
   })
   ..set('homes/h1/deviceAccounts', {'acc-old': _old, 'acc-new': _new})
   ..set('homes/h1/devices/$_old/info', {'type': 'hub'})
@@ -100,6 +104,7 @@ MemoryCloudStore _cloud() => MemoryCloudStore()
       'devices': {
         'swiatlo-79cfe4': {'adapter': 'ownNode', 'host': '192.168.68.127', 'type': 'switch', 'token': _secret},
         'shelly-1': {'adapter': 'shelly', 'host': '192.168.68.140', 'name': 'Taras', 'password': 'tajne-haslo'},
+        'zegar-a32af8': {'adapter': 'ownNode', 'host': '192.168.68.129', 'type': 'clock', 'token': _secret},
       },
     },
   })
@@ -155,12 +160,64 @@ void main() {
   test('kopia z chmury: data, urządzenia bez poświadczeń, rozmiar; brak kopii', () async {
     final r = _replace(_cloud());
     final b = (await r.backup(_old))!;
-    expect((b.fw, b.at, b.devices.length), ('0.3.44', DateTime.fromMillisecondsSinceEpoch(1796000000 * 1000), 2));
+    expect((b.fw, b.at, b.devices.length), ('0.3.44', DateTime.fromMillisecondsSinceEpoch(1796000000 * 1000), 3));
     expect(b.devices.first, (id: 'shelly-1', name: 'Taras', adapter: 'shelly', type: null));
     expect(b.devices.toString(), isNot(contains(_secret)));
     expect(b.devices.toString(), isNot(contains('tajne-haslo')));
     expect(b.bytes, lessThan(hubRestoreMaxBytes));
     expect(await r.backup(_new), isNull);
+  });
+
+  test(
+    'via: także urządzenia z kopii i z listy nowego huba (puste / inne via), bez hubów i już przeniesionych',
+    () async {
+      final cloud = _cloud();
+      final r = _replace(cloud);
+      final also = ['zegar-a32af8', 'ble-112233445566', _old, 'nieznane-1'];
+      expect(await r.devicesToMove(_old, _new, also: also), [
+        'ble-112233445566',
+        'ble-8856a677b836',
+        'shelly-1',
+        'swiatlo-79cfe4',
+        'zegar-a32af8',
+      ]);
+      expect(await r.rewriteVia(_old, _new, also: also), 5);
+      expect(cloud.get('homes/h1/deviceIndex/nieznane-1'), isNull, reason: 'nie zakłada nowych wpisów');
+      expect(cloud.get('homes/h1/deviceIndex/$_old/via'), isNull, reason: 'hub nie dostaje via');
+      expect(await r.devicesToMove(_old, _new, also: also), isEmpty);
+    },
+  );
+
+  test('który hub ma urządzenie: lista huba w domu, jedyny hub, zapamiętany tylko gdy jest w domu', () async {
+    final cloud = _cloud();
+    final store = MemoryDeviceStore();
+    for (final id in [_old, _new]) {
+      await store.saveDevice(
+        PairedDevice(id: id, name: 'Hub', type: DeviceType.hub, lastEndpoint: const LocalEndpoint('192.168.1.5')),
+      );
+      await store.saveToken(id, 'tok-$id');
+    }
+    Future<List<String>> list(PairedDevice h, String token) async {
+      expect(token, 'tok-${h.id}');
+      if (h.id == _old) throw const ThermostatException('stary hub wyłączony');
+      return ['zegar-a32af8'];
+    }
+
+    Future<String?> find(String id, {String? remembered, Future<List<String>> Function(PairedDevice, String)? l}) =>
+        findDeviceHub(cloud: cloud, homeId: 'h1', store: store, deviceId: id, remembered: remembered, listDevices: l);
+
+    expect(
+      await find('zegar-a32af8', remembered: _old, l: list),
+      _new,
+      reason: 'nowy hub ma go na liście',
+    );
+    // Dwa huby w domu, żaden nie odpowiada: zapamiętany, jeśli jest w domu; inaczej nie wiadomo.
+    Future<List<String>> none(PairedDevice h, String t) async => throw const ThermostatException('poza domem');
+    expect(await find('shelly-1', remembered: _old, l: none), _old);
+    expect(await find('shelly-1', remembered: 'hub-gone', l: none), isNull);
+    // Stary hub usunięty z domu - jedyny hub w domu.
+    await _replace(cloud).forgetOld(_old, deleteBackup: false);
+    expect(await find('shelly-1', remembered: _old, l: none), _new);
   });
 
   test('via: wszystkie urządzenia starego huba (także spoza kopii) → nowy, reszta bez zmian', () async {
@@ -283,6 +340,7 @@ void main() {
             newHub: hub.controller(_new)!,
             hub: hub,
             replace: _replace(cloud),
+            newHubDevices: () async => ['ble-112233445566', 'zegar-a32af8', 'swiatlo-79cfe4'],
             restore: (data) async {
               restored.add(data);
               return const HubRestoreResult(devices: 1, config: true, skipped: {'swiatlo-79cfe4': 'token'});
@@ -296,8 +354,8 @@ void main() {
     await tester.tap(find.byKey(const Key('hubReplaceOld-$_old')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pumpAndSettle();
-    expect(find.textContaining('firmware 0.3.44 · 2 urządzenia'), findsOneWidget);
-    expect(find.textContaining('W chmurze za tym hubem: 3 urządzenia'), findsOneWidget);
+    expect(find.textContaining('firmware 0.3.44 · 3 urządzenia'), findsOneWidget);
+    expect(find.textContaining('W chmurze do przeniesienia na nowy hub: 4 urządzenia'), findsOneWidget);
     expect(find.textContaining(_secret), findsNothing);
     expect(find.textContaining('tajne-haslo'), findsNothing);
 
@@ -307,7 +365,10 @@ void main() {
     expect(restored.single['devices'], isA<Map>());
     expect(find.textContaining('Nowy hub przyjął 1 urządzenie i ustawienia'), findsOneWidget);
     expect(find.textContaining('swiatlo-79cfe4 - brak tokenu węzła'), findsOneWidget);
-    expect(find.text('Urządzenia przypisane w chmurze do nowego huba: 3'), findsOneWidget);
+    expect(find.text('Urządzenia przypisane w chmurze do nowego huba: 5'), findsOneWidget);
+    expect(cloud.get('homes/h1/deviceIndex/zegar-a32af8/via'), _new, reason: 'z kopii, bez via przed wymianą');
+    expect(cloud.get('homes/h1/deviceIndex/ble-112233445566/via'), _new, reason: 'z listy nowego huba');
+    expect(cloud.get('homes/h1/deviceIndex/termostat-ab12cd/via'), isNull);
     expect(cloud.get('homes/h1/deviceIndex/shelly-1/via'), _new);
     expect((await tester.runAsync(store.devices))!.firstWhere((d) => d.id == 'swiatlo-79cfe4').via, _new);
     expect(find.byKey(const Key('hubReplaceTurnOff')), findsOneWidget);
