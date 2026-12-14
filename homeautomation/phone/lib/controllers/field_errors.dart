@@ -17,6 +17,8 @@ const fieldLabels = <String, String>{
   'screen.mode': 'Tryb ekranu',
   'screen.night': 'Pora nocna',
   'screen.timeoutMin': 'Czas wygaszania',
+  'screen.brightness': 'Jasność ekranu',
+  'screen.nightBrightness': 'Jasność nocą',
   'light.darkLux': 'Próg ciemności',
   'frost.temp': 'Ochrona przed zamarzaniem',
   'frost.faultDutyMin': 'Grzanie przy awarii czujnika',

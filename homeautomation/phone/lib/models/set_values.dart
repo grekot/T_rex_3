@@ -29,13 +29,18 @@ class SchedulePatch {
 }
 
 class ScreenPatch {
-  const ScreenPatch({this.mode, this.night, this.timeoutMin});
+  const ScreenPatch({this.mode, this.night, this.timeoutMin, this.brightness, this.nightBrightness});
 
   final ScreenMode? mode;
   final String? night;
   final int? timeoutMin;
 
-  bool get isEmpty => mode == null && night == null && timeoutMin == null;
+  /// Tylko termostat z ekranem WF43 (pkt 7).
+  final int? brightness;
+  final int? nightBrightness;
+
+  bool get isEmpty =>
+      mode == null && night == null && timeoutMin == null && brightness == null && nightBrightness == null;
 
   factory ScreenPatch.fromJson(Json j) {
     final mode = asStringOrNull(j['mode'], 'screen.mode');
@@ -43,6 +48,8 @@ class ScreenPatch {
       mode: mode == null ? null : ScreenMode.fromWire(mode),
       night: asStringOrNull(j['night'], 'screen.night'),
       timeoutMin: asIntOrNull(j['timeoutMin'], 'screen.timeoutMin'),
+      brightness: asIntOrNull(j['brightness'], 'screen.brightness'),
+      nightBrightness: asIntOrNull(j['nightBrightness'], 'screen.nightBrightness'),
     );
   }
 
@@ -51,6 +58,8 @@ class ScreenPatch {
     putIfNotNull(j, 'mode', mode?.wire);
     putIfNotNull(j, 'night', night);
     putIfNotNull(j, 'timeoutMin', timeoutMin);
+    putIfNotNull(j, 'brightness', brightness);
+    putIfNotNull(j, 'nightBrightness', nightBrightness);
     return j;
   }
 }

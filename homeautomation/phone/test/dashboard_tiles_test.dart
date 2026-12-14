@@ -291,10 +291,10 @@ void main() {
     thermo.hold = Completer<void>();
     await tester.tap(find.byIcon(Icons.add));
     await tester.pump();
-    expect(find.textContaining('nastawa 21,5 °C'), findsOneWidget);
+    expect(find.textContaining('nastawa 21,1 °C'), findsOneWidget);
     thermo.hold!.complete();
     await tester.pumpAndSettle();
-    expect(thermo.sent.single, {'target': 21.5});
+    expect(thermo.sent.single, {'target': 21.1});
   });
 
   testWidgets('każdy rodzaj w najmniejszym kafelku 1×1 (170 px) - bez przepełnień', (tester) async {
@@ -423,7 +423,8 @@ void main() {
     await tester.pumpAndSettle();
     final v = thermo.sent.single['target'] as num;
     expect(v, greaterThan(24));
-    expect(v * 2 % 1, 0, reason: 'krok 0,5');
+    expect(v, closeTo((v * 10).round() / 10, 1e-9), reason: 'krok 0,1');
+    expect(v.toString().length, lessThanOrEqualTo(4), reason: 'bez ogonów binarnych (24.3, nie 24.300000000000001)');
   });
 
   testWidgets('13.1: wskaźnik, tryby w kafelku, wykres z seriami i przełącznikiem zakresu, pasek 4×1', (tester) async {

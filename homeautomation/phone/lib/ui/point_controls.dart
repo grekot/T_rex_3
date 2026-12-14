@@ -144,7 +144,7 @@ class _SetpointSliderState extends State<SetpointSlider> {
       onChangeEnd: widget.enabled
           ? (x) {
               setState(() => _drag = null);
-              final snapped = (x / step).round() * step;
+              final snapped = snapToStep(x, step);
               widget.onChanged(step % 1 == 0 ? snapped.round() : snapped);
             }
           : null,

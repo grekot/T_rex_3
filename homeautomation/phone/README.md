@@ -577,6 +577,12 @@ Termostat ma do tego harmonogram i własne ustawienia, w tym **ochronę przed za
 najniższa temperatura pilnowana zawsze, także przy OFF (0 = wył., 4-12 °C), i grzanie cykliczne przy awarii czujnika
 (0 albo 5-20 min/h, tylko w mróz). Ekran termostatu pokazuje, kiedy ochrona działa (`protect` w State). Światło ma nazwę i zachowanie po zaniku zasilania (`defaultOn`).
 
+Nastawa, komfort i eko termostatu zmieniają się co **0,1 °C** (pkt 7, jak gałka; przytrzymanie +/− powtarza krok);
+firmware do 2.1.0 zaokrągla do 0,5 - aplikacja po 3 s bez potwierdzenia pokazuje wartość z termostatu. Termostat
+z ekranem WF43 (`fwId` `thermostat-wf43`) ma w ustawieniach (sekcja Ekran) suwaki **Jasność w dzień** (10-100 % co 5,
+`screen.brightness`) i **Jasność nocą** (0-50 % co 5, `screen.nightBrightness`, 0 = ruch nie budzi) - tylko gdy
+są w Config.
+
 ## Aktualizacje firmware (pkt 3e)
 
 Urządzenia → ikona aktualizacji (właściciel; bez konta - każdy z tokenem `config`). Każdą aktualizację zatwierdza
@@ -714,7 +720,8 @@ dart run tool/fake_device.dart --type switch --channels 4 --prov softap --pop ab
 ```
 
 Klawisze (Enter po każdym):
-- termostat: `k`/`j` gałka ±0,5 °C, `f` awaria czujnika;
+- termostat: `k`/`j` gałka ±0,1 °C, `f` awaria czujnika (`--wf43`: wariant z ekranem WF43, jasność ekranu
+  w Config);
 - światło: `w` przycisk na ścianie, `w1`…`w8` wejście węzła wielokanałowego, `l1`…`l8` długie naciśnięcie,
   `x1`…`x8` usterka wejścia, `h65` temperatura w obudowie (np. ponad próg ostrzeżenia / wyłączenia);
 - zawsze: `b` zajęty, `p` kod parowania, `s` stan, `t` token, `q` koniec.

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../controllers/device_controller.dart';
 import '../data/thermostat_connection.dart';
 
+import '../models/describe.dart' show snapToStep;
 import '../models/schedule.dart';
 import 'format.dart';
 
@@ -34,7 +35,8 @@ class StepperTile extends StatelessWidget {
   final ValueChanged<double> onChanged;
   final String? errorText;
 
-  double _snap(double v) => ((v / step).round() * step).clamp(min, max);
+  /// Wielokrotność kroku bez ogonów binarnych (21.3, nie 21.300000000000001).
+  double _snap(double v) => snapToStep(v, step).clamp(min, max);
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +51,7 @@ class StepperTile extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
+          RepeatIconButton(
             icon: const Icon(Icons.remove_circle_outline),
             onPressed: value > min ? () => onChanged(_snap(value - step)) : null,
           ),
@@ -57,12 +59,104 @@ class StepperTile extends StatelessWidget {
             width: 72,
             child: Text(format(value), textAlign: TextAlign.center, style: t.titleMedium),
           ),
-          IconButton(
+          RepeatIconButton(
             icon: const Icon(Icons.add_circle_outline),
             onPressed: value < max ? () => onChanged(_snap(value + step)) : null,
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Przycisk +/−, który przytrzymany powtarza krok (co [interval] po [delay]) - przy kroku 0,1 °C
+/// zmiana o kilka stopni bez kilkudziesięciu kliknięć. Woła zawsze bieżące `onPressed` (po przebudowie
+/// ma nową wartość), przestaje, gdy wróci null (koniec zakresu).
+class RepeatIconButton extends StatefulWidget {
+  const RepeatIconButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+    this.iconSize,
+    this.filledTonal = false,
+    this.delay = const Duration(milliseconds: 400),
+    this.interval = const Duration(milliseconds: 100),
+  });
+
+  final Widget icon;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final double? iconSize;
+  final bool filledTonal;
+  final Duration delay;
+  final Duration interval;
+
+  @override
+  State<RepeatIconButton> createState() => _RepeatIconButtonState();
+}
+
+class _RepeatIconButtonState extends State<RepeatIconButton> {
+  Timer? _timer;
+
+  /// Przytrzymanie już powtarzało krok - puszczenie nie dodaje kolejnego.
+  bool _repeated = false;
+
+  void _start() {
+    _timer?.cancel();
+    _repeated = false;
+    _timer = Timer(widget.delay, () {
+      _timer = Timer.periodic(widget.interval, (_) {
+        final f = widget.onPressed;
+        if (f == null || !mounted) return _stop();
+        _repeated = true;
+        f();
+      });
+    });
+  }
+
+  void _tap() {
+    if (_repeated) {
+      _repeated = false;
+      return;
+    }
+    widget.onPressed?.call();
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  @override
+  void didUpdateWidget(RepeatIconButton old) {
+    super.didUpdateWidget(old);
+    if (widget.onPressed == null) _stop();
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onPressed = widget.onPressed == null ? null : _tap;
+    final button = widget.filledTonal
+        ? IconButton.filledTonal(
+            iconSize: widget.iconSize,
+            tooltip: widget.tooltip,
+            onPressed: onPressed,
+            icon: widget.icon,
+          )
+        : IconButton(iconSize: widget.iconSize, tooltip: widget.tooltip, onPressed: onPressed, icon: widget.icon);
+    if (widget.onPressed == null) return button;
+    return Listener(
+      onPointerDown: (_) => _start(),
+      onPointerUp: (_) => _stop(),
+      onPointerCancel: (_) => _stop(),
+      child: button,
     );
   }
 }

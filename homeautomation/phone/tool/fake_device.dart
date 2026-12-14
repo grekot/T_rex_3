@@ -2,7 +2,7 @@
 //
 //   dart run tool/fake_device.dart [--type thermostat|switch|dimmer|hub|btnode] [--port 8080]
 //       [--id termostat-ab12cd] [--name Salon] [--token <hex>] [--no-mdns] [--fast]
-//       [--channels 4] [--prov softap] [--pop ab12cd34] [--no-cloud]
+//       [--channels 4] [--prov softap] [--pop ab12cd34] [--no-cloud] [--wf43]
 //
 // Węzeł switch4 (pkt 9.4, 10.1): --type switch --channels 4 --prov softap --pop ab12cd34 --no-cloud
 // (wielokanałowy ma 2 wejścia na kanał: wejścia k i k+N → kanał k)
@@ -36,6 +36,7 @@ Future<void> main(List<String> argv) async {
     ..addOption('prov', defaultsTo: 'ble', allowed: ['ble', 'softap'], help: 'Konfiguracja WiFi (pkt 9.4)')
     ..addOption('pop', help: 'Kod PoP z naklejki - parowanie kodem PoP zamiast 6 cyfr (pkt 2)')
     ..addFlag('cloud', defaultsTo: true, help: 'Obsługa /api/cloud (--no-cloud = węzeł klasy B)')
+    ..addFlag('wf43', help: 'Termostat z ekranem WF43 (fwId thermostat-wf43, jasność ekranu w Config)')
     ..addFlag('help', abbr: 'h', negatable: false);
   final args = parser.parse(argv);
   if (args.flag('help')) {
@@ -74,6 +75,7 @@ Future<void> main(List<String> argv) async {
           id: args.option('id') ?? 'termostat-ab12cd',
           name: args.option('name') ?? 'Salon',
           token: args.option('token'),
+          wf43: args.flag('wf43'),
           statePeriod: period,
           log: stdout.writeln,
         )
@@ -137,9 +139,9 @@ Future<void> main(List<String> argv) async {
   sub = stdin.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
     switch ((line.trim(), fake)) {
       case ('k', final FakeThermostat t):
-        t.knob(0.5);
+        t.knob(0.1);
       case ('j', final FakeThermostat t):
-        t.knob(-0.5);
+        t.knob(-0.1);
       case ('f', final FakeThermostat t):
         t.toggleFault();
         stdout.writeln('Awaria czujnika: ${t.sensorFault ? 'TAK' : 'nie'}');

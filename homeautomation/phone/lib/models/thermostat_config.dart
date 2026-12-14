@@ -31,7 +31,13 @@ class ScheduleConfig {
 }
 
 class ScreenConfig {
-  const ScreenConfig({required this.mode, required this.night, required this.timeoutMin});
+  const ScreenConfig({
+    required this.mode,
+    required this.night,
+    required this.timeoutMin,
+    this.brightness,
+    this.nightBrightness,
+  });
 
   final ScreenMode mode;
 
@@ -41,13 +47,36 @@ class ScreenConfig {
   /// Po ilu minutach bez ruchu gasić ekran (tryb `motion`).
   final int timeoutMin;
 
+  /// Jasność w dzień, 10-100 % co 5; tylko termostat z ekranem WF43 (`fwId` `thermostat-wf43`), null w wersji OLED.
+  final int? brightness;
+
+  /// Jasność nocą (ekran budzony na 30 s), 0-50 % co 5, 0 = ruch nie budzi; tylko WF43.
+  final int? nightBrightness;
+
+  ScreenConfig copyWith({ScreenMode? mode, String? night, int? timeoutMin, int? brightness, int? nightBrightness}) =>
+      ScreenConfig(
+        mode: mode ?? this.mode,
+        night: night ?? this.night,
+        timeoutMin: timeoutMin ?? this.timeoutMin,
+        brightness: brightness ?? this.brightness,
+        nightBrightness: nightBrightness ?? this.nightBrightness,
+      );
+
   factory ScreenConfig.fromJson(Json j) => ScreenConfig(
     mode: ScreenMode.fromWire(asStringOrNull(j['mode'], 'screen.mode')),
     night: asString(j['night'], 'screen.night', '-'),
     timeoutMin: asInt(j['timeoutMin'], 'screen.timeoutMin', 2),
+    brightness: asIntOrNull(j['brightness'], 'screen.brightness'),
+    nightBrightness: asIntOrNull(j['nightBrightness'], 'screen.nightBrightness'),
   );
 
-  Json toJson() => {'mode': mode.wire, 'night': night, 'timeoutMin': timeoutMin};
+  Json toJson() => {
+    'mode': mode.wire,
+    'night': night,
+    'timeoutMin': timeoutMin,
+    'brightness': ?brightness,
+    'nightBrightness': ?nightBrightness,
+  };
 }
 
 class LightSensorConfig {

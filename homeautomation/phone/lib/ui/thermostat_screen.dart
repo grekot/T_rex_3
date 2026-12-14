@@ -289,10 +289,11 @@ class _TargetCard extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                IconButton.filledTonal(
+                RepeatIconButton(
                   key: const Key('targetDown'),
+                  filledTonal: true,
                   iconSize: 32,
-                  tooltip: '−0,5 °C',
+                  tooltip: '−0,1 °C (przytrzymaj, by zmieniać szybciej)',
                   onPressed: target > targetMin && c.canControl ? () => c.stepTarget(-targetStep) : null,
                   icon: const Icon(Icons.remove),
                 ),
@@ -306,10 +307,11 @@ class _TargetCard extends StatelessWidget {
                     SizedBox(height: 16, child: c.targetPending ? Text('wysyłanie…', style: t.bodySmall) : null),
                   ],
                 ),
-                IconButton.filledTonal(
+                RepeatIconButton(
                   key: const Key('targetUp'),
+                  filledTonal: true,
                   iconSize: 32,
-                  tooltip: '+0,5 °C',
+                  tooltip: '+0,1 °C (przytrzymaj, by zmieniać szybciej)',
                   onPressed: target < targetMax && c.canControl ? () => c.stepTarget(targetStep) : null,
                   icon: const Icon(Icons.add),
                 ),

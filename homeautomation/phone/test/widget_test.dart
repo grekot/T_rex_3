@@ -141,20 +141,20 @@ void main() {
     expect(find.textContaining('Lokalnie · 192.168.1.20'), findsOneWidget);
   });
 
-  testWidgets('+ dwa razy wysyła jedną nastawę 22,0 °C', (tester) async {
+  testWidgets('+ dwa razy wysyła jedną nastawę 21,2 °C', (tester) async {
     await pumpScreen(tester);
     await tester.tap(find.byKey(const Key('targetUp')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('targetUp')));
     await tester.pump();
-    expect(find.text('22,0 °C'), findsOneWidget);
+    expect(find.text('21,2 °C'), findsOneWidget);
     expect(conn.sent, isEmpty, reason: 'kliknięcia są łączone');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(conn.sent, [
-      {'target': 22.0},
+      {'target': 21.2},
     ]);
-    expect(find.text('22,0 °C'), findsOneWidget);
+    expect(find.text('21,2 °C'), findsOneWidget);
   });
 
   testWidgets('awaria czujnika i nadpisanie', (tester) async {

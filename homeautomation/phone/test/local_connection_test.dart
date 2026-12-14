@@ -291,10 +291,10 @@ void main() {
 
   test('POST /api/set z błędem: 400, ale ze state i config (kontrakt pkt 3)', () async {
     final api = LocalApi(endpoint, token: fake.token);
-    final r = await api.set(const SetValues(name: 'Bardzo długa nazwa termostatu ponad limit', eco: 17.3));
+    final r = await api.set(const SetValues(name: 'Bardzo długa nazwa termostatu ponad limit', eco: 17.34));
     expect(r.ok, isFalse);
     expect(r.errors, {'name': 'length'});
-    expect(r.config!.eco, 17.5, reason: 'liczby zaokrąglane do kroku 0,5');
+    expect(r.config!.eco, 17.3, reason: 'liczby zaokrąglane do kroku 0,1');
     expect(r.state, isNotNull);
     api.close();
   });

@@ -25,6 +25,9 @@ enum PointKind {
   bool get writable => this == setpoint || this == switchKind || this == select || this == action;
 }
 
+/// [v] zaokrąglone do wielokrotności [step] bez ogonów binarnych (krok 0.1: 21.3, nie 21.300000000000001).
+double snapToStep(double v, double step) => ((v / step).round() * step * 1e6).round() / 1e6;
+
 class DataPoint {
   const DataPoint({
     required this.key,

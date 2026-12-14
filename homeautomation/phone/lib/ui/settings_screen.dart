@@ -30,6 +30,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late double _hystHigh;
   late ScreenMode _screenMode;
   late int _timeoutMin;
+
+  /// Jasność ekranu WF43 (`screen.brightness` / `nightBrightness`); null = termostat bez tych pól (OLED).
+  int? _brightness;
+  int? _nightBrightness;
   late bool _nightOn;
   late DayTime _nightStart;
   late DayTime _nightEnd;
@@ -85,6 +89,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _hystHigh = cfg.hystHigh;
     _screenMode = cfg.screen.mode;
     _timeoutMin = cfg.screen.timeoutMin;
+    _brightness = cfg.screen.brightness;
+    _nightBrightness = cfg.screen.nightBrightness;
     _darkLux = cfg.light.darkLux;
     _frostTemp = cfg.frost.temp;
     _faultDuty = cfg.frost.faultDutyMin;
@@ -124,6 +130,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         mode: _screenMode != _base.screen.mode ? _screenMode : null,
         timeoutMin: _timeoutMin != _base.screen.timeoutMin ? _timeoutMin : null,
         night: _nightText != _baseNightText ? _nightText : null,
+        brightness: _brightness != _base.screen.brightness ? _brightness : null,
+        nightBrightness: _nightBrightness != _base.screen.nightBrightness ? _nightBrightness : null,
       ),
       darkLux: _darkLux != _base.light.darkLux ? _darkLux : null,
       frostTemp: _same(_frostTemp, _base.frost.temp) ? null : _frostTemp,
@@ -290,6 +298,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           if (_err('screen.night') != null) _errorLine(_err('screen.night')!, cs),
+          if (_brightness case final b?) ...[
+            ListTile(
+              title: const Text('Jasność w dzień'),
+              subtitle: const Text('W ciemnym pokoju ekran przyciemnia się do 30 % tej wartości'),
+              trailing: Text('$b %', style: Theme.of(context).textTheme.titleMedium),
+            ),
+            Slider(
+              key: const Key('screenBrightness'),
+              value: b.clamp(10, 100).toDouble(),
+              min: 10,
+              max: 100,
+              divisions: 18,
+              label: '$b %',
+              onChanged: (v) => setState(() => _brightness = v.round()),
+            ),
+            if (_err('screen.brightness') != null) _errorLine(_err('screen.brightness')!, cs),
+          ],
+          if (_nightBrightness case final b?) ...[
+            ListTile(
+              title: const Text('Jasność nocą'),
+              subtitle: Text(
+                b == 0
+                    ? 'Nocą ekran zgaszony, ruch go nie budzi (gałka budzi go przy 5 %)'
+                    : 'Nocą ekran zgaszony, ruch budzi go na 30 s z tą jasnością',
+              ),
+              trailing: Text('$b %', style: Theme.of(context).textTheme.titleMedium),
+            ),
+            Slider(
+              key: const Key('screenNightBrightness'),
+              value: b.clamp(0, 50).toDouble(),
+              min: 0,
+              max: 50,
+              divisions: 10,
+              label: '$b %',
+              onChanged: (v) => setState(() => _nightBrightness = v.round()),
+            ),
+            if (_err('screen.nightBrightness') != null) _errorLine(_err('screen.nightBrightness')!, cs),
+          ],
 
           const SectionHeader('Czujnik światła'),
           ListTile(

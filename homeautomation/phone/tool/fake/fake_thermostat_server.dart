@@ -32,11 +32,13 @@ class FakeThermostat extends FakeDevice {
     super.token,
     this.simulate = true,
     this.tick = const Duration(seconds: 2),
+    this.wf43 = false,
     super.statePeriod,
     super.clock,
     super.log,
     super.random,
   }) {
+    if (wf43) fwId = 'thermostat-wf43';
     _config = ThermostatConfig(
       name: name,
       comfort: 21.0,
@@ -48,13 +50,22 @@ class FakeThermostat extends FakeDevice {
         saturday: '07:00-23:00',
         sunday: '07:00-22:00',
       ),
-      screen: const ScreenConfig(mode: ScreenMode.always, night: '23:00-06:00', timeoutMin: 2),
+      screen: ScreenConfig(
+        mode: ScreenMode.always,
+        night: '23:00-06:00',
+        timeoutMin: 2,
+        brightness: wf43 ? 80 : null,
+        nightBrightness: wf43 ? 10 : null,
+      ),
       light: const LightSensorConfig(darkLux: 5),
       weather: const WeatherConfig(lat: '49.894', lon: '20.609', apiKeySet: true),
     );
   }
 
   final bool simulate;
+
+  /// Termostat z kolorowym ekranem WF43 (`fwId` `thermostat-wf43`): `screen.brightness` / `nightBrightness` w Config.
+  final bool wf43;
   final Duration tick;
   Timer? _tickTimer;
 
@@ -102,7 +113,7 @@ class FakeThermostat extends FakeDevice {
         'unit': '°C',
         'min': 15,
         'max': 30,
-        'step': 0.5,
+        'step': 0.1,
         'access': 'control',
         'history': 'target',
       },
@@ -245,7 +256,7 @@ class FakeThermostat extends FakeDevice {
 
   /// Zmiana „z gałki” - jak obrót o jeden ząbek.
   void knob(double delta) {
-    applySet({'target': ((currentTarget + delta) * 2).round() / 2});
+    applySet({'target': ((currentTarget + delta) * 10).round() / 10});
   }
 
   void toggleFault() {
@@ -271,7 +282,7 @@ class FakeThermostat extends FakeDevice {
         errors[key] = 'range';
         return null;
       }
-      return (x / step).round() * step;
+      return ((x / step).round() * step * 1e6).round() / 1e6;
     }
 
     String? text(Object? x, String key, int maxLen) {
@@ -307,7 +318,7 @@ class FakeThermostat extends FakeDevice {
             errors[key] = 'value';
           }
         case 'target':
-          final t = number(v[key], key, 15, 30, 0.5);
+          final t = number(v[key], key, 15, 30, 0.1);
           if (t != null) {
             if (mode == ThermostatMode.manual) {
               manualTarget = t;
@@ -325,13 +336,13 @@ class FakeThermostat extends FakeDevice {
             configChanged = true;
           }
         case 'comfort':
-          final t = number(v[key], key, 15, 30, 0.5);
+          final t = number(v[key], key, 15, 30, 0.1);
           if (t != null) {
             c = _copy(c, comfort: t);
             configChanged = true;
           }
         case 'eco':
-          final t = number(v[key], key, 10, 25, 0.5);
+          final t = number(v[key], key, 10, 25, 0.1);
           if (t != null) {
             c = _copy(c, eco: t);
             configChanged = true;
@@ -374,11 +385,7 @@ class FakeThermostat extends FakeDevice {
           var scr = c.screen;
           if (s.containsKey('mode')) {
             if (s['mode'] == 'always' || s['mode'] == 'motion') {
-              scr = ScreenConfig(
-                mode: ScreenMode.fromWire(s['mode'] as String),
-                night: scr.night,
-                timeoutMin: scr.timeoutMin,
-              );
+              scr = scr.copyWith(mode: ScreenMode.fromWire(s['mode'] as String));
               configChanged = true;
             } else {
               errors['screen.mode'] = 'value';
@@ -389,7 +396,7 @@ class FakeThermostat extends FakeDevice {
               final raw = s['night'];
               if (raw is! String) throw const FormatException();
               final p = NightPeriod.parse(raw);
-              scr = ScreenConfig(mode: scr.mode, night: NightPeriod.format(p), timeoutMin: scr.timeoutMin);
+              scr = scr.copyWith(night: NightPeriod.format(p));
               configChanged = true;
             } on FormatException {
               errors['screen.night'] = 'format';
@@ -398,7 +405,22 @@ class FakeThermostat extends FakeDevice {
           if (s.containsKey('timeoutMin')) {
             final t = number(s['timeoutMin'], 'screen.timeoutMin', 1, 30, 1);
             if (t != null) {
-              scr = ScreenConfig(mode: scr.mode, night: scr.night, timeoutMin: t.round());
+              scr = scr.copyWith(timeoutMin: t.round());
+              configChanged = true;
+            }
+          }
+          // Jasność tylko w wariancie WF43 - wersja OLED ignoruje te pola (pkt 7).
+          if (wf43 && s.containsKey('brightness')) {
+            final b = number(s['brightness'], 'screen.brightness', 10, 100, 5);
+            if (b != null) {
+              scr = scr.copyWith(brightness: b.round());
+              configChanged = true;
+            }
+          }
+          if (wf43 && s.containsKey('nightBrightness')) {
+            final b = number(s['nightBrightness'], 'screen.nightBrightness', 0, 50, 5);
+            if (b != null) {
+              scr = scr.copyWith(nightBrightness: b.round());
               configChanged = true;
             }
           }

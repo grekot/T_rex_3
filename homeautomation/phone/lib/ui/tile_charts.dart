@@ -504,7 +504,7 @@ class _DialControlState extends State<DialControl> {
 
   double _snap(double v) {
     final step = widget.point.step ?? 1;
-    return ((v / step).round() * step).clamp(_min, _max).toDouble();
+    return snapToStep(v, step).clamp(_min, _max).toDouble();
   }
 
   void _at(Offset local, Size size) {

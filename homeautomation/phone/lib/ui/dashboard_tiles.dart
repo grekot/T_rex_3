@@ -331,7 +331,7 @@ List<({DashWidget widget, int row, int col})> packGrid4(List<DashWidget> widgets
 /// Wartość zaokrąglona do kroku punktu (`step`, domyślnie 1) i w jego zakresie.
 double _stepped(DataPoint p, double v) {
   final step = p.step ?? 1;
-  return ((v / step).round() * step).clamp(p.min ?? v, p.max ?? v).toDouble();
+  return snapToStep(v, step).clamp(p.min ?? v, p.max ?? v).toDouble();
 }
 
 /// Nazwa kanału `onN` / wejścia `inN` węzła: z Config (`chN.name`, `inputK.name` - to, co ustawiono w module),
@@ -465,7 +465,7 @@ DataPoint fallbackPoint(String key) => switch (key) {
     unit: '°C',
     min: 15,
     max: 30,
-    step: 0.5,
+    step: 0.1,
     access: AccessLevel.control,
     history: 'target',
   ),
@@ -2395,7 +2395,7 @@ class _StepperBody extends StatelessWidget {
     final v = value is num ? (value as num).toDouble() : null;
     final step = p.step ?? 1;
     Object? next(int dir) {
-      final x = ((v! + dir * step) / step).round() * step;
+      final x = snapToStep(v! + dir * step, step);
       final c = x.clamp(p.min ?? double.negativeInfinity, p.max ?? double.infinity);
       return step % 1 == 0 ? c.round() : c;
     }
