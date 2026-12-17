@@ -875,7 +875,7 @@ class _AddClockWidgetState extends State<_AddClockWidget> {
                 selected: d?.id == x.id,
                 enabled: widget.known.contains(x.id),
                 title: Text(x.name),
-                subtitle: widget.known.contains(x.id) ? Text(x.type.label) : const Text('niedostępne dla zegara'),
+                subtitle: widget.known.contains(x.id) ? Text(x.typeLabel) : const Text('niedostępne dla zegara'),
                 onTap: () => _pickDevice(x),
               ),
           if (_points.isNotEmpty) ...[

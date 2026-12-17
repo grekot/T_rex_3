@@ -17,6 +17,7 @@ class PairedDevice {
     this.type = DeviceType.thermostat,
     this.access = AccessLevel.none,
     this.via,
+    this.fwId,
   });
 
   final String id;
@@ -32,15 +33,28 @@ class PairedDevice {
   /// Hub, przez który urządzenie jest dostępne (pkt 11); nie zapisujemy - przychodzi z huba albo z `deviceIndex`.
   final String? via;
 
-  PairedDevice copyWith({String? name, LocalEndpoint? lastEndpoint, DeviceType? type, AccessLevel? access, String? via}) =>
-      PairedDevice(
-        id: id,
-        name: name ?? this.name,
-        lastEndpoint: lastEndpoint ?? this.lastEndpoint,
-        type: type ?? this.type,
-        access: access ?? this.access,
-        via: via ?? this.via,
-      );
+  /// Wariant firmware (`deskclock-n16r8`…, pkt 3e) - dla nazwy handlowej; null = nieznany.
+  final String? fwId;
+
+  /// Nazwa handlowa (Aura Solo / Duet / Radio) albo typ.
+  String get typeLabel => deviceTypeLabel(type, fwId);
+
+  PairedDevice copyWith({
+    String? name,
+    LocalEndpoint? lastEndpoint,
+    DeviceType? type,
+    AccessLevel? access,
+    String? via,
+    String? fwId,
+  }) => PairedDevice(
+    id: id,
+    name: name ?? this.name,
+    lastEndpoint: lastEndpoint ?? this.lastEndpoint,
+    type: type ?? this.type,
+    access: access ?? this.access,
+    via: via ?? this.via,
+    fwId: fwId ?? this.fwId,
+  );
 
   factory PairedDevice.fromJson(Json j) {
     final host = asStringOrNull(j['host'], 'host');
@@ -51,6 +65,7 @@ class PairedDevice {
       // Tokeny sprzed v2 były jedne dla urządzenia, z pełnym dostępem.
       access: j.containsKey('access') ? AccessLevel.fromWire(j['access']) : AccessLevel.config,
       lastEndpoint: host == null ? null : LocalEndpoint(host, asInt(j['port'], 'port', 80)),
+      fwId: asStringOrNull(j['fwId'], 'fwId'),
     );
   }
 
@@ -59,6 +74,7 @@ class PairedDevice {
     'name': name,
     'type': type.wire,
     'access': access.wire,
+    'fwId': ?fwId,
     if (lastEndpoint != null) 'host': lastEndpoint!.host,
     if (lastEndpoint != null) 'port': lastEndpoint!.port,
   };

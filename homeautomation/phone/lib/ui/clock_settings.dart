@@ -912,7 +912,7 @@ class _OutdoorPickerState extends State<_OutdoorPicker> {
             child: Text('Hub zegara nie zna urządzeń z temperaturą.'),
           )
         else
-          for (final d in devices) _option(d.id, d.name, d.type.label),
+          for (final d in devices) _option(d.id, d.name, d.typeLabel),
       ],
     );
   }

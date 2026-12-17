@@ -632,6 +632,32 @@ void main() {
     hub.dispose();
   });
 
+  testWidgets('zegar z radiem z listą motywów (deskclock 0.13.0): ta sama strona motywów co w zegarze salonowym', (
+    tester,
+  ) async {
+    const list = ['window', 'advent', 'nicholas', 'xmas', 'newYear', 'winter'];
+    final fake = FakeClock()..theme = {'name': 'window', 'seasonal': false, 'animations': true, 'list': list};
+    expect(clockHasRadio(fake.configJson()), isTrue);
+    final (hub, conns, _) = await _home(clock: fake);
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockThemePage(controller: c, loadIndex: () async => [])));
+    await tester.pumpAndSettle();
+    for (final k in list) {
+      await tester.ensureVisible(find.byKey(Key('clockTheme-$k')));
+      expect(find.text(clockSalonThemes[k]!.label), findsOneWidget);
+    }
+    expect(find.byKey(const Key('clockTheme-pastel')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('clockTheme-xmas')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('clockTheme-xmas')));
+    await tester.pumpAndSettle();
+    expect(conn.sent.last['theme'], {'name': 'xmas', 'seasonal': false, 'animations': true});
+    expect(clockHasOutdoor(fake.configJson()), isTrue);
+    hub.dispose();
+  });
+
   testWidgets('zegar salonowy: postać w oknie co theme.peekMin minut', (tester) async {
     final fake = FakeClock(withRadio: false)
       ..theme = {

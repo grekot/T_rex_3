@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/errors.dart';
 import '../data/updates.dart';
+import '../models/device_type.dart';
 import '../models/firmware.dart';
 import 'app_icons.dart';
 import 'widgets.dart';
@@ -259,6 +260,12 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     return '${two(d.day)}.${two(d.month)}.${d.year} ${two(d.hour)}:${two(d.minute)}';
   }
 
+  /// Nazwa handlowa zegara przed opisem wersji - chyba że urządzenie już się tak nazywa.
+  static String _withModel(String text, String name, String? fwId) {
+    final model = tradeName(fwId);
+    return model == null || model == name ? text : '$model · $text';
+  }
+
   Widget _targetTile(UpdateTarget t, FirmwareManifest m) {
     final check = checkUpdate(m, fw: t.fw, fwId: t.fwId);
     final r = check.release;
@@ -297,7 +304,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(status),
+          Text(_withModel(status, t.name, t.fwId)),
           if (check.canUpdate && r?.notes != null) Text(r!.notes!, style: Theme.of(context).textTheme.bodySmall),
           if (check.canUpdate && t.blocked != null) Text(t.blocked!, style: TextStyle(color: cs.error)),
           if (run != null)
@@ -368,7 +375,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
       ?d.errorLabel,
     ].join(' · ');
     final subtitle = Text(
-      notes.isEmpty ? 'Wersja $version' : 'Wersja $version · $notes',
+      _withModel(notes.isEmpty ? 'Wersja $version' : 'Wersja $version · $notes', name, d.fwId),
       style: d.state == HubUpdateState.failed ? TextStyle(color: cs.error) : null,
     );
     if (d.selectable) {

@@ -228,8 +228,11 @@ class _PairingScreenState extends State<PairingScreen> {
             leading: CircleAvatar(
               child: Icon(d.type == DeviceType.thermostat ? Icons.thermostat : Icons.lightbulb_outline),
             ),
-            title: Text(d.id),
-            subtitle: Text([d.endpoint.display, if (d.fw != null) 'fw ${d.fw}'].join(' · ')),
+            // Zegar z nazwą handlową (TXT `fwid`): nazwa, a id obok adresu
+            title: Text(tradeName(d.fwId) ?? d.id),
+            subtitle: Text(
+              [if (tradeName(d.fwId) != null) d.id, d.endpoint.display, if (d.fw != null) 'fw ${d.fw}'].join(' · '),
+            ),
             trailing: _busy && _endpoint == d.endpoint
                 ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.chevron_right),

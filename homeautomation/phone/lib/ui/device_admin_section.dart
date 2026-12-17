@@ -478,7 +478,7 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
           ),
         if (!_foreign) _diagTile(Services.of(context).cloud),
         ListTile(dense: true, title: const Text('Identyfikator'), trailing: Text(c.device.id)),
-        ListTile(dense: true, title: const Text('Typ'), trailing: Text(c.device.type.label)),
+        ListTile(dense: true, title: const Text('Typ'), trailing: Text(c.device.typeLabel)),
         ListTile(dense: true, title: const Text('Mój dostęp'), trailing: Text(c.access.label)),
         if (widget.uptime != null)
           ListTile(dense: true, title: const Text('Czas pracy'), trailing: Text(fmtUptime(widget.uptime!))),

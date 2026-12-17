@@ -97,7 +97,7 @@ class _DevicesTabState extends State<DevicesTab> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(title: Text(d.name), subtitle: Text('${d.type.label} · ${d.id} · ${hub.accessFor(d.id).label}')),
+              ListTile(title: Text(d.name), subtitle: Text('${d.typeLabel} · ${d.id} · ${hub.accessFor(d.id).label}')),
               const Divider(height: 1),
               if (DeviceIcons.instance.canEdit)
                 ListTile(

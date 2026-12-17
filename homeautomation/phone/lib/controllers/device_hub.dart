@@ -94,12 +94,19 @@ class DeviceHub extends ChangeNotifier {
       for (final d in _hubChildren)
         if (d.via != null) d.id: d.via!,
     };
+    // Wariant firmware (nazwa handlowa): samo urządzenie (kontroler) wie najlepiej, potem zapamiętany, hub i chmura
+    final fwIdOf = {
+      for (final c in _cloud) c.id: ?c.fwId,
+      for (final d in [..._hubChildren, ..._local]) d.id: ?d.fwId,
+      for (final c in _controllers.values) c.device.id: ?c.device.fwId,
+    };
     return [
-      for (final d in _local) d.via == null && viaOf[d.id] != null ? d.copyWith(via: viaOf[d.id]) : d,
+      for (final d in _local) d.copyWith(via: d.via ?? viaOf[d.id], fwId: fwIdOf[d.id]),
       for (final d in _hubChildren)
-        if (seen.add(d.id)) d,
+        if (seen.add(d.id)) d.copyWith(fwId: fwIdOf[d.id]),
       for (final c in _cloud)
-        if (seen.add(c.id)) PairedDevice(id: c.id, name: c.name ?? c.id, type: c.type, via: c.via),
+        if (seen.add(c.id))
+          PairedDevice(id: c.id, name: c.name ?? c.id, type: c.type, via: c.via, fwId: fwIdOf[c.id]),
     ];
   }
 
@@ -298,7 +305,9 @@ class DeviceHub extends ChangeNotifier {
     for (final d in byId.values) {
       final old = _controllers[d.id];
       if (old != null) {
-        old.takeVia(d.via);
+        old
+          ..takeVia(d.via)
+          ..takeFwId(d.fwId);
         continue;
       }
       final DeviceController<Object?, Object?> c = switch (d.type) {

@@ -84,6 +84,7 @@ class PairingService {
         id: result.id,
         name: info.name.isNotEmpty ? info.name : result.id,
         type: info.type,
+        fwId: info.fwId,
         lastEndpoint: endpoint,
         access: result.access,
       );

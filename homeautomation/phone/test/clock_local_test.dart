@@ -4,11 +4,21 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:homeautomation/controllers/device_controller.dart';
+import 'package:homeautomation/data/connection_manager.dart';
+import 'package:homeautomation/data/device_store.dart';
+import 'package:homeautomation/data/discovery.dart';
 import 'package:homeautomation/data/local_api.dart';
 import 'package:homeautomation/data/local_endpoint.dart';
 import 'package:homeautomation/models/device_type.dart';
+import 'package:homeautomation/models/json_utils.dart';
 
 import '../tool/fake/fake_thermostat_server.dart';
+
+class _NoDiscovery extends ThermostatDiscovery {
+  @override
+  Stream<List<DiscoveredDevice>> watch() => const Stream.empty();
+}
 
 void main() {
   group('atrapa zegara przez HTTP', () {
@@ -68,5 +78,33 @@ void main() {
       expect(ok.errors, isEmpty);
       expect((fake.screen, fake.wantsVer), ('page:p1', 2));
     });
+  });
+
+  test('połączenie lokalne: zegar sparowany przed tą wersją dostaje fwId z /api/info i zapisuje go', () async {
+    final fake = FakeClock();
+    await fake.start(port: 0, address: InternetAddress.loopbackIPv4);
+    final store = MemoryDeviceStore();
+    final device = PairedDevice(
+      id: fake.id,
+      name: 'Biurko',
+      type: DeviceType.clock,
+      lastEndpoint: LocalEndpoint('127.0.0.1', fake.port),
+    );
+    await store.saveDevice(device);
+    await store.saveToken(fake.id, fake.token);
+    final c = DeviceController<Json, Json>(
+      device: device,
+      manager: ConnectionManager(store: store, discovery: _NoDiscovery()),
+      codec: rawCodec,
+    );
+    await c.connect();
+    for (var i = 0; i < 100 && c.device.fwId == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(c.device.typeLabel, 'Aura Radio');
+    expect(c.device.type, DeviceType.clock);
+    expect((await store.devices()).single.fwId, 'deskclock-n16r8');
+    c.dispose();
+    await fake.stop();
   });
 }

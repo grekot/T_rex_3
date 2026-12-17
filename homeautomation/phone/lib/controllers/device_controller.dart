@@ -250,6 +250,13 @@ class DeviceController<S, C> extends ChangeNotifier {
     notifyChanged();
   }
 
+  /// Wariant firmware z chmury albo z huba, gdy urządzenie samo go jeszcze nie podało.
+  void takeFwId(String? fwId) {
+    if (fwId == null || _device.fwId != null) return;
+    _device = _device.copyWith(fwId: fwId);
+    notifyChanged();
+  }
+
   void _takeName(C config) {
     final name = codec.nameOf(config);
     if (name.isNotEmpty && name != _device.name) {
@@ -260,7 +267,7 @@ class DeviceController<S, C> extends ChangeNotifier {
 
   /// Lokalnie: poziom tokenu z `GET /api/me` (zmienia się np. po potwierdzeniu `idToken`).
   Future<void> _refreshMyAccess(LocalConnection<S, C> conn) async {
-    if (_device.type == DeviceType.unknown) unawaited(_refreshType(conn));
+    if (_device.type == DeviceType.unknown || _device.type == DeviceType.clock) unawaited(_refreshType(conn));
     try {
       final me = await conn.api.me(timeout: const Duration(seconds: 3));
       if (me.access == AccessLevel.none || me.access == _device.access) return;
@@ -272,16 +279,19 @@ class DeviceController<S, C> extends ChangeNotifier {
     }
   }
 
-  /// Typ nieznany (np. zapisany przed wersją, która go zna): typ z `GET /api/info`.
+  /// Typ nieznany (np. zapisany przed wersją, która go zna) i wariant zegara (nazwa handlowa; na tej samej płytce
+  /// można wgrać inny zegar): `GET /api/info`.
   Future<void> _refreshType(LocalConnection<S, C> conn) async {
     try {
       final info = await conn.api.info(timeout: const Duration(seconds: 3));
-      if (info.type == DeviceType.unknown || info.type == _device.type || _disposed) return;
-      _device = _device.copyWith(type: info.type);
+      final type = info.type == DeviceType.unknown ? _device.type : info.type;
+      final fwId = info.fwId ?? _device.fwId;
+      if (type == _device.type && fwId == _device.fwId || _disposed) return;
+      _device = _device.copyWith(type: type, fwId: fwId);
       unawaited(_saveIfPaired());
       notifyChanged();
     } on Object {
-      // Zostaje typ nieznany - ekran z `describe`.
+      // Zostaje to, co wiemy; typ nieznany - ekran z `describe`.
     }
   }
 

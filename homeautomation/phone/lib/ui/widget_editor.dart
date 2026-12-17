@@ -540,7 +540,7 @@ class _AddWidgetScreenState extends State<AddWidgetScreen> {
             key: Key('pick-${d.id}'),
             leading: Icon((d.type == DeviceType.thermostat) ? Icons.thermostat : Icons.developer_board),
             title: Text(d.name),
-            subtitle: Text('${d.type.label} · ${widget.hub.accessFor(d.id).label}'),
+            subtitle: Text('${d.typeLabel} · ${widget.hub.accessFor(d.id).label}'),
             onTap: () => _pickDevice(d),
           ),
         if (devices.isEmpty)
@@ -1110,7 +1110,7 @@ class _SceneStepScreenState extends State<SceneStepScreen> {
                   ListTile(
                     key: Key('step-device-${d.id}'),
                     title: Text(d.name),
-                    subtitle: Text(d.type.label),
+                    subtitle: Text(d.typeLabel),
                     onTap: () => setState(() {
                       _device = d;
                       _points = pointsOf(widget.hub, d);

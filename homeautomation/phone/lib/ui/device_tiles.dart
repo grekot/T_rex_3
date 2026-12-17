@@ -289,7 +289,7 @@ class _GenericTile extends StatelessWidget {
             'Hub · ${s['online'] ?? 0}/${s['devices'] ?? 0} urządzeń${s['cloud'] == true ? '' : ' · bez chmury'}',
           final s? when c.device.type == DeviceType.btnode => btnodeSummary(s),
           final s? when c.device.type == DeviceType.clock => clockSummary(s),
-          _ => c.device.type.label,
+          _ => c.device.typeLabel,
         },
         key: Key('tileText-${c.device.id}'),
         style: Theme.of(context).textTheme.bodySmall?.copyWith(

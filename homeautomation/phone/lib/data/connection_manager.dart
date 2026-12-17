@@ -139,10 +139,29 @@ class ConnectionManager {
       if (open == null) continue;
       open.link.retain();
       try {
-        for (final c in await open.link.api.devices()) {
-          if (!c.mirror || c.type == null || c.type == 'unknown') continue;
+        final children = [
+          for (final c in await open.link.api.devices())
+            if (c.mirror && c.type != null && c.type != 'unknown') c,
+        ];
+        // Wariant zegara (nazwa handlowa) hub podaje tylko na liście aktualizacji (pkt 3e).
+        var fwIds = const <String, String>{};
+        if (children.any((c) => c.type == DeviceType.clock.wire)) {
+          try {
+            fwIds = (await open.link.api.updates()).fwIds;
+          } on Object {
+            // starszy hub albo za niski poziom tokenu - zostaje „Zegar”
+          }
+        }
+        for (final c in children) {
           out.add(
-            PairedDevice(id: c.id, name: c.label, type: DeviceType.fromWire(c.type), access: hub.access, via: hub.id),
+            PairedDevice(
+              id: c.id,
+              name: c.label,
+              type: DeviceType.fromWire(c.type),
+              access: hub.access,
+              via: hub.id,
+              fwId: fwIds[c.id],
+            ),
           );
         }
       } on Object {

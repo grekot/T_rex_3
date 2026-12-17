@@ -258,6 +258,9 @@ class HubUpdates {
   final String? manifest;
   final List<HubUpdateEntry> devices;
 
+  /// Wariant firmware węzła według id.
+  Map<String, String> get fwIds => {for (final d in devices) d.id: ?d.fwId};
+
   factory HubUpdates.fromJson(Json j) => HubUpdates(
     checked: asIntOrNull(j['checked'], 'checked'),
     manifest: asStringOrNull(j['manifest'], 'manifest'),

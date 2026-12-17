@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 import '../models/device_type.dart';
+import '../models/firmware.dart';
 import '../models/json_utils.dart';
 import 'cloud_connection.dart';
 import 'cloud_store.dart';
@@ -10,12 +11,22 @@ import 'watch_account.dart';
 
 /// Urządzenie widoczne na koncie w chmurze (`home/{uid}/devices/{deviceId}`).
 class CloudDeviceSummary {
-  const CloudDeviceSummary({required this.id, this.name, this.fw, this.type = DeviceType.thermostat, this.via});
+  const CloudDeviceSummary({
+    required this.id,
+    this.name,
+    this.fw,
+    this.fwId,
+    this.type = DeviceType.thermostat,
+    this.via,
+  });
 
   final String id;
   final DeviceType type;
   final String? name;
   final String? fw;
+
+  /// Wariant firmware (pkt 3e): z `info`, a zegara za hubem - z listy aktualizacji huba.
+  final String? fwId;
 
   /// Hub, przez który urządzenie jest w chmurze (pkt 11).
   final String? via;
@@ -75,6 +86,7 @@ abstract class CloudAccess {
               type: DeviceType.fromWire(asStringOrNull(info['type'], 'info.type')),
               name: asStringOrNull(info['name'], 'info.name'),
               fw: asStringOrNull(info['fw'], 'info.fw'),
+              fwId: asStringOrNull(info['fwId'], 'info.fwId'),
               via: asStringOrNull(info['via'], 'info.via'),
             );
           }
@@ -98,7 +110,27 @@ abstract class CloudAccess {
         return fromInfo ?? indexed;
       }),
     );
-    return [for (final d in list) ?d];
+    return _withHubFwId(h, [for (final d in list) ?d]);
+  }
+
+  /// Zegary za hubem: hub nie przepisuje `fwId` do ich `info`, ma go w `devices/{hub}/updates` (pkt 3e).
+  Future<List<CloudDeviceSummary>> _withHubFwId(String h, List<CloudDeviceSummary> list) async {
+    bool missing(CloudDeviceSummary d) => d.type == DeviceType.clock && d.fwId == null && d.via != null;
+    final fwIds = <String, String>{};
+    for (final hub in {for (final d in list.where(missing)) d.via!}) {
+      try {
+        final u = toJsonObject(await store.read('${cloudDevicePath(h, hub)}/updates'));
+        if (u != null) fwIds.addAll(HubUpdates.fromJson(u).fwIds);
+      } on Object {
+        // bez dostępu do huba - zostaje „Zegar”
+      }
+    }
+    return [
+      for (final d in list)
+        missing(d) && fwIds[d.id] != null
+            ? CloudDeviceSummary(id: d.id, name: d.name, fw: d.fw, fwId: fwIds[d.id], type: d.type, via: d.via)
+            : d,
+    ];
   }
 
   CloudConnection<S, C> connection<S, C>(String deviceId, DeviceCodec<S, C> codec) =>

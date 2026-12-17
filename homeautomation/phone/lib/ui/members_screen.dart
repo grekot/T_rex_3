@@ -378,7 +378,7 @@ class AccessEditor extends StatelessWidget {
         for (final d in devices)
           ListTile(
             title: Text(d.name),
-            subtitle: Text(d.type.label),
+            subtitle: Text(d.typeLabel),
             trailing: _LevelDropdown(
               key: Key('level-${d.id}'),
               value: value.devices[d.id],

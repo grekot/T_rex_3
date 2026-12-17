@@ -17,6 +17,7 @@ class DiscoveredDevice {
     required this.endpoint,
     this.type = DeviceType.thermostat,
     this.fw,
+    this.fwId,
     this.api,
     this.serviceName,
     this.softAp = false,
@@ -30,6 +31,9 @@ class DiscoveredDevice {
   final DeviceType type;
   final LocalEndpoint endpoint;
   final String? fw;
+
+  /// TXT `fwid` - wariant firmware (pkt 3e).
+  final String? fwId;
   final int? api;
   final String? serviceName;
 
@@ -85,7 +89,7 @@ class NsdThermostatDiscovery extends ThermostatDiscovery {
           if (status == nsd.ServiceStatus.lost) {
             found.remove(key);
           } else {
-            final t = _fromService(service);
+            final t = fromService(service);
             if (t != null) found[key] = t;
           }
           if (!controller.isClosed) controller.add(found.values.toList());
@@ -107,7 +111,8 @@ class NsdThermostatDiscovery extends ThermostatDiscovery {
     return controller.stream;
   }
 
-  static DiscoveredDevice? _fromService(nsd.Service s) {
+  @visibleForTesting
+  static DiscoveredDevice? fromService(nsd.Service s) {
     final port = s.port;
     final address = s.addresses?.where((a) => a.rawAddress.length == 4).firstOrNull ?? s.addresses?.firstOrNull;
     final host = address?.address ?? s.host;
@@ -124,6 +129,7 @@ class NsdThermostatDiscovery extends ThermostatDiscovery {
       endpoint: LocalEndpoint(host, port),
       type: DeviceType.fromWire(txt('type')),
       fw: txt('fw'),
+      fwId: txt('fwid'),
       api: int.tryParse(txt('api') ?? ''),
       serviceName: s.name,
       softAp: txt('prov') == 'softap',

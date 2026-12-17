@@ -39,6 +39,17 @@ enum DeviceType {
   bool get isLight => this == onOff || this == dimmer;
 }
 
+/// Nazwy handlowe zegarów według początku `fwId` bez płytki (kontrakt pkt 3e). To tylko napis: `type`, `fwId` i id
+/// urządzenia się nie zmieniają, a nazwa nadana przez użytkownika ma pierwszeństwo.
+const _tradeNames = {'salonclock-': 'Aura Solo', 'salonduo-': 'Aura Duet', 'deskclock-': 'Aura Radio'};
+
+/// Nazwa handlowa urządzenia z [fwId]; null = brak albo nieznany wariant firmware.
+String? tradeName(String? fwId) =>
+    fwId == null ? null : _tradeNames.entries.where((e) => fwId.startsWith(e.key)).firstOrNull?.value;
+
+/// Napis pod nazwą urządzenia: nazwa handlowa, a bez niej typ („Zegar”, „Włącznik”…).
+String deviceTypeLabel(DeviceType type, String? fwId) => tradeName(fwId) ?? type.label;
+
 /// Jak z JSON-a State/Config zrobić modele danego typu urządzenia.
 class DeviceCodec<S, C> {
   const DeviceCodec({required this.state, required this.config, required this.nameOf, required this.stateToJson});

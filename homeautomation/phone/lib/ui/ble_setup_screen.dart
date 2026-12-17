@@ -300,6 +300,7 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
           lastEndpoint: endpoint,
           name: info.name.isNotEmpty ? info.name : null,
           type: info.type,
+          fwId: info.fwId,
         );
       } on ThermostatException {
         device = device.copyWith(lastEndpoint: endpoint);
@@ -523,7 +524,7 @@ class _BleSetupScreenState extends State<BleSetupScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            [d.type.label, d.id, if (d.lastEndpoint != null) d.lastEndpoint!.display].join(' · '),
+            [d.typeLabel, d.id, if (d.lastEndpoint != null) d.lastEndpoint!.display].join(' · '),
             textAlign: TextAlign.center,
           ),
           ?error,

@@ -122,7 +122,7 @@ class _PcTokenScreenState extends State<PcTokenScreen> {
                   key: Key('pc-${d.id}'),
                   value: _chosen.contains(d.id),
                   title: Text(d.name),
-                  subtitle: Text('${d.type.label} · ${d.lastEndpoint!.display}'),
+                  subtitle: Text('${d.typeLabel} · ${d.lastEndpoint!.display}'),
                   onChanged: (v) => setState(() => v == true ? _chosen.add(d.id) : _chosen.remove(d.id)),
                 ),
               if (_error != null)
