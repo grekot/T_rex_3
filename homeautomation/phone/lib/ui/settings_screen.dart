@@ -34,6 +34,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// Jasność ekranu WF43 (`screen.brightness` / `nightBrightness`); null = termostat bez tych pól (OLED).
   int? _brightness;
   int? _nightBrightness;
+
+  /// Termostat WF43 (po `screen.brightness` w Config): bez czujnika ruchu i światła - tryb `motion` znaczy „po użyciu”
+  /// (gałka albo przycisk na górze obudowy), a `light.darkLux` nie działa.
+  bool get _wf43 => _base.screen.brightness != null;
   late bool _nightOn;
   late DayTime _nightStart;
   late DayTime _nightEnd;
@@ -254,9 +258,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: SegmentedButton<ScreenMode>(
-              segments: const [
-                ButtonSegment(value: ScreenMode.always, label: Text('Zawsze włączony')),
-                ButtonSegment(value: ScreenMode.motion, label: Text('Po wykryciu ruchu')),
+              segments: [
+                const ButtonSegment(value: ScreenMode.always, label: Text('Zawsze włączony')),
+                ButtonSegment(value: ScreenMode.motion, label: Text(_wf43 ? 'Po użyciu' : 'Po wykryciu ruchu')),
               ],
               selected: {_screenMode},
               onSelectionChanged: (s) => setState(() => _screenMode = s.single),
@@ -265,9 +269,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (_err('screen.mode') != null) _errorLine(_err('screen.mode')!, cs),
           StepperTile(
             label: 'Wygaszanie po',
-            subtitle: _screenMode == ScreenMode.motion
-                ? 'Minuty bez ruchu do zgaszenia ekranu'
-                : 'Działa w trybie „po wykryciu ruchu”',
+            subtitle: switch ((_screenMode, _wf43)) {
+              (ScreenMode.motion, true) => 'Minuty od dotknięcia gałki albo przycisku na górze obudowy',
+              (ScreenMode.motion, false) => 'Minuty bez ruchu do zgaszenia ekranu',
+              (_, true) => 'Działa w trybie „po użyciu”',
+              (_, false) => 'Działa w trybie „po wykryciu ruchu”',
+            },
             value: _timeoutMin.toDouble(),
             min: 1,
             max: maxScreenTimeoutMin.toDouble(),
@@ -278,7 +285,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           SwitchListTile(
             title: const Text('Pora nocna'),
-            subtitle: const Text('Przyciemniony ekran w nocy'),
+            subtitle: Text(_wf43 ? 'Ekran zgaszony w nocy' : 'Przyciemniony ekran w nocy'),
             value: _nightOn,
             onChanged: (v) => setState(() => _nightOn = v),
           ),
@@ -301,7 +308,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (_brightness case final b?) ...[
             ListTile(
               title: const Text('Jasność w dzień'),
-              subtitle: const Text('W ciemnym pokoju ekran przyciemnia się do 30 % tej wartości'),
+              subtitle: const Text('Podświetlenie ekranu poza porą nocną'),
               trailing: Text('$b %', style: Theme.of(context).textTheme.titleMedium),
             ),
             Slider(
@@ -315,43 +322,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             if (_err('screen.brightness') != null) _errorLine(_err('screen.brightness')!, cs),
           ],
-          if (_nightBrightness case final b?) ...[
+          // 0 (zapisane wersją 1.49.0) firmware traktuje jako 5.
+          if (_nightBrightness?.clamp(5, 50) case final b?) ...[
             ListTile(
               title: const Text('Jasność nocą'),
-              subtitle: Text(
-                b == 0
-                    ? 'Nocą ekran zgaszony, ruch go nie budzi (gałka budzi go przy 5 %)'
-                    : 'Nocą ekran zgaszony, ruch budzi go na 30 s z tą jasnością',
-              ),
+              subtitle: const Text('Gałka albo przycisk budzi ekran na 30 s z tą jasnością'),
               trailing: Text('$b %', style: Theme.of(context).textTheme.titleMedium),
             ),
             Slider(
               key: const Key('screenNightBrightness'),
-              value: b.clamp(0, 50).toDouble(),
-              min: 0,
+              value: b.toDouble(),
+              min: 5,
               max: 50,
-              divisions: 10,
+              divisions: 9,
               label: '$b %',
               onChanged: (v) => setState(() => _nightBrightness = v.round()),
             ),
             if (_err('screen.nightBrightness') != null) _errorLine(_err('screen.nightBrightness')!, cs),
           ],
 
-          const SectionHeader('Czujnik światła'),
-          ListTile(
-            title: const Text('Próg ciemności'),
-            subtitle: const Text('Poniżej tej jasności pomieszczenie uznawane jest za ciemne'),
-            trailing: Text('$_darkLux lx', style: Theme.of(context).textTheme.titleMedium),
-          ),
-          Slider(
-            value: _darkLux.toDouble(),
-            min: 1,
-            max: 50,
-            divisions: 49,
-            label: '$_darkLux lx',
-            onChanged: (v) => setState(() => _darkLux = v.round()),
-          ),
-          if (_err('light.darkLux') != null) _errorLine(_err('light.darkLux')!, cs),
+          if (!_wf43) ...[
+            const SectionHeader('Czujnik światła'),
+            ListTile(
+              title: const Text('Próg ciemności'),
+              subtitle: const Text('Poniżej tej jasności pomieszczenie uznawane jest za ciemne'),
+              trailing: Text('$_darkLux lx', style: Theme.of(context).textTheme.titleMedium),
+            ),
+            Slider(
+              value: _darkLux.toDouble(),
+              min: 1,
+              max: 50,
+              divisions: 49,
+              label: '$_darkLux lx',
+              onChanged: (v) => setState(() => _darkLux = v.round()),
+            ),
+            if (_err('light.darkLux') != null) _errorLine(_err('light.darkLux')!, cs),
+          ],
 
           const SectionHeader('Ochrona przed zamarzaniem'),
           SwitchListTile(

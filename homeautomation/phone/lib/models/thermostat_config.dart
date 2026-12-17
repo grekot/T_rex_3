@@ -1,6 +1,6 @@
 import 'json_utils.dart';
 
-/// Tryb ekranu: zawsze włączony albo wybudzany ruchem.
+/// Tryb ekranu: zawsze włączony albo wybudzany ruchem (termostat WF43 bez czujnika ruchu: gałką albo przyciskiem).
 enum ScreenMode {
   always('always'),
   motion('motion');
@@ -44,13 +44,13 @@ class ScreenConfig {
   /// Pora nocna `HH:MM-HH:MM` (może przechodzić przez północ), `-` = brak.
   final String night;
 
-  /// Po ilu minutach bez ruchu gasić ekran (tryb `motion`).
+  /// Po ilu minutach bez ruchu (WF43: od użycia gałki albo przycisku) gasić ekran (tryb `motion`).
   final int timeoutMin;
 
   /// Jasność w dzień, 10-100 % co 5; tylko termostat z ekranem WF43 (`fwId` `thermostat-wf43`), null w wersji OLED.
   final int? brightness;
 
-  /// Jasność nocą (ekran budzony na 30 s), 0-50 % co 5, 0 = ruch nie budzi; tylko WF43.
+  /// Jasność nocą (ekran budzony gałką albo przyciskiem na 30 s), 5-50 % co 5, 0 = jak 5; tylko WF43.
   final int? nightBrightness;
 
   ScreenConfig copyWith({ScreenMode? mode, String? night, int? timeoutMin, int? brightness, int? nightBrightness}) =>

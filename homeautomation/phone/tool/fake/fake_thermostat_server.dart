@@ -54,7 +54,7 @@ class FakeThermostat extends FakeDevice {
         mode: ScreenMode.always,
         night: '23:00-06:00',
         timeoutMin: 2,
-        brightness: wf43 ? 80 : null,
+        brightness: wf43 ? 60 : null,
         nightBrightness: wf43 ? 10 : null,
       ),
       light: const LightSensorConfig(darkLux: 5),
@@ -64,7 +64,8 @@ class FakeThermostat extends FakeDevice {
 
   final bool simulate;
 
-  /// Termostat z kolorowym ekranem WF43 (`fwId` `thermostat-wf43`): `screen.brightness` / `nightBrightness` w Config.
+  /// Termostat z kolorowym ekranem WF43 (`fwId` `thermostat-wf43`): `screen.brightness` / `nightBrightness` w Config,
+  /// bez czujnika światła (`lux` null).
   final bool wf43;
   final Duration tick;
   Timer? _tickTimer;
@@ -190,7 +191,7 @@ class FakeThermostat extends FakeDevice {
       temp: sensorFault ? null : _round1(temp),
       hum: sensorFault ? null : _round1(hum),
       press: 1013.0,
-      lux: 120.0,
+      lux: wf43 ? null : 120.0,
       target: currentTarget,
       heating: heating,
       sensorFault: sensorFault,
@@ -420,7 +421,7 @@ class FakeThermostat extends FakeDevice {
           if (wf43 && s.containsKey('nightBrightness')) {
             final b = number(s['nightBrightness'], 'screen.nightBrightness', 0, 50, 5);
             if (b != null) {
-              scr = scr.copyWith(nightBrightness: b.round());
+              scr = scr.copyWith(nightBrightness: b < 5 ? 5 : b.round());
               configChanged = true;
             }
           }

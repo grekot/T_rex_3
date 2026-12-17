@@ -580,8 +580,8 @@ najniższa temperatura pilnowana zawsze, także przy OFF (0 = wył., 4-12 °C), 
 Nastawa, komfort i eko termostatu zmieniają się co **0,1 °C** (pkt 7, jak gałka; przytrzymanie +/− powtarza krok);
 firmware do 2.1.0 zaokrągla do 0,5 - aplikacja po 3 s bez potwierdzenia pokazuje wartość z termostatu. Termostat
 z ekranem WF43 (`fwId` `thermostat-wf43`) ma w ustawieniach (sekcja Ekran) suwaki **Jasność w dzień** (10-100 % co 5,
-`screen.brightness`) i **Jasność nocą** (0-50 % co 5, `screen.nightBrightness`, 0 = ruch nie budzi) - tylko gdy
-są w Config.
+`screen.brightness`) i **Jasność nocą** (5-50 % co 5, `screen.nightBrightness`) - tylko gdy są w Config. Nie ma czujnika
+ruchu ani światła: tryb ekranu `motion` nazywa się tam „Po użyciu” (gałka albo przycisk), a progu ciemności nie widać.
 
 ## Aktualizacje firmware (pkt 3e)
 
