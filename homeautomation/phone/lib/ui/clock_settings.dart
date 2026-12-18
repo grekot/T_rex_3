@@ -594,6 +594,35 @@ class _ClockDisplayPageState extends State<ClockDisplayPage> with _ClockConfig {
                     onChanged: (v) => setIn('night', {'screen': v}),
                   ),
                 ),
+                // Config `night.color` (Aura Solo i Duet): kolor napisów ekranu nocnego; zegar bez pola - bez wyboru
+                if (n.containsKey('color'))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Kolor w nocy'),
+                    trailing: DropdownButton<String>(
+                      key: const Key('clockNightColor'),
+                      value: clockNightColors.containsKey(n['color']) ? n['color'] as String : 'amber',
+                      items: [
+                        for (final MapEntry(key: k, value: c) in clockNightColors.entries)
+                          DropdownMenuItem(
+                            value: k,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 16,
+                                  height: 16,
+                                  decoration: BoxDecoration(color: Color(c.color), shape: BoxShape.circle),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(c.label),
+                              ],
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setIn('night', {'color': v}),
+                    ),
+                  ),
               ],
             ],
           );
@@ -1243,7 +1272,9 @@ class _ClockThemePageState extends State<ClockThemePage> with _ClockConfig, _Clo
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Postać w oknie co'),
-          subtitle: const Text('Gdy ekrany się nie zmieniają. Przy pokazie ekranów postać zagląda przy każdym ekranie głównym'),
+          subtitle: const Text(
+            'Gdy ekrany się nie zmieniają. Przy pokazie ekranów postać zagląda przy każdym ekranie głównym',
+          ),
           trailing: DropdownButton<int>(
             key: const Key('clockPeekSec'),
             value: t['peekSec'] as int,

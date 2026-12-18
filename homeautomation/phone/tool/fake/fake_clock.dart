@@ -21,8 +21,17 @@ class FakeClock extends FakeDevice {
     bool withAlarms = true,
     bool withPhotos = true,
     bool withBalance = false,
+    bool withNightColor = false,
   }) : _name = name,
        display = {'brightness': 80, 'auto': true, 'rotation': 0, if (withBalance) 'balance': 0},
+       night = {
+         'mode': 'schedule',
+         'window': '23:00-06:30',
+         'darkLux': 5,
+         'brightness': 3,
+         'screen': 'clock',
+         if (withNightColor) 'color': 'amber',
+       },
        photoCfg = withPhotos ? {'caption': true, 'showS': 0, 'changeMin': 15} : null,
        alarms = withAlarms
            ? [
@@ -276,13 +285,10 @@ class FakeClock extends FakeDevice {
 
   /// `balance` (-30..30 %, >0 prawy ekran jaśniejszy) tylko w zegarze z dwoma ekranami (salonduo, `withBalance`).
   Map<String, dynamic> display;
-  Map<String, dynamic> night = {
-    'mode': 'schedule',
-    'window': '23:00-06:30',
-    'darkLux': 5,
-    'brightness': 3,
-    'screen': 'clock',
-  };
+
+  /// `color` (kolor ekranu nocnego, [clockNightColors]) tylko w zegarze, który go rysuje (Aura Solo i Duet,
+  /// `withNightColor`).
+  Map<String, dynamic> night;
   Map<String, dynamic> clockCfg = {'seconds': false, 'dateFormat': 'long'};
 
   /// Poranne podsumowanie (`morning`, hub 0.3.44+): `mode` off|alarm|time|both, `at` HH:MM, `min` 1-60.
@@ -916,6 +922,9 @@ class FakeClock extends FakeDevice {
         errors['night.window'] = 'format';
       } else if (n.containsKey('brightness') && !_num(n['brightness'], 0, 30)) {
         errors['night.brightness'] = 'range';
+      } else if (n.containsKey('color') &&
+          !const {'amber', 'red', 'copper', 'warmWhite', 'green', 'teal'}.contains(n['color'])) {
+        errors['night.color'] = 'value';
       } else {
         night = {...night, ...n.cast<String, dynamic>()};
       }

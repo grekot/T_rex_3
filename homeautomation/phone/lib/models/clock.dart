@@ -55,6 +55,17 @@ const clockNightModes = {
 
 const clockNightScreens = {'clock': 'sama godzina', 'clockTemp': 'godzina i temperatura', 'off': 'wygaszony'};
 
+/// Kolor ekranu nocnego (`night.color`, Aura Solo i Duet od 2026-12-18): nazwa i kolor napisów (jak `dc::nightInk`
+/// w firmware - wszystkie w jasności przygaszonego bursztynu).
+const clockNightColors = <String, ({String label, int color})>{
+  'amber': (label: 'bursztyn', color: 0xFF8A6B4C),
+  'red': (label: 'czerwień', color: 0xFFDB2616),
+  'copper': (label: 'miedź', color: 0xFFBE4D21),
+  'warmWhite': (label: 'ciepła biel', color: 0xFF777066),
+  'green': (label: 'zieleń', color: 0xFF31803A),
+  'teal': (label: 'turkus', color: 0xFF1E7D79),
+};
+
 /// Motyw zegara (`theme.name`, nodes/deskclock/src/GuiTheme.cpp): nazwa i kolory do podglądu w aplikacji -
 /// tło, karta, tekst na karcie, kafle pokój / wilgotność / ciśnienie / pogoda. Kolejność jak w kalendarzu `theme.seasonal`;
 /// motywy od fw 0.4.0 (`thaw`, `holidays`, `indianSummer`, `gloom`, `advent`, `nicholas`) w kolorach makiet (`LOOKS`).

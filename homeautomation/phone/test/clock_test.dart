@@ -765,6 +765,43 @@ void main() {
     hub.dispose();
   });
 
+  testWidgets('Aura Solo / Duet: kolor ekranu nocnego night.color', (tester) async {
+    // Zegar bez night.color (Aura Radio, starszy firmware) - wyboru nie ma
+    final (hub0, _, _) = await _home(clock: FakeClock(withRadio: false));
+    final c0 = hub0.controller('zegar-ab12cd')!;
+    await tester.runAsync(c0.connect);
+    await tester.pumpWidget(_app(ClockDisplayPage(controller: c0)));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, find.byKey(const Key('clockNightScreen')));
+    expect(find.byKey(const Key('clockNightColor')), findsNothing);
+    hub0.dispose();
+
+    final fake = FakeClock(withRadio: false, withNightColor: true);
+    final (hub, conns, _) = await _home(clock: fake);
+    final c = hub.controller('zegar-ab12cd')!;
+    await tester.runAsync(c.connect);
+    final conn = conns['zegar-ab12cd']!;
+    await tester.pumpWidget(_app(ClockDisplayPage(controller: c)));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, find.byKey(const Key('clockNightColor')));
+    expect(find.text('bursztyn'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('clockNightColor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('turkus').last);
+    await tester.pumpAndSettle();
+    expect((conn.sent.last['night'] as Map)['color'], 'teal');
+    expect(fake.night['color'], 'teal');
+    expect(clockNightColors.keys, ['amber', 'red', 'copper', 'warmWhite', 'green', 'teal']);
+    expect(
+      fake.applySet({
+        'night': {'color': 'blue'},
+      }),
+      {'night.color': 'value'},
+    );
+    expect(describeErrors({'night.color': 'value'}), startsWith('Kolor w nocy'));
+    hub.dispose();
+  });
+
   testWidgets('zegar salonowy 0.9.2: theme.peekEndS - koniec przed zmianą ekranu', (tester) async {
     final fake = FakeClock(withRadio: false)
       ..theme = {
