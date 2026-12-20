@@ -124,10 +124,16 @@ Future<List<TrasaZParkingu>> policzTrasyNaSzczyt(
   return wynik;
 }
 
+/// Najłagodniejsza trasa może być najwyżej tyle razy dłuższa od najkrótszej (decyzja 20.12.2026:
+/// bez limitu na Turbacz wychodziło 14,5 km zakosami zamiast 6,3 km).
+const maksWydluzenieLagodnej = 2.0;
+
 /// Dla każdej wersji: najlepsze trasy według jej miary, najwyżej jedna z każdego parkingu,
 /// najwyżej [ile]. Najłagodniejsze: najmniejsze nachylenie na 100 m (przy równym, w granicach
-/// 1 punktu procentowego, mniej podejść).
+/// 1 punktu procentowego, mniej podejść), tylko trasy najwyżej [maksWydluzenieLagodnej] razy
+/// dłuższe od najkrótszej ze wszystkich.
 Map<WariantTrasy, List<TrasaZParkingu>> wybierzWarianty(List<TrasaZParkingu> trasy, {int ile = 3}) {
+  final najkrotsza = trasy.isEmpty ? 0.0 : trasy.map((t) => t.trasa.dlugosc).reduce(math.min);
   int porownaj(WariantTrasy w, TrasaZParkingu a, TrasaZParkingu b) => switch (w) {
         WariantTrasy.najkrotsza => a.trasa.dlugosc.compareTo(b.trasa.dlugosc),
         WariantTrasy.najszybsza => a.trasa.czas.compareTo(b.trasa.czas) != 0
@@ -140,7 +146,10 @@ Map<WariantTrasy, List<TrasaZParkingu>> wybierzWarianty(List<TrasaZParkingu> tra
   return {
     for (final w in WariantTrasy.values)
       w: () {
-        final posortowane = [...trasy]..sort((a, b) => porownaj(w, a, b));
+        final posortowane = [
+          for (final t in trasy)
+            if (w != WariantTrasy.najlagodniejsza || t.trasa.dlugosc <= najkrotsza * maksWydluzenieLagodnej) t,
+        ]..sort((a, b) => porownaj(w, a, b));
         final wybrane = <TrasaZParkingu>[];
         for (final t in posortowane) {
           if (wybrane.any((x) => identical(x.parking, t.parking))) continue;

@@ -104,11 +104,11 @@ void main() {
     final d = parking('D', -0.011), e = parking('E', 0.02);
     final trasownik = _Udawany((lat, strome) {
       if ((lat - a.lat).abs() < 1e-6) {
-        // A: 1 km stromo (300 m, 30 %); bez stromych 2 km po 15 %
-        return strome ? linia(lat, 2000, 1010, 1310) : linia(lat, 1000, 1010, 1310);
+        // A: 1 km stromo (300 m, 30 %); bez stromych 1,9 km po ok. 16 %
+        return strome ? linia(lat, 1900, 1010, 1310) : linia(lat, 1000, 1010, 1310);
       }
-      if ((lat - b.lat).abs() < 1e-6) return linia(lat, 4000, 1010, 1310); // 7,5 %
-      if ((lat - c.lat).abs() < 1e-6) return linia(lat, 2000, 810, 1310); // 25 %
+      if ((lat - b.lat).abs() < 1e-6) return linia(lat, 4000, 1010, 1310); // 7,5 %, ale 4× dłuższa
+      if ((lat - c.lat).abs() < 1e-6) return linia(lat, 1800, 810, 1310); // ok. 28 %
       if ((lat - d.lat).abs() < 1e-6) return linia(lat, 1200, 1160, 1310); // wysoko: 150 m podejścia (12,5 %)
       return null; // E: poza danymi tras
     });
@@ -121,11 +121,12 @@ void main() {
     expect(w[WariantTrasy.najkrotsza]!.map((t) => t.parking.nazwa), ['A', 'D', 'C']);
     // czas DIN: D 1,2 km i 150 m w górę (39 min), A 1 km i 300 m (68 min), B 4 km i 300 m (1,5 h)
     expect(w[WariantTrasy.najszybsza]!.map((t) => t.parking.nazwa), ['D', 'A', 'B']);
-    expect(w[WariantTrasy.najlagodniejsza]!.map((t) => t.parking.nazwa), ['B', 'D', 'A']);
-    // z A najłagodniej wariantem bez stromych (15 %), nie najkrótszym (30 %)
+    // B (7,5 %) odpada: 4 km to ponad 2× najkrótsza (1 km)
+    expect(w[WariantTrasy.najlagodniejsza]!.map((t) => t.parking.nazwa), ['D', 'A', 'C']);
+    // z A najłagodniej wariantem bez stromych (ok. 16 %), nie najkrótszym (30 %)
     final zA = w[WariantTrasy.najlagodniejsza]!.firstWhere((t) => t.parking.nazwa == 'A');
     expect(zA.unikajStromych, isTrue);
-    expect(zA.nachylenie, closeTo(15, 0.5));
+    expect(zA.nachylenie, closeTo(15.8, 0.5));
     expect(w[WariantTrasy.najkrotsza]!.first.tryb, isNot(TrybTrasy.szlakiISkroty));
   });
 
