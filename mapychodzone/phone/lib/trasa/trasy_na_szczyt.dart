@@ -50,17 +50,51 @@ enum WariantTrasy {
   final String etykieta;
 }
 
-/// Jedna policzona trasa z parkingu na szczyt.
+/// Rodzaj wycieczki z parkingu (od 20.12.2026).
+enum RodzajWycieczki {
+  wJednaStrone('W jedną stronę'),
+
+  /// Na szczyt i z powrotem tą samą drogą do parkingu.
+  tamIZPowrotem('Tam i z powrotem'),
+
+  /// Na szczyt jedną drogą, z powrotem do tego samego parkingu inną ([policzPetle]).
+  petla('Pętla');
+
+  const RodzajWycieczki(this.etykieta);
+  final String etykieta;
+}
+
+/// Jedna policzona wycieczka z parkingu: [wejscie] na szczyt, a [trasa] cała (w jedną stronę
+/// to samo co wejście; tam i z powrotem: wejście i ten sam ślad odwrócony; pętla: wejście
+/// i zejście inną drogą).
 class TrasaZParkingu {
-  TrasaZParkingu(this.parking, this.tryb, this.unikajStromych, this.trasa) : nachylenie = maksNachylenie(trasa);
+  TrasaZParkingu(
+    this.parking,
+    this.tryb,
+    this.unikajStromych,
+    this.wejscie, {
+    this.rodzaj = RodzajWycieczki.wJednaStrone,
+    Trasa? cala,
+    this.punktZejscia,
+  }) : trasa = cala ?? (rodzaj == RodzajWycieczki.tamIZPowrotem ? wejscie.zPowrotem() : wejscie);
 
   final ObiektNaMapie parking;
   final TrybTrasy tryb;
   final bool unikajStromych;
+  final Trasa wejscie;
+  final RodzajWycieczki rodzaj;
   final Trasa trasa;
 
-  /// Największe nachylenie podejścia na 100 m (%), [maksNachylenie].
-  final double nachylenie;
+  /// Pętla: punkt w połowie zejścia (lon, lat). W planie trasy punkt „przez”, żeby po zmianie
+  /// planu trasa wracała tą samą inną drogą.
+  final (double, double)? punktZejscia;
+
+  /// Największe nachylenie podejścia na 100 m (%) na całej wycieczce, [maksNachylenie].
+  late final double nachylenie = maksNachylenie(trasa);
+
+  /// Ta sama droga na szczyt jako wycieczka tam i z powrotem.
+  TrasaZParkingu tamIZPowrotem() =>
+      TrasaZParkingu(parking, tryb, unikajStromych, wejscie, rodzaj: RodzajWycieczki.tamIZPowrotem);
 }
 
 /// Największe nachylenie podejścia (%) na odcinku ok. [oknoM] metrów (średnie na tym odcinku,
@@ -169,4 +203,108 @@ String kierunek(double latA, double lonA, double latB, double lonB) {
   final az = (math.atan2(y, x) * 180 / math.pi + 360) % 360;
   const nazwy = ['pn.', 'pn.-wsch.', 'wsch.', 'pd.-wsch.', 'pd.', 'pd.-zach.', 'zach.', 'pn.-zach.'];
   return nazwy[((az + 22.5) ~/ 45) % 8];
+}
+
+/// Jaka część długości trasy [b] biegnie w odległości do [promienM] od trasy [a] (0–1).
+double wspolnaCzesc(Trasa a, Trasa b, {double promienM = 40}) {
+  final pa = a.punkty, pb = b.punkty;
+  if (pa.length < 2 || pb.length < 2 || b.dlugosc <= 0) return 0;
+  bool blisko(PunktTrasy p) {
+    for (var i = 0; i < pa.length - 1; i++) {
+      if (odlegloscOdOdcinkaM((p.lon, p.lat), (pa[i].lon, pa[i].lat), (pa[i + 1].lon, pa[i + 1].lat)) <= promienM) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  var wspolne = 0.0;
+  var poprzedni = blisko(pb.first);
+  for (var i = 1; i < pb.length; i++) {
+    final teraz = blisko(pb[i]);
+    if (teraz && poprzedni) wspolne += pb[i].odStartu - pb[i - 1].odStartu;
+    poprzedni = teraz;
+  }
+  return wspolne / b.dlugosc;
+}
+
+/// Miejsca do omijania przy zejściu w pętli: co [krokM] na drodze wejścia, bez [marginesM]
+/// przy parkingu i przy szczycie (tam drogi zwykle muszą się pokrywać), najwyżej [maks].
+List<Omijanie> omijanieWejscia(
+  Trasa wejscie, {
+  double krokM = 250,
+  double marginesM = 400,
+  double promienM = 50,
+  double kara = 3000,
+  int maks = 40,
+}) {
+  final dl = wejscie.dlugosc;
+  if (dl <= 2 * marginesM) return const [];
+  final krok = math.max(krokM, (dl - 2 * marginesM) / maks);
+  final wynik = <Omijanie>[];
+  var nastepny = marginesM;
+  for (final p in wejscie.punkty) {
+    if (p.odStartu > dl - marginesM) break;
+    if (p.odStartu >= nastepny) {
+      wynik.add((lon: p.lon, lat: p.lat, promien: promienM, kara: kara));
+      nastepny = p.odStartu + krok;
+    }
+  }
+  return wynik;
+}
+
+/// Pętla odpada, gdy zejście pokrywa się z wejściem bardziej niż w tej części.
+const maksWspolnejCzesciPetli = 0.5;
+
+/// Pętle z parkingów: dla każdej (różnej) drogi wejścia z [wejscia] zejście ze szczytu do tego
+/// samego parkingu tymi samymi ustawieniami BRoutera, ale z omijaniem drogi wejścia
+/// ([omijanieWejscia]). Zejście prawie tą samą drogą ([maksWspolnejCzesciPetli]) to nie pętla.
+Future<List<TrasaZParkingu>> policzPetle(
+  Trasownik trasownik,
+  ObiektNaMapie szczyt,
+  List<TrasaZParkingu> wejscia, {
+  void Function(int zrobione, int wszystkie)? postep,
+  bool Function()? przerwij,
+}) async {
+  // drogi wejścia prawie takie same (np. Najkrócej i Szlakami) liczymy raz
+  final rozne = <TrasaZParkingu>[];
+  for (final w in wejscia) {
+    final podobna = rozne.any(
+      (x) => identical(x.parking, w.parking) && wspolnaCzesc(x.wejscie, w.wejscie) > 0.9 && wspolnaCzesc(w.wejscie, x.wejscie) > 0.9,
+    );
+    if (!podobna) rozne.add(w);
+  }
+  final wynik = <TrasaZParkingu>[];
+  var zrobione = 0;
+  for (final w in rozne) {
+    if (przerwij?.call() ?? false) return wynik;
+    try {
+      final p = w.parking;
+      final parametry = parametryTrasy(w.tryb, unikajStromych: w.unikajStromych);
+      final zejscie = Trasa.zGeojsonBRoutera(
+        await trasownik.geojson([(szczyt.lon, szczyt.lat), (p.lon, p.lat)], parametry, omijaj: omijanieWejscia(w.wejscie)),
+      );
+      if (zejscie.punkty.length >= 2 && wspolnaCzesc(w.wejscie, zejscie) <= maksWspolnejCzesciPetli) {
+        final polowa = zejscie.dlugosc / 2;
+        final srodek = zejscie.punkty.firstWhere((x) => x.odStartu >= polowa, orElse: () => zejscie.punkty.last);
+        wynik.add(
+          TrasaZParkingu(
+            p,
+            w.tryb,
+            w.unikajStromych,
+            w.wejscie,
+            rodzaj: RodzajWycieczki.petla,
+            cala: polaczTrasy([w.wejscie, zejscie]),
+            punktZejscia: (srodek.lon, srodek.lat),
+          ),
+        );
+      }
+    } on BladTrasy {
+      // bez pętli z tego wejścia
+    } on FormatException {
+      // BRouter bez trasy
+    }
+    postep?.call(++zrobione, rozne.length);
+  }
+  return wynik;
 }

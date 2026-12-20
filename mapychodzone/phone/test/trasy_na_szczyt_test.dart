@@ -164,7 +164,44 @@ void main() {
     await t.tap(find.text('Parking Koninki · 1,00 km na pd.').first);
     await t.pumpAndSettle();
     expect(wybrana?.parking.nazwa, 'Parking Koninki');
-    expect(wybrana?.trasa.dlugosc, closeTo(1000, 5));
+    // domyślnie tam i z powrotem: 2 × 1 km
+    expect(wybrana?.rodzaj, RodzajWycieczki.tamIZPowrotem);
+    expect(wybrana?.trasa.dlugosc, closeTo(2000, 10));
+    expect(wybrana?.wejscie.dlugosc, closeTo(1000, 5));
+  });
+
+  testWidgets('okno: w jedną stronę i pętla (liczona dopiero po wybraniu)', (t) async {
+    final a = parking('A', -0.009);
+    final petle = _UdawanyPetli({a.lat: true});
+    TrasaZParkingu? wybrana;
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (ctx) => TextButton(
+            onPressed: () async => wybrana = await showModalBottomSheet<TrasaZParkingu>(
+              context: ctx,
+              isScrollControlled: true,
+              builder: (_) => OknoTrasNaSzczyt(szczyt: szczyt, parkingi: [a], trasownik: petle),
+            ),
+            child: const Text('otwórz'),
+          ),
+        ),
+      ),
+    ));
+    await t.tap(find.text('otwórz'));
+    await t.pumpAndSettle();
+    final przedPetla = petle.zejscia;
+    expect(przedPetla, 0);
+    await t.tap(find.text('W jedną stronę'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('1,00 km · '), findsWidgets);
+    await t.tap(find.text('Pętla'));
+    await t.pumpAndSettle();
+    expect(petle.zejscia, 1);
+    await t.tap(find.textContaining('pętla').first);
+    await t.pumpAndSettle();
+    expect(wybrana?.rodzaj, RodzajWycieczki.petla);
+    expect(wybrana?.punktZejscia, isNotNull);
   });
 
   testWidgets('karta: „Trasy z parkingów” tylko przy szczycie', (t) async {
@@ -182,4 +219,90 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Trasy z parkingów'), findsNothing);
   });
+
+  test('tam i z powrotem: ta sama droga dwa razy, ranking z całej wycieczki', () {
+    final w = TrasaZParkingu(parking('A', -0.009), TrybTrasy.szlakami, false, Trasa.zGeojsonBRoutera(geojson(linia(49.491, 1000, 1010, 1310))));
+    final t = w.tamIZPowrotem();
+    expect(t.rodzaj, RodzajWycieczki.tamIZPowrotem);
+    expect(t.trasa.dlugosc, closeTo(2000, 10));
+    expect(t.trasa.podejscia, closeTo(300, 1));
+    expect(t.trasa.zejscia, closeTo(300, 1));
+    expect(t.nachylenie, closeTo(30, 0.5));
+  });
+
+  test('wspólna część tras i miejsca do omijania na drodze wejścia', () {
+    final gora = Trasa.zGeojsonBRoutera(geojson(linia(49.491, 1000, 1010, 1310)));
+    final obok = Trasa.zGeojsonBRoutera(geojson([
+      for (final w in linia(49.491, 1000, 1010, 1310)) [w[0] + 0.005, w[1], w[2]], // ok. 360 m na wschód
+    ]));
+    expect(wspolnaCzesc(gora, gora), closeTo(1, 0.01));
+    expect(wspolnaCzesc(gora, obok), 0);
+    // 1 km: od 400 m do 600 m co ≥ 250 m → jedno miejsce; 3 km (punkty co 60 m): 420, 720 … 2520 m → 8
+    expect(omijanieWejscia(gora).length, 1);
+    expect(omijanieWejscia(Trasa.zGeojsonBRoutera(geojson(linia(49.491, 3000, 500, 1310)))).length, 8);
+    expect(omijanieWejscia(Trasa.zGeojsonBRoutera(geojson(linia(49.491, 700, 1010, 1310)))), isEmpty);
+  });
+
+  test('pętla: zejście inną drogą; zejście tą samą drogą to nie pętla; podobne wejścia raz', () async {
+    final a = parking('A', -0.009), b = parking('B', -0.02);
+    final trasownik = _UdawanyPetli({a.lat: true, b.lat: false});
+    final wejscia = await policzTrasyNaSzczyt(trasownik, szczyt, [a, b]);
+    final petle = await policzPetle(trasownik, szczyt, wejscia);
+    expect(trasownik.zejscia, 2); // 3 takie same wejścia z każdego parkingu → po jednym zejściu
+    expect(trasownik.zOmijaniem, 2);
+    expect(petle.map((p) => p.parking.nazwa), ['A']);
+    final p = petle.single;
+    expect(p.rodzaj, RodzajWycieczki.petla);
+    // 1 km w górę, zejście: 360 m na wschód, 1 km w dół, 360 m na zachód
+    expect(p.trasa.dlugosc, closeTo(2725, 20));
+    expect(p.trasa.punkty.last.lat, closeTo(a.lat, 1e-6));
+    expect(p.punktZejscia!.$1, closeTo(20.005, 1e-3));
+    expect(wspolnaCzesc(p.wejscie, p.trasa), lessThan(0.5));
+    // plan jak w mapie: parking, szczyt (przystanek), punkt na zejściu, parking → dwa odcinki
+    final plan = PlanTrasy([
+      PunktPlanu(a.lon, a.lat, RodzajPunktu.start),
+      PunktPlanu(szczyt.lon, szczyt.lat, RodzajPunktu.przystanek),
+      PunktPlanu(p.punktZejscia!.$1, p.punktZejscia!.$2, RodzajPunktu.przez),
+      PunktPlanu(a.lon, a.lat, RodzajPunktu.cel),
+    ]);
+    final o = odcinki(p.trasa, plan);
+    expect(o.map((x) => x.dlugosc.round() ~/ 10 * 10), [1000, 1720]);
+    expect(o.first.podejscia, closeTo(300, 1));
+  });
+}
+
+/// BRouter na niby dla pętli: wejście prosto na północ; zejście ze szczytu (pierwszy punkt to
+/// szczyt) z omijaniem: dla parkingów z [obejscie] = true objazdem ok. 360 m na wschód,
+/// dla pozostałych tą samą drogą.
+class _UdawanyPetli extends Trasownik {
+  _UdawanyPetli(this.obejscie);
+  final Map<double, bool> obejscie;
+  int zejscia = 0;
+  int zOmijaniem = 0;
+
+  @override
+  Future<String> geojson(
+    List<(double, double)> punkty,
+    Map<String, String> parametry, {
+    List<Omijanie> omijaj = const [],
+    String profil = profilPieszy,
+  }) async {
+    final ze = punkty.first, doK = punkty.last;
+    if ((ze.$2 - szczyt.lat).abs() > 1e-9) {
+      final m = (szczyt.lat - ze.$2) * 111195;
+      return _geojson(linia(ze.$2, m, 1010, 1310));
+    }
+    zejscia++;
+    if (omijaj.isNotEmpty) zOmijaniem++;
+    final latP = doK.$2;
+    final m = (szczyt.lat - latP) * 111195;
+    if (omijaj.isNotEmpty && (obejscie[latP] ?? false)) {
+      return _geojson([
+        [20.0, szczyt.lat, 1310],
+        for (final w in linia(latP, m, 1010, 1300).reversed) [20.005, w[1], w[2]],
+        [20.0, latP, 1010],
+      ]);
+    }
+    return _geojson(linia(latP, m, 1010, 1310).reversed.toList());
+  }
 }

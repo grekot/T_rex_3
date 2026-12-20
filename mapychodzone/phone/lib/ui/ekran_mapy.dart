@@ -882,18 +882,25 @@ class _EkranMapyState extends State<EkranMapy> {
     );
     if (t == null || !mounted) return;
     final p = t.parking;
+    final petla = t.rodzaj == RodzajWycieczki.petla;
     await _otworz(
       ZapisanaTrasa(
-        nazwa: '${p.nazwa} → ${s.nazwa}',
+        nazwa: '${p.nazwa} → ${s.nazwa}${petla ? ' (pętla)' : ''}',
         region: _mozaika.regionW(p.lon, p.lat)?.id ?? '',
+        // pętla: szczyt jako przystanek (odcinki „na szczyt” i „z powrotem”), punkt „przez” na
+        // zejściu, żeby po zmianie planu trasa nadal wracała inną drogą, i cel na parkingu
         plan: PlanTrasy([
           PunktPlanu(p.lon, p.lat, RodzajPunktu.start, nazwa: p.nazwa),
-          PunktPlanu(s.lon, s.lat, RodzajPunktu.cel, nazwa: s.nazwa),
+          PunktPlanu(s.lon, s.lat, petla ? RodzajPunktu.przystanek : RodzajPunktu.cel, nazwa: s.nazwa),
+          if (petla) ...[
+            if (t.punktZejscia case (final lon, final lat)) PunktPlanu(lon, lat, RodzajPunktu.przez),
+            PunktPlanu(p.lon, p.lat, RodzajPunktu.cel, nazwa: p.nazwa),
+          ],
         ]),
         tryb: t.tryb,
-        powrot: false,
+        powrot: t.rodzaj == RodzajWycieczki.tamIZPowrotem,
         unikajStromych: t.unikajStromych,
-        tam: t.trasa,
+        tam: petla ? t.trasa : t.wejscie,
       ),
     );
   }
