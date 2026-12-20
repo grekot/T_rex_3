@@ -39,6 +39,7 @@ import '../trasa/na_przelaj.dart';
 import '../trasa/nawigacja.dart';
 import '../trasa/plan.dart';
 import '../trasa/trasa.dart';
+import '../trasa/trasy_na_szczyt.dart';
 import '../urzadzenie.dart';
 import '../wedrowki/magazyn_wedrowek.dart';
 import '../wedrowki/rejestrator.dart';
@@ -54,6 +55,7 @@ import 'o_aplikacji.dart';
 import 'panel_nawigacji.dart';
 import 'panel_trasy.dart';
 import 'punkty_got.dart';
+import 'trasy_na_szczyt.dart';
 import 'ekran_miejsc.dart';
 import 'okna_miejsc.dart';
 
@@ -840,18 +842,60 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Karta szczytu (schroniska, przełęczy…): opis i zdjęcia; „Dodaj do trasy” otwiera zwykłe menu
   /// punktu w tym miejscu.
   Future<void> _kartaSzczytu(Point<double> ekran, ObiektNaMapie s) async {
-    final naTrase = await _okno(
-      () => showModalBottomSheet<bool>(
+    final wybor = await _okno(
+      () => showModalBottomSheet<String>(
         context: context,
         isScrollControlled: true,
         constraints: const BoxConstraints(maxWidth: 640),
         builder: (ctx) => ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
-          child: KartaMiejsca(obiekt: s, zrodlo: _oMiejscu, naTrase: () => Navigator.pop(ctx, true)),
+          child: KartaMiejsca(
+            obiekt: s,
+            zrodlo: _oMiejscu,
+            naTrase: () => Navigator.pop(ctx, 'trasa'),
+            trasyZParkingow: _nawiguje ? null : () => Navigator.pop(ctx, 'parkingi'),
+          ),
         ),
       ),
     );
-    if (naTrase == true && mounted) await _menuMapy(ekran, LatLng(s.lat, s.lon));
+    if (!mounted) return;
+    if (wybor == 'trasa') await _menuMapy(ekran, LatLng(s.lat, s.lon));
+    if (wybor == 'parkingi') await _trasyZParkingow(s);
+  }
+
+  /// „Trasy z parkingów”: lista tras z najbliższych parkingów przy szlakach na szczyt [s]
+  /// (najkrótsza, najszybsza, najłagodniejsza); wybrana trafia do panelu trasy jak otwarta
+  /// zapisana trasa (bez liczenia; „Zapisz” doda ją do „Moich tras”).
+  Future<void> _trasyZParkingow(ObiektNaMapie s) async {
+    final obiekty = [for (final punkty in _punktyRegionow.values) ...punkty.obiekty];
+    final parkingi = parkingiDoSzczytu(obiekty, s.lat, s.lon);
+    final t = await _okno(
+      () => showModalBottomSheet<TrasaZParkingu>(
+        context: context,
+        isScrollControlled: true,
+        constraints: const BoxConstraints(maxWidth: 640),
+        builder: (ctx) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
+          child: OknoTrasNaSzczyt(szczyt: s, parkingi: parkingi, trasownik: widget.dane.trasownik),
+        ),
+      ),
+    );
+    if (t == null || !mounted) return;
+    final p = t.parking;
+    await _otworz(
+      ZapisanaTrasa(
+        nazwa: '${p.nazwa} → ${s.nazwa}',
+        region: _mozaika.regionW(p.lon, p.lat)?.id ?? '',
+        plan: PlanTrasy([
+          PunktPlanu(p.lon, p.lat, RodzajPunktu.start, nazwa: p.nazwa),
+          PunktPlanu(s.lon, s.lat, RodzajPunktu.cel, nazwa: s.nazwa),
+        ]),
+        tryb: t.tryb,
+        powrot: false,
+        unikajStromych: t.unikajStromych,
+        tam: t.trasa,
+      ),
+    );
   }
 
   /// Pasek „Szczyt: … / Dodaj do trasy” po wyszukaniu miejsca (null = nie ma go na ekranie).

@@ -239,9 +239,13 @@ class BRouter extends Trasownik {
 /// (`hiking-mountain`, `trekking`; kopie w assets/brouter) i tymi samymi parametrami.
 /// Wymaga internetu; serwer zezwala na zapytania z innych stron (CORS).
 class BRouterOnline extends Trasownik {
-  BRouterOnline({http.Client? klient}) : _klient = klient ?? http.Client();
+  BRouterOnline({http.Client? klient, this.przerwaPrzedPonowieniem = const Duration(seconds: 2)})
+      : _klient = klient ?? http.Client();
 
   final http.Client _klient;
+
+  /// Przerwa przed drugą próbą po chwilowym błędzie serwera ([bladTrwalyBRoutera]).
+  final Duration przerwaPrzedPonowieniem;
 
   @override
   Future<String> geojson(
@@ -250,18 +254,32 @@ class BRouterOnline extends Trasownik {
     List<Omijanie> omijaj = const [],
     String profil = profilPieszy,
   }) async {
-    final http.Response odp;
-    try {
-      odp = await _klient
-          .get(adresBRouteraOnline(punkty, parametry, omijaj: omijaj, profil: profil))
-          .timeout(const Duration(seconds: 60));
-    } on Object {
-      throw BladTrasy(bladBrakSerwera);
+    final adres = adresBRouteraOnline(punkty, parametry, omijaj: omijaj, profil: profil);
+    // brouter.de przy wielu zapytaniach naraz (np. „Trasy z parkingów”) czasem odpowiada 400,
+    // a to samo zapytanie chwilę później przechodzi: jedna powtórka
+    for (var proba = 1;; proba++) {
+      final http.Response odp;
+      try {
+        odp = await _klient.get(adres).timeout(const Duration(seconds: 60));
+      } on Object {
+        throw BladTrasy(bladBrakSerwera);
+      }
+      final tekst = utf8.decode(odp.bodyBytes, allowMalformed: true);
+      if (odp.statusCode == 200) return tekst;
+      if (proba >= 2 || bladTrwalyBRoutera(tekst)) throw BladTrasy(opisBleduBRoutera(tekst.trim()));
+      await Future<void>.delayed(przerwaPrzedPonowieniem);
     }
-    final tekst = utf8.decode(odp.bodyBytes, allowMalformed: true);
-    if (odp.statusCode != 200) throw BladTrasy(opisBleduBRoutera(tekst.trim()));
-    return tekst;
   }
+}
+
+/// Błąd BRoutera, którego powtórka nie naprawi: punkt poza danymi albo brak przejścia.
+bool bladTrwalyBRoutera(String komunikat) {
+  final k = komunikat.toLowerCase();
+  return k.contains('not mapped') ||
+      k.contains('datafile') ||
+      k.contains('segment') ||
+      k.contains('no track found') ||
+      k.contains('nie znaleziono');
 }
 
 /// Telefon: BRouter offline, gdy są pobrane dane tras dla punktów ([maDane]); inaczej, albo gdy

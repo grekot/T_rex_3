@@ -1,0 +1,163 @@
+import 'dart:math' as math;
+
+import '../mapa/punkty_nazwane.dart';
+import 'brouter.dart';
+import 'plan.dart';
+import 'trasa.dart';
+
+/// „Trasy z parkingów” (od 20.12.2026): z karty szczytu lista tras z najbliższych parkingów
+/// przy początku szlaku w trzech wersjach: najkrótsza, najszybsza (czas DIN 33466) i z najłagodniejszymi
+/// podejściami (najmniejsze nachylenie na 100 m). Trasy w jedną stronę: z parkingu na szczyt.
+
+/// Ile parkingów sprawdzamy (najbliższych w linii prostej).
+const parkingowDoSzczytu = 4;
+
+/// Najdalszy parking w linii prostej od szczytu (m).
+const maksOdlegloscParkingu = 12000.0;
+
+/// Parkingi do tras na szczyt: najbliższe w linii prostej z rangą 3 (przy początku albo końcu
+/// szlaku, `narzedzia/punkty.mjs`), do [maksM]. Gdy takich nie ma, najbliższe jakiekolwiek.
+List<ObiektNaMapie> parkingiDoSzczytu(
+  Iterable<ObiektNaMapie> obiekty,
+  double lat,
+  double lon, {
+  int ile = parkingowDoSzczytu,
+  double maksM = maksOdlegloscParkingu,
+}) {
+  final blisko = [
+    for (final o in obiekty)
+      if (o.typ == 'parking' && odlegloscM(lat, lon, o.lat, o.lon) <= maksM) o,
+  ]..sort((a, b) => odlegloscM(lat, lon, a.lat, a.lon).compareTo(odlegloscM(lat, lon, b.lat, b.lon)));
+  // ten sam parking bywa w dwóch regionach (pas na styku): zostaje jeden
+  final bezPowtorzen = <ObiektNaMapie>[];
+  for (final o in blisko) {
+    if (!bezPowtorzen.any((p) => odlegloscM(p.lat, p.lon, o.lat, o.lon) < 30)) bezPowtorzen.add(o);
+  }
+  final przySzlaku = [
+    for (final o in bezPowtorzen)
+      if ((o.ranga ?? 9) <= 3) o,
+  ];
+  return (przySzlaku.isNotEmpty ? przySzlaku : bezPowtorzen).take(ile).toList();
+}
+
+/// Wersje tras na szczyt.
+enum WariantTrasy {
+  najkrotsza('Najkrótsza'),
+  najszybsza('Najszybsza'),
+  najlagodniejsza('Najłagodniejsze podejścia');
+
+  const WariantTrasy(this.etykieta);
+  final String etykieta;
+}
+
+/// Jedna policzona trasa z parkingu na szczyt.
+class TrasaZParkingu {
+  TrasaZParkingu(this.parking, this.tryb, this.unikajStromych, this.trasa) : nachylenie = maksNachylenie(trasa);
+
+  final ObiektNaMapie parking;
+  final TrybTrasy tryb;
+  final bool unikajStromych;
+  final Trasa trasa;
+
+  /// Największe nachylenie podejścia na 100 m (%), [maksNachylenie].
+  final double nachylenie;
+}
+
+/// Największe nachylenie podejścia (%) na odcinku ok. [oknoM] metrów (średnie na tym odcinku,
+/// więc pojedynczy skok wysokości z modelu terenu go nie zawyża). Krótsza trasa: cała. 0 bez
+/// wysokości albo bez podejść.
+double maksNachylenie(Trasa t, {double oknoM = 100}) {
+  final p = [
+    for (final x in t.punkty)
+      if (x.wysokosc != null) x,
+  ];
+  if (p.length < 2) return 0;
+  final okno = math.min(oknoM, p.last.odStartu - p.first.odStartu);
+  if (okno <= 0) return 0;
+  var maks = 0.0;
+  var j = 0;
+  for (var i = 0; i < p.length; i++) {
+    if (j < i) j = i;
+    while (j < p.length - 1 && p[j].odStartu - p[i].odStartu < okno) {
+      j++;
+    }
+    final d = p[j].odStartu - p[i].odStartu;
+    if (d < okno * 0.999) break; // do końca trasy zostało mniej niż okno
+    final spadek = (p[j].wysokosc! - p[i].wysokosc!) / d * 100;
+    if (spadek > maks) maks = spadek;
+  }
+  return maks;
+}
+
+/// Ustawienia BRoutera liczone dla każdego parkingu: najkrótsza droga (bez premii za szlaki),
+/// szlakami (zwykle najwygodniej i najszybciej) i z unikaniem stromych podejść.
+const ustawieniaTrasNaSzczyt = [
+  (TrybTrasy.najkrocej, false),
+  (TrybTrasy.szlakami, false),
+  (TrybTrasy.szlakiISkroty, true),
+];
+
+/// Liczy trasy z każdego parkingu na szczyt (po kolei, żeby nie zasypać brouter.de).
+/// [postep]: (zrobione, wszystkie). Parking, z którego nie da się wyznaczyć trasy, jest pomijany.
+Future<List<TrasaZParkingu>> policzTrasyNaSzczyt(
+  Trasownik trasownik,
+  ObiektNaMapie szczyt,
+  List<ObiektNaMapie> parkingi, {
+  void Function(int zrobione, int wszystkie)? postep,
+  bool Function()? przerwij,
+}) async {
+  final wynik = <TrasaZParkingu>[];
+  final wszystkie = parkingi.length * ustawieniaTrasNaSzczyt.length;
+  var zrobione = 0;
+  for (final p in parkingi) {
+    for (final (tryb, strome) in ustawieniaTrasNaSzczyt) {
+      if (przerwij?.call() ?? false) return wynik;
+      try {
+        final t = await trasownik.oblicz([(p.lon, p.lat), (szczyt.lon, szczyt.lat)], tryb: tryb, unikajStromych: strome);
+        if (t.punkty.length >= 2) wynik.add(TrasaZParkingu(p, tryb, strome, t));
+      } on BladTrasy {
+        // np. parking poza danymi tras: zostają pozostałe
+      }
+      postep?.call(++zrobione, wszystkie);
+    }
+  }
+  return wynik;
+}
+
+/// Dla każdej wersji: najlepsze trasy według jej miary, najwyżej jedna z każdego parkingu,
+/// najwyżej [ile]. Najłagodniejsze: najmniejsze nachylenie na 100 m (przy równym, w granicach
+/// 1 punktu procentowego, mniej podejść).
+Map<WariantTrasy, List<TrasaZParkingu>> wybierzWarianty(List<TrasaZParkingu> trasy, {int ile = 3}) {
+  int porownaj(WariantTrasy w, TrasaZParkingu a, TrasaZParkingu b) => switch (w) {
+        WariantTrasy.najkrotsza => a.trasa.dlugosc.compareTo(b.trasa.dlugosc),
+        WariantTrasy.najszybsza => a.trasa.czas.compareTo(b.trasa.czas) != 0
+            ? a.trasa.czas.compareTo(b.trasa.czas)
+            : a.trasa.dlugosc.compareTo(b.trasa.dlugosc),
+        WariantTrasy.najlagodniejsza => (a.nachylenie - b.nachylenie).abs() >= 1
+            ? a.nachylenie.compareTo(b.nachylenie)
+            : a.trasa.podejscia.compareTo(b.trasa.podejscia),
+      };
+  return {
+    for (final w in WariantTrasy.values)
+      w: () {
+        final posortowane = [...trasy]..sort((a, b) => porownaj(w, a, b));
+        final wybrane = <TrasaZParkingu>[];
+        for (final t in posortowane) {
+          if (wybrane.any((x) => identical(x.parking, t.parking))) continue;
+          wybrane.add(t);
+          if (wybrane.length == ile) break;
+        }
+        return wybrane;
+      }(),
+  };
+}
+
+/// Kierunek z punktu A do B po polsku w skrócie („pn.”, „pd.-zach.”…).
+String kierunek(double latA, double lonA, double latB, double lonB) {
+  final y = math.sin((lonB - lonA) * math.pi / 180) * math.cos(latB * math.pi / 180);
+  final x = math.cos(latA * math.pi / 180) * math.sin(latB * math.pi / 180) -
+      math.sin(latA * math.pi / 180) * math.cos(latB * math.pi / 180) * math.cos((lonB - lonA) * math.pi / 180);
+  final az = (math.atan2(y, x) * 180 / math.pi + 360) % 360;
+  const nazwy = ['pn.', 'pn.-wsch.', 'wsch.', 'pd.-wsch.', 'pd.', 'pd.-zach.', 'zach.', 'pn.-zach.'];
+  return nazwy[((az + 22.5) ~/ 45) % 8];
+}

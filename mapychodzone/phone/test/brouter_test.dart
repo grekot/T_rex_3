@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mapychodzone/trasa/brouter.dart';
 import 'package:mapychodzone/trasa/plan.dart';
 import 'package:mapychodzone/trasa/trasa.dart';
@@ -133,5 +135,26 @@ void main() {
     expect(u.queryParameters['profile'], 'trekking');
     expect(u.queryParameters['profile:ignore_cycleroutes'], '1');
     expect(adresBRouteraOnline([start, cel], const {}).queryParameters['profile'], 'hiking-mountain');
+  });
+
+  test('brouter.de: chwilowy błąd 400 – jedna powtórka; „poza danymi” bez powtórki', () async {
+    var zapytan = 0;
+    final chwilowy = BRouterOnline(
+      przerwaPrzedPonowieniem: Duration.zero,
+      klient: MockClient((r) async => ++zapytan == 1 ? http.Response('', 400) : http.Response('{"ok":1}', 200)),
+    );
+    expect(await chwilowy.geojson([start, cel], const {}), '{"ok":1}');
+    expect(zapytan, 2);
+
+    zapytan = 0;
+    final poza = BRouterOnline(
+      przerwaPrzedPonowieniem: Duration.zero,
+      klient: MockClient((r) async {
+        zapytan++;
+        return http.Response('position not mapped in existing datafile', 400);
+      }),
+    );
+    await expectLater(poza.geojson([start, cel], const {}), throwsA(isA<BladTrasy>()));
+    expect(zapytan, 1);
   });
 }

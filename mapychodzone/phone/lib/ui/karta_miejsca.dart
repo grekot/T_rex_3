@@ -11,13 +11,16 @@ import '../mapa/wyszukiwanie.dart' show nazwaRodzaju;
 /// Wszystko z sieci; bez niej sama nazwa. Parking: opłata, miejsca i nawierzchnia z OSM, dojazd
 /// samochodem (Google Maps), bez Wikipedii i zdjęć.
 class KartaMiejsca extends StatefulWidget {
-  const KartaMiejsca({super.key, required this.obiekt, required this.zrodlo, this.naTrase});
+  const KartaMiejsca({super.key, required this.obiekt, required this.zrodlo, this.naTrase, this.trasyZParkingow});
 
   final ObiektNaMapie obiekt;
   final OMiejscu zrodlo;
 
   /// „Dodaj do trasy”: zamyka kartę i otwiera zwykłe menu punktu w tym miejscu.
   final VoidCallback? naTrase;
+
+  /// „Trasy z parkingów” (tylko szczyt): zamyka kartę i liczy trasy z najbliższych parkingów.
+  final VoidCallback? trasyZParkingow;
 
   @override
   State<KartaMiejsca> createState() => _KartaMiejscaState();
@@ -110,6 +113,13 @@ class _KartaMiejscaState extends State<KartaMiejsca> {
                     icon: const Icon(Icons.directions_car_outlined),
                     label: const Text('Dojazd (Google Maps)'),
                   ),
+                if (o.typ == 'szczyt')
+                  if (widget.trasyZParkingow case final trasy?)
+                    TextButton.icon(
+                      onPressed: trasy,
+                      icon: const Icon(Icons.alt_route),
+                      label: const Text('Trasy z parkingów'),
+                    ),
                 if (widget.naTrase case final naTrase?)
                   FilledButton.tonalIcon(
                     onPressed: naTrase,
