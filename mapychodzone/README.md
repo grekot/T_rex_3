@@ -3,7 +3,12 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.31** (7.12.2026): szlaki rowerowe (relacje OSM `route=bicycle` i `route=mtb`; warstwa
+Stan: **0.0.32** (20.12.2026): „Trasy z parkingów” na karcie szczytu: do 4 najbliższych parkingów
+przy początku szlaku (ranga 3, do 12 km), z każdego 3 trasy BRouterem (Najkrócej, Szlakami, bez stromych),
+lista w trzech wersjach: najkrótsza, najszybsza (czas DIN) i z najłagodniejszymi podejściami (najmniejsze
+nachylenie na 100 m, najwyżej 2× dłuższa od najkrótszej); wybrana trasa trafia do panelu trasy
+(`lib/trasa/trasy_na_szczyt.dart`). Chwilowy błąd brouter.de (400 przy wielu zapytaniach) ponawiany raz.
+0.0.31 (7.12.2026): szlaki rowerowe (relacje OSM `route=bicycle` i `route=mtb`; warstwa
 `rowery` w kafelkach szlaków regionów od poprawki wydania danych 7.12.2026) jako różowy pas pod pieszymi
 (MTB przerywany) z numerami, włączane przełącznikiem „Szlaki rowerowe” w menu (domyślnie wyłączone,
 zapamiętywane). Tryb trasy „Rowerem”: profil BRoutera `trekking` (telefon offline, strona brouter.de),
