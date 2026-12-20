@@ -3,7 +3,11 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.32** (20.12.2026): „Trasy z parkingów” na karcie szczytu: do 4 najbliższych parkingów
+Stan: **0.0.33** (20.12.2026): „Trasy z parkingów” w jedną stronę, tam i z powrotem (domyślnie)
+albo jako pętla: zejście do tego samego parkingu inną drogą (BRouter z omijaniem drogi wejścia,
+zejście pokrywające się z wejściem w ponad 50 % odpada); w mapie pętla ma szczyt jako przystanek
+i punkt „przez” na zejściu.
+0.0.32 (20.12.2026): „Trasy z parkingów” na karcie szczytu: do 4 najbliższych parkingów
 przy początku szlaku (ranga 3, do 12 km), z każdego 3 trasy BRouterem (Najkrócej, Szlakami, bez stromych),
 lista w trzech wersjach: najkrótsza, najszybsza (czas DIN) i z najłagodniejszymi podejściami (najmniejsze
 nachylenie na 100 m, najwyżej 2× dłuższa od najkrótszej); wybrana trasa trafia do panelu trasy
