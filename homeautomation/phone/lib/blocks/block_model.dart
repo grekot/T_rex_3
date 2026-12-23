@@ -605,8 +605,11 @@ class RuleDoc {
     return doc.._loaded = doc._tree();
   }
 
-  /// Szkic zapisany przez [toDraft]; [source] - wersja z huba (nowa reguła: pusta).
-  factory RuleDoc.fromDraft(Json j, Automation source, {int hat = hatId, bool scene = false}) {
+  /// Szkic zapisany przez [toDraft]; [now] - wersja z huba (nowa reguła: pusta). Szkic pamięta, z której wersji
+  /// powstał, więc zapis po cudzej zmianie ostrzeże.
+  factory RuleDoc.fromDraft(Json j, Automation now, {int hat = hatId, bool scene = false}) {
+    final base = j['updatedAt'];
+    final source = j.containsKey('updatedAt') ? now.basedOn(base is num ? base.toInt() : null) : now;
     List<Json> list(Object? v) => [
       for (final x in (v is List ? v : const []))
         if (x is Map) x.cast<String, dynamic>(),
@@ -665,6 +668,7 @@ class RuleDoc {
   );
 
   Json toDraft() => {
+    'updatedAt': source.updatedAt,
     'name': name,
     'enabled': enabled,
     'mode': mode,

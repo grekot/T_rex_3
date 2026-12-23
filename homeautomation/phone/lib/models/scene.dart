@@ -109,6 +109,16 @@ class Scene {
   Scene copyWith({String? name, List<SceneAction>? actions}) =>
       Scene(id: id, name: name ?? this.name, actions: actions ?? this.actions, extra: extra);
 
+  /// Ta sama scena, edytowana od wersji [at] (szkic mógł powstać z dawniejszej).
+  Scene basedOn(int? at) => at == updatedAt
+      ? this
+      : Scene(
+          id: id,
+          name: name,
+          actions: actions,
+          extra: at == null ? ({...extra}..remove('updatedAt')) : {...extra, 'updatedAt': at},
+        );
+
   factory Scene.fromJson(String id, Json j) => Scene(
     id: id,
     name: asString(j['name'], 'name', 'Scena'),

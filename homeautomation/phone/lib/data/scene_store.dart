@@ -5,12 +5,15 @@ import '../models/scene.dart';
 import 'cloud_access.dart';
 import 'cloud_store.dart';
 import 'dashboard_store.dart';
+import 'doc_versions.dart';
+import 'errors.dart';
 
 /// Sceny domu (`homes/{h}/scenes`): czytają domownicy, pisze właściciel. Bez konta - w telefonie.
 abstract class SceneStore {
   Stream<List<Scene>> watch(String homeId);
 
-  /// Zwraca `updatedAt` zapisane w chmurze; null = scena jest tylko w telefonie.
+  /// Zwraca `updatedAt` zapisane w chmurze; null = scena jest tylko w telefonie. Gdy scenę zmieniono w innym
+  /// miejscu, pierwszy zapis rzuca `RuleChangedException`.
   Future<int?> save(String homeId, Scene scene);
 
   Future<void> remove(String homeId, String sceneId);
@@ -27,12 +30,15 @@ List<Scene> _parse(Object? v) {
 }
 
 class CloudSceneStore implements SceneStore {
-  CloudSceneStore(this.store, {TextCache? cache}) : cache = cache ?? PrefsTextCache();
+  CloudSceneStore(this.store, {TextCache? cache, DateTime Function()? clock})
+    : cache = cache ?? PrefsTextCache(),
+      clock = clock ?? DateTime.now;
 
   final CloudStore store;
 
   /// Kopia na czas bez internetu (kafelki scen na pulpicie).
   final TextCache cache;
+  final DateTime Function() clock;
 
   @override
   Stream<List<Scene>> watch(String homeId) {
@@ -54,18 +60,45 @@ class CloudSceneStore implements SceneStore {
     return c.stream;
   }
 
-  /// `updatedAt` = teraz (ms): hub przy uzgadnianiu bierze nowszą wersję (pkt 11).
+  /// Klucze: ścieżka sceny, bo dom można zmienić.
+  final _versions = DocVersions();
+
+  static const _timeout = Duration(seconds: 15);
+
+  /// `updatedAt` nowsze niż w bazie: hub przy uzgadnianiu bierze nowszą wersję (pkt 11). Cudza zmiana albo usunięcie
+  /// od czasu odczytu: pierwszy zapis rzuca [RuleChangedException], drugi świadomie zastępuje.
   @override
   Future<int?> save(String homeId, Scene scene) async {
-    final now = DateTime.now().millisecondsSinceEpoch, before = scene.updatedAt;
-    // Zegar tego urządzenia może się spóźniać.
-    final at = before != null && before >= now ? before + 1 : now;
-    await store.write('homes/$homeId/scenes/${scene.id}', {...scene.toJson(), 'updatedAt': at});
+    final path = 'homes/$homeId/scenes/${scene.id}';
+    // Bez internetu baza sama czeka bez końca.
+    final now = toJsonObject(
+      await store
+          .read(path)
+          .timeout(
+            _timeout,
+            onTimeout: () => throw const ThermostatException(
+              'Baza nie odpowiada, nic nie zapisano. Sprawdź internet i spróbuj jeszcze raz.',
+            ),
+          ),
+    );
+    final at = _versions.stamp(path, name: scene.name, base: scene.updatedAt, current: now, now: clock());
+    _versions.mine[path] = at;
+    await store
+        .write(path, {...scene.toJson(), 'updatedAt': at})
+        .timeout(
+          _timeout,
+          onTimeout: () =>
+              throw const ThermostatException('Baza nie potwierdziła zapisu. Sprawdź internet i zapisz jeszcze raz.'),
+        );
     return at;
   }
 
   @override
-  Future<void> remove(String homeId, String sceneId) => store.write('homes/$homeId/scenes/$sceneId', null);
+  Future<void> remove(String homeId, String sceneId) async {
+    final path = 'homes/$homeId/scenes/$sceneId';
+    await store.write(path, null);
+    _versions.mine[path] = null;
+  }
 }
 
 class LocalSceneStore implements SceneStore {

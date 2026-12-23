@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/controllers/device_hub.dart';
+import 'package:homeautomation/controllers/field_errors.dart';
 import 'package:homeautomation/data/cloud_access.dart';
 import 'package:homeautomation/data/connection_manager.dart';
 import 'package:homeautomation/data/device_store.dart';
@@ -31,6 +32,7 @@ import 'package:homeautomation/models/thermostat_config.dart';
 import 'package:homeautomation/models/thermostat_state.dart';
 
 import 'models_test.dart' show configJson, stateJson;
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -331,11 +333,12 @@ void main() {
     ]);
     await settle();
     node.errors = {'on1': 'forbidden'};
+    // Na zajętym komputerze błąd zdąży zniknąć, zanim test spojrzy, więc szukamy go wśród narysowanych.
+    final before = renders.length, shown = describeErrors(node.errors);
+    bool drawn() => renders.skip(before).any((r) => ((r['1'] as List).first as Map)['subtitle'] == shown);
     await runtime.tap(1, 0);
-    await settle();
-    expect(cell(1)['subtitle'], isNot('Włączone'));
-    await Future<void>.delayed(const Duration(milliseconds: 60));
-    expect(cell(1)['subtitle'], 'Włączone');
+    await until(drawn, 'błąd na kratce');
+    await until(() => cell(1)['subtitle'] == 'Włączone', 'powrót stanu');
   });
 
   test('scena idzie przez huba', () async {

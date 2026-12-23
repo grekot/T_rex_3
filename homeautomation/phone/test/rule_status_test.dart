@@ -2,8 +2,11 @@
 // spóźniona odpowiedź i telefon poza domem.
 // ignore_for_file: depend_on_referenced_packages (pamięć telefonu w testach)
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:homeautomation/blocks/block_automation.dart';
 import 'package:homeautomation/controllers/device_controller.dart';
 import 'package:homeautomation/controllers/device_hub.dart';
 import 'package:homeautomation/data/automation_store.dart';
@@ -284,13 +287,68 @@ void main() {
       expect(s.acks!.note(), isNull);
       expect(s.acks!.remark('nowa', 1), isNull);
     });
+  });
 
-    test('scena: zapis zwraca wersję, o którą pytamy hub; późny zegar jej nie cofa', () async {
-      final db = MemoryCloudStore(), store = CloudSceneStore(db, cache: MemoryTextCache());
-      final at = await store.save('dom', const Scene(id: 's', name: 'S'));
-      expect((db.get('homes/dom/scenes/s')! as Map)['updatedAt'], at);
-      final ahead = Scene.fromJson('s', const {'name': 'S', 'actions': <Object>[], 'updatedAt': 9999999999999});
-      expect(await store.save('dom', ahead), 10000000000000);
+  group('równoczesna edycja sceny', () {
+    const path = 'homes/dom/scenes/s';
+    Json doc(String name, int? at) => {'name': name, 'actions': <Object>[], 'updatedAt': ?at};
+    (MemoryCloudStore, CloudSceneStore) open() {
+      final db = MemoryCloudStore();
+      final now = DateTime.fromMillisecondsSinceEpoch(5000);
+      return (db, CloudSceneStore(db, cache: MemoryTextCache(), clock: () => now));
+    }
+
+    test('zapis zwraca wersję, o którą pytamy hub; późny zegar jej nie cofa', () async {
+      final (db, store) = open();
+      expect(await store.save('dom', const Scene(id: 's', name: 'S')), 5000);
+      expect((db.get(path)! as Map)['updatedAt'], 5000);
+      // Dalszy zapis bez odczytu: to moja wersja, a zegar stoi.
+      expect(await store.save('dom', const Scene(id: 's', name: 'S2')), 5001);
+      db.set(path, doc('Z huba', 9000));
+      expect(await store.save('dom', Scene.fromJson('s', doc('Moja', 9000))), 9001);
+    });
+
+    test('cudza zmiana: pierwszy zapis ostrzega, drugi zastępuje', () async {
+      final (db, store) = open();
+      final mine = Scene.fromJson('s', doc('Moja', 100));
+      db.set(path, doc('Cudza', 200));
+      await expectLater(
+        store.save('dom', mine),
+        throwsA(isA<RuleChangedException>().having((e) => e.message, 'treść', contains('„Moja” zmieniono'))),
+      );
+      expect((db.get(path)! as Map)['name'], 'Cudza');
+      await store.save('dom', mine);
+      expect((db.get(path)! as Map)['name'], 'Moja');
+      // Kolejna cudza zmiana ostrzega od nowa.
+      db.set(path, doc('Znowu cudza', 9000));
+      await expectLater(store.save('dom', mine), throwsA(isA<RuleChangedException>()));
+    });
+
+    test('cudze usunięcie: nie wraca po cichu; własne nie ostrzega', () async {
+      final (db, store) = open();
+      final mine = Scene.fromJson('s', doc('Moja', 100));
+      await expectLater(
+        store.save('dom', mine),
+        throwsA(isA<RuleChangedException>().having((e) => e.gone, 'usunięta', isTrue)),
+      );
+      expect(db.get(path), isNull);
+      await store.save('dom', mine);
+      expect((db.get(path)! as Map)['name'], 'Moja');
+      await store.remove('dom', 's');
+      await store.save('dom', mine);
+      expect(db.get(path), isNotNull);
+    });
+
+    test('szkic pamięta wersję, z której powstał', () {
+      final scene = AutomationDoc.scene(Automation(id: 's', name: 'S', updatedAt: 100));
+      scene.name = 'Szkic';
+      final draft = jsonDecode(jsonEncode(scene.toDraft())) as Json;
+      final now = [Automation(id: 's', name: 'Cudza', updatedAt: 200)];
+      expect(AutomationDoc.fromDraft(draft, now, scene: true).stacks.single.source.updatedAt, 100);
+      expect(AutomationDoc.fromDraft(draft, now).toAutomations(newId: 'x').single.updatedAt, 100);
+      // Szkice ze starszej aplikacji nie mają tego pola.
+      ((draft['stacks'] as List).single as Map).remove('updatedAt');
+      expect(AutomationDoc.fromDraft(draft, now, scene: true).stacks.single.source.updatedAt, 200);
     });
   });
 
@@ -372,6 +430,34 @@ void main() {
         await close(t);
       }
     });
+
+    for (final form in [false, true]) {
+      testWidgets('scena zmieniona gdzie indziej: ostrzeżenie w ${form ? 'formularzu' : 'puzlach'}', (t) async {
+        final home = await open(t, DemoHub.ok, (hub) => ScenePickerScreen(hub: hub, pick: false));
+        String name() => (home.store.get('homes/dom/scenes/wieczor')! as Map)['name'] as String;
+        await t.tap(find.byKey(const Key('pickScene-wieczor')));
+        await _settle(t);
+        if (form) {
+          await t.tap(find.byKey(const Key('blockMenu')));
+          await _settle(t);
+          await t.tap(find.text('Edytuj w formularzu'));
+          await _settle(t);
+        }
+        home.store.set('homes/dom/scenes/wieczor/name', 'Cudza');
+        home.store.set('homes/dom/scenes/wieczor/updatedAt', 77);
+        await _settle(t);
+        final save = find.byKey(Key(form ? 'sceneSave' : 'blockSave'));
+        await t.tap(save);
+        await _settle(t);
+        expect(find.textContaining('zmieniono w międzyczasie w innym miejscu'), findsOneWidget);
+        expect(name(), 'Cudza');
+        expect(save, findsOneWidget, reason: 'edytor zostaje otwarty');
+        await t.tap(save);
+        await _settle(t);
+        expect(name(), 'Wieczór');
+        await close(t);
+      });
+    }
 
     testWidgets('scena: przyjęta, a potem powód odrzucenia', (t) async {
       final home = await open(t, DemoHub.confirms, (hub) => ScenePickerScreen(hub: hub, pick: false));

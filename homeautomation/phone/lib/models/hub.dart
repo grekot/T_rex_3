@@ -336,6 +336,21 @@ class Automation {
     omitted: omitted,
   );
 
+  /// Ta sama reguła, edytowana od wersji [updatedAt] (szkic mógł powstać z dawniejszej).
+  Automation basedOn(int? updatedAt) => Automation(
+    id: id,
+    name: name,
+    enabled: enabled,
+    when: when,
+    conditions: conditions,
+    then: then,
+    mode: mode,
+    updatedAt: updatedAt,
+    owner: owner,
+    extra: extra,
+    omitted: omitted,
+  );
+
   /// Automatyka z kilku stosów to kilka reguł o wspólnym [group] (dopisuje je aplikacja, hub tylko przechowuje).
   String? get group => extra['group'] is String && extra['group'] != '' ? extra['group'] as String : null;
 

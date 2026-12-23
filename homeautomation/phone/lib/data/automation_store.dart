@@ -6,30 +6,12 @@ import '../controllers/device_controller.dart';
 import '../models/hub.dart';
 import '../models/json_utils.dart';
 import 'cloud_store.dart';
+import 'doc_versions.dart';
 import 'errors.dart';
 import 'hub_api.dart';
 import 'rule_acks.dart';
 
-/// Regułę zmieniono albo usunięto w innym miejscu, odkąd ją odczytano. Nic nie zapisano; ponowny zapis tej samej
-/// reguły świadomie zastępuje tamtą wersję.
-class RuleChangedException extends ThermostatException {
-  RuleChangedException(this.name, {this.gone = false})
-    : super(
-        gone
-            ? '„$name” usunięto w międzyczasie w innym miejscu. Nic nie zapisano. '
-                  'Zapisz jeszcze raz, żeby ją przywrócić.'
-            : '„$name” zmieniono w międzyczasie w innym miejscu. Nic nie zapisano. '
-                  'Zapisz jeszcze raz, żeby zastąpić tamtą wersję swoją.',
-      );
-
-  final String name;
-  final bool gone;
-
-  /// Zapis prosto z listy (przełącznik, harmonogram): lista czyta się wtedy od nowa.
-  String get inList =>
-      '„$name” ${gone ? 'usunięto' : 'zmieniono'} w międzyczasie w innym miejscu. Nic nie zapisano, '
-      'lista jest już aktualna.';
-}
+export 'doc_versions.dart' show RuleChangedException;
 
 /// Automatyki huba (pkt 11, ARCHITEKTURA pkt 4.5). W domu - wprost w hubie (`/api/automations`, z diagnostyką
 /// i „uruchom teraz”; hub sam przenosi zmiany do chmury); poza domem - `homes/{h}/automations/{id}` z `updatedAt`
@@ -70,12 +52,11 @@ class HubAutomations {
   @protected
   RuleAcks makeAcks() => RuleAcks(store: store!, homeId: homeId!, hubId: hub.device.id);
 
+  final _versions = DocVersions();
+
   /// Moje zapisy: id → `updatedAt`, null = usunięta.
   @protected
-  final mine = <String, int?>{};
-
-  /// O tej wersji cudzej zmiany już ostrzegliśmy: id → jej `updatedAt`.
-  final _warned = <String, int?>{};
+  Map<String, int?> get mine => _versions.mine;
 
   /// Reguła, którą zapis by zastąpił: w domu z huba, poza domem z bazy.
   @protected
@@ -95,24 +76,10 @@ class HubAutomations {
     );
   }
 
-  /// `updatedAt` do zapisu [a]; pierwszy zapis na cudzej, nowszej niż odczytana wersji rzuca [RuleChangedException].
-  /// Odczyt i zapis to dwa kroki: zmiana dokładnie pomiędzy nimi przejdzie niezauważona.
+  /// `updatedAt` do zapisu [a] albo [RuleChangedException], patrz [DocVersions.stamp].
   @protected
-  Future<int> stamp(Automation a) async {
-    final id = a.id, j = await readRule(id);
-    final at = j?['updatedAt'] is num ? (j!['updatedAt'] as num).toInt() : null;
-    bool same(int? v) => at == v && (j != null || v == null);
-    // Moja wersja liczy się także wtedy, gdy zapis nie zdążył się potwierdzić.
-    if (!same(a.updatedAt) &&
-        !(mine.containsKey(id) && same(mine[id])) &&
-        !(_warned.containsKey(id) && _warned[id] == at)) {
-      _warned[id] = at;
-      throw RuleChangedException(a.name, gone: j == null);
-    }
-    // Zegar tego urządzenia może się spóźniać, a przy uzgadnianiu wygrywa nowszy zapis.
-    final now = clock().millisecondsSinceEpoch;
-    return at != null && at >= now ? at + 1 : now;
-  }
+  Future<int> stamp(Automation a) async =>
+      _versions.stamp(a.id, name: a.name, base: a.updatedAt, current: await readRule(a.id), now: clock());
 
   /// Rzuca [HubInvalidException] z listą problemów, gdy hub odrzuci regułę, i [RuleChangedException].
   Future<void> save(Automation a) async {

@@ -169,7 +169,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   /// Wersja z huba: stosy automatyki albo jedna scena (nazwa i kroki).
   late final List<Automation> _sources = [
     if (widget.scene case final s?)
-      Automation(id: s.id, name: s.name, then: [for (final a in s.actions) a.toJson()])
+      Automation(id: s.id, name: s.name, then: [for (final a in s.actions) a.toJson()], updatedAt: s.updatedAt)
     else ...[
       ?widget.initial,
       ...widget.more,
@@ -1544,10 +1544,12 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   }
 
   /// Scena z bloków. Nietknięte kroki i pola, których ta wersja nie zna, zostają bez zmian.
-  Scene _scene() => (widget.scene ?? Scene(id: _newId ??= newLocalId('s'), name: '')).copyWith(
-    name: doc.name,
-    actions: [for (final j in doc.stacks.single.toAutomation().then) ?SceneAction.fromJson(j)],
-  );
+  Scene _scene() => (widget.scene ?? Scene(id: _newId ??= newLocalId('s'), name: ''))
+      .copyWith(
+        name: doc.name,
+        actions: [for (final j in doc.stacks.single.toAutomation().then) ?SceneAction.fromJson(j)],
+      )
+      .basedOn(doc.stacks.single.source.updatedAt);
 
   Future<void> _saveScene() async {
     final navigator = Navigator.of(context);
@@ -2107,7 +2109,17 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           const Divider(height: 28),
           Text('Przebieg próby', style: theme.textTheme.titleSmall),
           const SizedBox(height: 6),
-          if (_trial.isEmpty) const Text('Próba (▶) pokaże blok po bloku, co by się stało. Niczym nie steruje.'),
+          if (_trial.isEmpty)
+            const Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: 'Próba ('),
+                  // Znaku ▶ nie ma w Roboto; ikona ta sama co na przycisku.
+                  WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(Icons.play_arrow_outlined, size: 18)),
+                  TextSpan(text: ') pokaże blok po bloku, co by się stało. Niczym nie steruje.'),
+                ],
+              ),
+            ),
           for (final (i, s) in _trial.indexed)
             if (_trialAt < 0 || i <= _trialAt)
               Padding(

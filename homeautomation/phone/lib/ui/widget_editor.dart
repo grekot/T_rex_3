@@ -795,11 +795,8 @@ Future<Scene?> openSceneEditor(
       : HubAutomations(hub: controller, store: cloud.available ? cloud.store : null, homeId: cloud.homeId);
   Future<void> save(Scene s) async {
     try {
-      // Bez internetu baza sama czeka bez końca.
-      final at = await services.scenes.save(hub.homeId, s).timeout(const Duration(seconds: 15));
+      final at = await services.scenes.save(hub.homeId, s);
       if (at != null) acks?.track(s.id, (name: s.name, at: at, deleted: false));
-    } on TimeoutException {
-      throw const ThermostatException('Baza nie odpowiada. Sprawdź internet i zapisz jeszcze raz.');
     } on ThermostatException {
       rethrow;
     } on Object catch (e) {
@@ -1099,7 +1096,7 @@ class _SceneEditorScreenState extends State<SceneEditorScreen> {
       unawaited(widget.hub.reloadHubs());
       navigator.pop(scene);
     } on Object catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Nie zapisano sceny: $e')));
+      messenger.showSnackBar(SnackBar(content: Text(e is ThermostatException ? e.message : 'Nie zapisano sceny: $e')));
       if (mounted) setState(() => _saving = false);
     }
   }
