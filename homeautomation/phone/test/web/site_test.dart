@@ -164,6 +164,27 @@ void main() {
     await close(t);
   });
 
+  testWidgets('telefony przez internet są domyślnie wyłączone, a włączyć je można tylko w domu', (t) async {
+    final h = await open(t, at: SiteSection.hub);
+    final sw = find.byKey(const Key('hubCallsSensitive'));
+    await reach(t, sw);
+    expect(t.widget<SwitchListTile>(sw).value, isFalse);
+    expect(t.widget<SwitchListTile>(sw).onChanged, isNull);
+    await tap(t, find.byKey(const Key('site-devices')));
+    await tap(t, find.text('Zegar w salonie'));
+    await until(t, find.text('Ustawienia zegara'));
+    await reach(t, find.text('Telefony'));
+    await tap(t, find.text('Telefony'));
+    await until(t, find.textContaining('odtwarzanie kopii przez internet są wyłączone'));
+    h.store.set('homes/dom/devices/hub-demo/config/calls/sensitive', true);
+    await tap(t, find.byType(BackButton).last);
+    await tap(t, find.byKey(const Key('site-hub-hub-demo')));
+    await reach(t, sw);
+    await tap(t, sw);
+    expect(h.store.get('homes/dom/devices/hub-demo/config/calls/sensitive'), isFalse);
+    await close(t);
+  });
+
   testWidgets('obsługa węzła przez hub: diagnostyka zegara', (t) async {
     final h = await open(t, at: SiteSection.devices);
     await tap(t, find.text('Zegar w salonie'));
@@ -197,6 +218,7 @@ void main() {
 
   testWidgets('zegar przez hub: telefony i token ntfy, którego nie widać w bazie', (t) async {
     final h = await open(t, at: SiteSection.devices);
+    h.store.set('homes/dom/devices/hub-demo/config/calls/sensitive', true);
     await tap(t, find.text('Zegar w salonie'));
     await until(t, find.text('Ustawienia zegara'));
     await reach(t, find.text('Telefony'));

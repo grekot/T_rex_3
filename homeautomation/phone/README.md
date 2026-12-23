@@ -755,6 +755,7 @@ a `?hub=ok|offline|old|picky|mute|confirms|late` włącza mały dom ze stanami h
   bazę lokalne API huba i jego węzłów, a całe wywołanie i odpowiedź są zaszyfrowane do klucza huba. Dzięki temu działają
   poza domem urządzenia huba, telefony, WiFi, diagnostyka, ntfy i próba automatyk - na stronie i w telefonie
   (`DeviceController.adminApi`). Nowy klucz huba trzeba potwierdzić na jego ekranie, tam jest też wyłącznik.
+  Telefony, WiFi i odtworzenie kopii mają drugi, domyślnie wyłączony (`sensitive`); włącza się go tylko w domu.
 - **Tylko w telefonie albo w domu**: dodanie nowego urządzenia (Bluetooth, sieć `HA_*`, kod), przypisanie własnego węzła do huba,
   wgranie pliku firmware, zmiana sieci WiFi, nowy token telefonu, rejestracja zegarka, zdjęcia na zegary.
 - **Sonoffy z konta eWeLink** (dział „Sonoffy”, od hub 0.3.65, kontrakt: `docs/API.md` pkt 11 w repo termostatu): eWeLink nie

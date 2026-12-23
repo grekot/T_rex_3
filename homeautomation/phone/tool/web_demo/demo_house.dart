@@ -509,8 +509,8 @@ class DemoHouse extends DemoHome {
   Map<String, String> _set(String id, Json values) {
     if (id == hubId) {
       final calls = values.remove('calls');
-      if (calls is Map && calls['enabled'] == false) {
-        store.set('homes/dom/devices/$hubId/config/calls/enabled', false);
+      if (calls is Map && calls.length == 1 && calls.values.single == false) {
+        store.set('homes/dom/devices/$hubId/config/calls/${calls.keys.single}', false);
       } else if (calls != null) {
         return {'calls': 'local_only'};
       }
@@ -554,6 +554,11 @@ class DemoHouse extends DemoHome {
     if (device == null) return json({'ok': false, 'error': 'not_found'}, 404);
     if (_notAllowed.contains(local) || (method == 'POST' && const {'/api/clients', '/api/ota'}.contains(local))) {
       return json({'ok': false, 'error': 'not_allowed'}, 403);
+    }
+    final sensitive =
+        local == '/api/clients' || local == '/api/backup/restore' || (method != 'GET' && local.startsWith('/api/wifi'));
+    if (sensitive && store.get('homes/dom/devices/$hubId/config/calls/sensitive') != true) {
+      return json({'ok': false, 'error': 'sensitive_off'}, 403);
     }
     switch ((method, local)) {
       case ('GET', '/api/diag'):

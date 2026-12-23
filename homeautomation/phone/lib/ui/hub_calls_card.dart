@@ -63,6 +63,13 @@ class _HubCallsCardState extends State<HubCallsCard> {
     if (mounted) setState(() => _known = info.key);
   }
 
+  Future<void> _setSensitive(bool on) async {
+    final r = await c.sendJson({
+      'calls': {'sensitive': on},
+    });
+    if (mounted) showSaveResult(context, r.errors, describeErrors);
+  }
+
   Future<void> _set(bool on) async {
     if (!on && !c.isLocal) {
       final ok = await showDialog<bool>(
@@ -123,7 +130,7 @@ class _HubCallsCardState extends State<HubCallsCard> {
         ),
       );
     }
-    return SwitchListTile(
+    final main = SwitchListTile(
       key: const Key('hubCalls'),
       secondary: const Icon(Icons.public),
       title: const Text('Konfiguracja przez internet'),
@@ -136,6 +143,27 @@ class _HubCallsCardState extends State<HubCallsCard> {
       ),
       value: info.enabled,
       onChanged: info.enabled || !cloud ? _set : null,
+    );
+    if (!info.enabled) return main;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        main,
+        SwitchListTile(
+          key: const Key('hubCallsSensitive'),
+          secondary: const Icon(Icons.phonelink_lock),
+          title: const Text('Także telefony, WiFi i odtwarzanie kopii'),
+          subtitle: Text(
+            info.sensitive
+                ? 'Włączone. Możesz je wyłączyć z każdego miejsca.'
+                : cloud
+                ? 'Wyłączone dla bezpieczeństwa. Włączysz je w domu, w aplikacji.'
+                : 'Wyłączone dla bezpieczeństwa: ktoś, kto przejmie Twoje konto, nie ruszy ich przez internet.',
+          ),
+          value: info.sensitive,
+          onChanged: info.sensitive || !cloud ? _setSensitive : null,
+        ),
+      ],
     );
   }
 }

@@ -84,8 +84,9 @@ String describeApiError(String? code) => switch (code) {
   'too_large' => 'Odpowiedź jest za duża, żeby przesłać ją przez internet.',
   'offline' => 'Urządzenie nie odpowiada hubowi.',
   'hub_token' => 'Hub nie ma ważnego dostępu do tego urządzenia. Przypisz je do huba jeszcze raz w sieci domowej.',
+  'sensitive_off' =>
+    'Telefony, WiFi i odtwarzanie kopii przez internet są wyłączone. Włączysz je w domu, w aplikacji, na ekranie huba.',
   'local_only' => 'Włączysz to tylko w sieci domowej.',
-  'account' => 'Hub zapomniał klucze z konta eWeLink (trzyma je 10 minut). Zaloguj się jeszcze raz.',
   null || '' => 'Urządzenie zgłosiło błąd.',
   _ => 'Urządzenie zgłosiło błąd ($code).',
 };

@@ -17,17 +17,21 @@ import 'sealed_box.dart';
 
 /// Pole `calls` w Config huba; [key] = klucz publiczny (hex).
 class HubCallsInfo {
-  const HubCallsInfo({required this.key, required this.enabled});
+  const HubCallsInfo({required this.key, required this.enabled, this.sensitive = false});
 
   final String key;
   final bool enabled;
+
+  /// Zgoda na telefony, zmianę WiFi i odtworzenie kopii.
+  final bool sensitive;
 
   /// null = hub bez wywołań (starszy firmware).
   static HubCallsInfo? fromConfig(Object? config) {
     final j = config is Map ? config['calls'] : null;
     if (j is! Map || j['v'] != 1 || j['key'] is! String) return null;
     final key = (j['key'] as String).toLowerCase();
-    return RegExp(r'^[0-9a-f]{64}$').hasMatch(key) ? HubCallsInfo(key: key, enabled: j['enabled'] == true) : null;
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(key)) return null;
+    return HubCallsInfo(key: key, enabled: j['enabled'] == true, sensitive: j['sensitive'] == true);
   }
 
   /// Do porównania z ekranem huba albo drugim urządzeniem.
@@ -75,9 +79,6 @@ class HubTunnel {
   final HubKeyStore keys;
   final Duration timeout;
 
-  /// Logowanie w eWeLink trwa po stronie huba dłużej.
-  static const loginTimeout = Duration(seconds: 50);
-
   String get _hub => 'homes/$homeId/devices/$hubId';
 
   /// Klucz huba z bazy, sprawdzony z zapamiętanym. Czytany przed każdym wywołaniem: przy okazji wiadomo, że jest
@@ -103,7 +104,6 @@ class HubTunnel {
 
   /// Wywołanie [path] huba. Kod i treść odpowiedzi jak w API lokalnym.
   Future<({int code, String body})> call(String method, String path, {String? id, String? body}) async {
-    final limit = path == '/api/ewelink/login' ? loginTimeout : timeout;
     final HubCallsInfo info;
     try {
       info = await _info().timeout(const Duration(seconds: 15));
@@ -149,7 +149,7 @@ class HubTunnel {
           }, onError: (Object e) => done.isCompleted ? null : done.completeError(e)),
         );
         return await done.future as String;
-      }().timeout(limit);
+      }().timeout(timeout);
       unawaited(store.write('homes/$homeId/hubReplies/$hubId/$key', null).catchError((_) {}));
       final j = jsonDecode(sealed.open(reply)) as Map<String, dynamic>;
       return (code: j['code'] as int, body: j['body'] as String? ?? '');
