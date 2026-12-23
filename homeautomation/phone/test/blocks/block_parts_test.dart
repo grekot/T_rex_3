@@ -12,6 +12,8 @@ import 'package:homeautomation/blocks/block_model.dart';
 import 'package:homeautomation/blocks/block_shelf.dart';
 import 'package:homeautomation/blocks/block_text.dart';
 import 'package:homeautomation/blocks/block_trial.dart';
+import 'package:homeautomation/models/describe.dart';
+import 'package:homeautomation/models/device_type.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
 
@@ -34,6 +36,37 @@ RuleDoc _steps(List<Json> then, {List<Json> conditions = const []}) => RuleDoc.o
 
 void main() {
   final catalog = testCatalog(), text = BlockText(catalog);
+
+  test('ostatnie naciśnięcie panelu nie jest stanem do wyboru, a reguła, która go używa, zostaje bez zmian', () {
+    DataPoint point(String key, String kind) => DataPoint.fromJson({'key': key, 'name': key, 'kind': kind});
+    CatalogDevice device(DeviceType type) => CatalogDevice(
+      id: type.wire,
+      name: type.wire,
+      type: type,
+      points: [point('press', 'status'), point('page', 'status'), point('identify', 'action')],
+    );
+    final c = BlockCatalog(devices: [device(DeviceType.panel), device(DeviceType.sensor)]);
+    expect([for (final p in c.states) '${p.device.id}.${p.point.key}'], ['panel.page', 'sensor.press', 'sensor.page']);
+    expect(c.numbers, isEmpty);
+    const rule = Automation(
+      id: 'r',
+      name: 'r',
+      when: [
+        {'device': 'panel', 'point': 'press', 'is': 'L1'},
+      ],
+      then: [
+        {'log': 'x'},
+      ],
+    );
+    final doc = RuleDoc.of(rule);
+    expect(BlockText(c).sentence(doc, doc.when.single), isNotEmpty);
+    doc.then.addAll(
+      StepBlock.fromList([
+        {'log': 'y'},
+      ]),
+    );
+    expect(doc.toAutomation().when, rule.when);
+  });
   const font = TextStyle();
 
   test('zdania na blokach', () {

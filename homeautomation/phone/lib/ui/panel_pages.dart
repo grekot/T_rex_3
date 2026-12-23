@@ -129,14 +129,16 @@ String panelModeText(PanelAction a) => switch (a.mode) {
 
 /// Akcja jednym wierszem: „Scena: Wyłącz parter”, „Sonoff salon · on1 · przełącz”.
 String panelActionText(PanelAction a, DeviceHub? hub) {
-  if (a.isScene) return 'Scena: ${hub?.scene(a.scene!)?.name ?? a.scene}';
+  if (a.isScene || a.isUnknown) return _actionTitle(a, hub);
   final dev = hub?.device(a.device!)?.name ?? a.device;
   return '$dev · ${a.key} · ${panelModeText(a)}';
 }
 
 /// Klawisz na liście strony: „przełącz · przytrzymanie: scena Wyłącz parter · drugi wiersz: moc”.
 String panelButtonSummary(PanelButton b, DeviceHub? hub) {
-  String short(PanelAction a) => a.isScene ? 'scena ${hub?.scene(a.scene!)?.name ?? a.scene}' : panelModeText(a);
+  String short(PanelAction a) => a.isUnknown
+      ? 'akcja z nowszej wersji'
+      : (a.isScene ? 'scena ${hub?.scene(a.scene!)?.name ?? a.scene}' : panelModeText(a));
   return [
     if (b.press != null) short(b.press!),
     if (b.hold != null) 'przytrzymanie: ${short(b.hold!)}${b.holdRepeat ? ' (powtarza)' : ''}',
@@ -145,10 +147,15 @@ String panelButtonSummary(PanelButton b, DeviceHub? hub) {
 }
 
 /// Wiersz akcji na ekranie klawisza (makieta 3): urządzenie albo „Scena: …”, pod spodem punkt i tryb.
-String _actionTitle(PanelAction a, DeviceHub? hub) =>
-    a.isScene ? 'Scena: ${hub?.scene(a.scene!)?.name ?? a.scene}' : (hub?.device(a.device!)?.name ?? a.device!);
+String _actionTitle(PanelAction a, DeviceHub? hub) => a.isUnknown
+    ? 'Akcja z nowszej wersji'
+    : (a.isScene ? 'Scena: ${hub?.scene(a.scene!)?.name ?? a.scene}' : (hub?.device(a.device!)?.name ?? a.device!));
 
-String _actionSub(PanelAction a) => '${a.key} · ${panelModeText(a)}';
+String _actionSub(PanelAction a) =>
+    a.isUnknown ? 'zostanie bez zmian, dopóki nie wybierzesz innej' : '${a.key} · ${panelModeText(a)}';
+
+IconData _actionIcon(PanelAction? a, IconData device) =>
+    a == null ? Icons.add : (a.isUnknown ? Icons.extension_outlined : (a.isScene ? Icons.auto_awesome : device));
 
 String _pointName(DeviceHub? hub, PanelPoint p) => '${hub?.device(p.device)?.name ?? p.device} · ${p.point}';
 
@@ -913,9 +920,7 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
               children: [
                 ListTile(
                   key: const Key('panelPress'),
-                  leading: Icon(
-                    press == null ? Icons.add : (press.isScene ? Icons.auto_awesome : Icons.lightbulb_outline),
-                  ),
+                  leading: Icon(_actionIcon(press, Icons.lightbulb_outline)),
                   title: Text(press == null ? 'Wybierz akcję' : _actionTitle(press, hub)),
                   subtitle: press == null || press.isScene ? null : Text(_actionSub(press)),
                   trailing: const Icon(Icons.chevron_right),
@@ -931,9 +936,7 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
               children: [
                 ListTile(
                   key: const Key('panelHold'),
-                  leading: Icon(
-                    hold == null ? Icons.add : (hold.isScene ? Icons.auto_awesome : Icons.touch_app_outlined),
-                  ),
+                  leading: Icon(_actionIcon(hold, Icons.touch_app_outlined)),
                   title: Text(hold == null ? 'Bez przytrzymania' : _actionTitle(hold, hub)),
                   subtitle: hold == null
                       ? const Text('akcja od razu przy naciśnięciu')
@@ -991,7 +994,7 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
                     _b.show != null
                         ? _pointName(hub, _b.show!)
                         : (_b.statePoint == null
-                              ? 'scena - bez stanu'
+                              ? ((press ?? hold)?.isUnknown ?? false ? 'bez stanu' : 'scena - bez stanu')
                               : 'jak akcja: ${_pointName(hub, _b.statePoint!)}'),
                   ),
                   trailing: const Icon(Icons.chevron_right),
@@ -1083,7 +1086,7 @@ class _PanelActionScreenState extends State<PanelActionScreen> {
   void initState() {
     super.initState();
     final a = widget.current;
-    if (a == null) return;
+    if (a == null || a.isUnknown) return;
     if (a.isScene) {
       _sceneId = a.scene;
     } else {

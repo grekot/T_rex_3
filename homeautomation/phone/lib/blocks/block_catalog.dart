@@ -177,12 +177,16 @@ class BlockCatalog {
       p.kind == PointKind.select ||
       p.key == 'bubbleReply';
 
+  /// Ostatnie naciśnięcie na panelu to obiekt, a nie stan do porównania.
+  static bool _isPanelPress(CatalogDevice d, DataPoint p) => d.type == DeviceType.panel && p.key == 'press';
+
   /// Stany: włączone, otwarte, tryb, odpowiedź z dymka.
-  List<CatalogPoint> get states => _points((_, p) => _isStateKind(p));
+  List<CatalogPoint> get states => _points((d, p) => _isStateKind(p) && !_isPanelPress(d, p));
 
   /// Pomiary i nastawy (liczby).
-  List<CatalogPoint> get numbers =>
-      _points((_, p) => (p.kind == PointKind.sensor || p.kind == PointKind.setpoint) && !_isStateKind(p));
+  List<CatalogPoint> get numbers => _points(
+    (d, p) => (p.kind == PointKind.sensor || p.kind == PointKind.setpoint) && !_isStateKind(p) && !_isPanelPress(d, p),
+  );
 
   /// Czym można sterować. Termostat przyjmuje z reguł tylko pola zwykłego sterowania (ARCHITEKTURA pkt 4.6).
   List<CatalogPoint> get outputs => _points(

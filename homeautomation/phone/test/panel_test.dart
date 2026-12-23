@@ -262,6 +262,83 @@ void main() {
     });
   });
 
+  group('ustawienia z nowszej wersji', () {
+    /// Przykład z akcjami i polami, których ta wersja nie zna.
+    Json newer() {
+      final j = _exampleJson, page = (j['pages'] as List).first as Json;
+      final buttons = (page['buttons'] as List).cast<Json>();
+      buttons[0]['press'] = {'event': 'kino'};
+      buttons[0]['kolor'] = 'zielony';
+      buttons[1]['hold'] = {'event': 'cisza', 'raz': true};
+      buttons[2]['press'] = 'nowy-zapis';
+      buttons[3]['press'] = {'scene': 'film', 'opoznienie': 3};
+      buttons.add({
+        'key': 'P1',
+        'press': {'event': 'gora'},
+      });
+      page['tlo'] = {'obraz': 'las'};
+      return j;
+    }
+
+    test('odczyt i zapis nic nie gubią, także po zmianie innego klawisza i nazwy strony', () {
+      final j = newer(), cfg = PanelConfig.fromJson(j);
+      expect(cfg.pagesJson(), j['pages']);
+      final page = cfg.pages.first;
+      expect(page.button('L1')!.press!.isUnknown, isTrue);
+      expect(page.button('L1')!.isEmpty, isFalse);
+
+      final buttons = ((j['pages'] as List).first as Json)['buttons'] as List;
+      final last = buttons.cast<Json>().lastWhere((b) => panelKeys.contains(b['key']));
+      final key = last['key'] as String;
+      last['press'] = {'scene': 'parter-wyl'};
+      ((j['pages'] as List).first as Json)['title'] = 'Inna';
+      final changed = page
+          .withButton(key, page.button(key)!.copyWith(press: const PanelAction.scene('parter-wyl')))
+          .copyWith(title: 'Inna');
+      expect(changed.toJson(), (j['pages'] as List).first);
+      expect(page.withButton('L1', null).button('L1'), isNull, reason: 'świadome wyczyszczenie');
+      expect(PanelAction.fromJson(const <String, Object?>{}), isNull);
+    });
+
+    testWidgets('klawisz mówi, co to jest, i zostawia je bez zmian, dopóki nie wybiorę innej akcji', (tester) async {
+      _tall(tester);
+      final (hub, conns) = await _home(panelConfig: newer());
+      final c = hub.controller('panel-a1b2c3')!;
+      await tester.pumpWidget(_app(PanelPageScreen(controller: c, hub: hub, pageId: 'salon')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('akcja z nowszej wersji'), findsWidgets);
+      Json l1() => ((conns['panel-a1b2c3']!.sent.last['pages'] as List).first['buttons'] as List).first as Json;
+      Future<void> open() async {
+        await tester.tap(find.byKey(const Key('panelKeyRow-L1')));
+        await tester.pumpAndSettle();
+        expect(find.text('Akcja z nowszej wersji'), findsOneWidget);
+      }
+
+      await open();
+      await tester.tap(find.byKey(const Key('panelLabel')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Kino');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('panelKeySave')));
+      await tester.pumpAndSettle();
+      expect([l1()['label'], l1()['press'], l1()['kolor']], ['Kino', {'event': 'kino'}, 'zielony']);
+
+      await open();
+      await tester.tap(find.byKey(const Key('panelPress')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scena'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('panelScene-film')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('panelActionPick')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('panelKeySave')));
+      await tester.pumpAndSettle();
+      expect(l1()['press'], {'scene': 'film'});
+    });
+  });
+
   test('wartości trybów i klawisz pusty / wyczyszczony', () {
     expect(PanelAction.valueFor(PanelMode.toggle), 'toggle');
     expect(PanelAction.valueFor(PanelMode.on), true);

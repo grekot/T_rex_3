@@ -75,14 +75,21 @@ enum PanelMode {
 
 /// Akcja klawisza: scena albo Set do urządzenia (jedno pole - tak zapisuje edytor; więcej pól przyjmujemy z Config).
 class PanelAction {
-  const PanelAction.scene(String this.scene) : device = null, set = null;
-  const PanelAction.device(String this.device, Json this.set) : scene = null;
+  const PanelAction.scene(String this.scene) : device = null, set = null, _source = null;
+  const PanelAction.device(String this.device, Json this.set) : scene = null, _source = null;
+  const PanelAction._read(this._source, {this.scene, this.device, this.set});
 
   final String? scene;
   final String? device;
   final Json? set;
 
+  /// JSON z panelu, gdy ma coś, czego ta wersja nie zna; wraca bez zmian.
+  final Object? _source;
+
   bool get isScene => scene != null;
+
+  /// Akcja z nowszej wersji aplikacji: można ją zachować, zmienić na inną albo usunąć.
+  bool get isUnknown => scene == null && device == null;
 
   /// Pierwsze pole Set (punkt akcji) i jego wartość.
   String? get key => set == null || set!.isEmpty ? null : set!.keys.first;
@@ -131,17 +138,18 @@ class PanelAction {
   };
 
   static PanelAction? fromJson(Object? v) {
-    if (v is! Map) return null;
+    if (v is! Map) return v == null ? null : PanelAction._read(v);
     final s = v['scene'];
-    if (s is String && s.isNotEmpty) return PanelAction.scene(s);
+    if (s is String && s.isNotEmpty) return PanelAction._read(v.length > 1 ? v : null, scene: s);
     final d = v['device'], set = v['set'];
     if (d is String && d.isNotEmpty && set is Map && set.isNotEmpty) {
-      return PanelAction.device(d, set.cast<String, dynamic>());
+      return PanelAction._read(v.length > 2 ? v : null, device: d, set: set.cast<String, dynamic>());
     }
-    return null;
+    // Same znane pola, ale puste: brak akcji.
+    return v.keys.every(const {'scene', 'device', 'set'}.contains) ? null : PanelAction._read(v);
   }
 
-  Json toJson() => isScene ? {'scene': scene} : {'device': device, 'set': set};
+  Object toJson() => _source ?? (isScene ? {'scene': scene} : {'device': device, 'set': set});
 
   @override
   bool operator ==(Object other) => other is PanelAction && jsonEncode(other.toJson()) == jsonEncode(toJson());
@@ -149,6 +157,12 @@ class PanelAction {
   @override
   int get hashCode => jsonEncode(toJson()).hashCode;
 }
+
+/// Pola, których ta wersja nie zna; zapis oddaje je bez zmian.
+Json _unknown(Map<Object?, Object?> v, Set<String> known) => {
+  for (final e in v.entries)
+    if (!known.contains(e.key)) '${e.key}': e.value,
+};
 
 /// Liczba w JSON-ie kroku: `5`, `0.5` (bez zbędnego `.0`).
 String panelNum(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
@@ -164,7 +178,10 @@ class PanelButton {
     this.holdRepeat = false,
     this.show,
     this.value,
+    this.extra = const {},
   });
+
+  static const _fields = {'key', 'icon', 'label', 'press', 'hold', 'holdIcon', 'holdRepeat', 'show', 'value'};
 
   final String key;
   final String? icon;
@@ -175,6 +192,9 @@ class PanelButton {
   final bool holdRepeat;
   final PanelPoint? show;
   final PanelPoint? value;
+
+  /// Pola z nowszej wersji.
+  final Json extra;
 
   bool get isEmpty => press == null && hold == null;
 
@@ -202,6 +222,7 @@ class PanelButton {
       holdRepeat: v['holdRepeat'] == true,
       show: PanelPoint.fromJson(v['show']),
       value: PanelPoint.fromJson(v['value']),
+      extra: _unknown(v, _fields),
     );
   }
 
@@ -216,6 +237,7 @@ class PanelButton {
     if (hold != null && holdRepeat) 'holdRepeat': true,
     'show': ?show?.toJson(),
     'value': ?value?.toJson(),
+    ...extra,
   };
 
   PanelButton copyWith({
@@ -242,17 +264,28 @@ class PanelButton {
     holdRepeat: holdRepeat ?? this.holdRepeat,
     show: clearShow ? null : show ?? this.show,
     value: clearValue ? null : value ?? this.value,
+    extra: extra,
   );
 }
 
 class PanelPage {
-  const PanelPage({required this.id, required this.title, this.buttons = const []});
+  const PanelPage({
+    required this.id,
+    required this.title,
+    this.buttons = const [],
+    this.others = const [],
+    this.extra = const {},
+  });
 
   final String id;
   final String title;
 
   /// Ustawione klawisze w kolejności [panelKeys]; brakujący = pusty (blady obrys).
   final List<PanelButton> buttons;
+
+  /// Klawisze, których ta wersja nie zna (np. z większego panelu), i pola strony z nowszej wersji.
+  final List<Object> others;
+  final Json extra;
 
   PanelButton? button(String key) => buttons.where((b) => b.key == key).firstOrNull;
 
@@ -269,13 +302,20 @@ class PanelPage {
         if (b is List)
           for (final x in b) ?PanelButton.fromJson(x),
       ]),
+      others: [
+        if (b is List)
+          for (final x in b)
+            if (x is Object && PanelButton.fromJson(x) == null) x,
+      ],
+      extra: _unknown(v, const {'id', 'title', 'buttons'}),
     );
   }
 
   Json toJson() => {
     'id': id,
     'title': title,
-    'buttons': [for (final b in buttons) b.toJson()],
+    'buttons': [for (final b in buttons) b.toJson(), ...others],
+    ...extra,
   };
 
   /// Klawisz zmieniony albo wyczyszczony (null / pusty = usunięty z listy).
@@ -287,9 +327,12 @@ class PanelPage {
         if (x.key != key) x,
       if (b != null && !b.isEmpty) b,
     ]),
+    others: others,
+    extra: extra,
   );
 
-  PanelPage copyWith({String? title}) => PanelPage(id: id, title: title ?? this.title, buttons: buttons);
+  PanelPage copyWith({String? title}) =>
+      PanelPage(id: id, title: title ?? this.title, buttons: buttons, others: others, extra: extra);
 
   static List<PanelButton> _sorted(List<PanelButton> l) =>
       l..sort((a, b) => panelKeys.indexOf(a.key).compareTo(panelKeys.indexOf(b.key)));
