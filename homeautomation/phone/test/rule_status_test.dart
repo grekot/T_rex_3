@@ -208,6 +208,35 @@ void main() {
       await t.runAsync(() => Future<void>.delayed(Duration.zero));
     });
 
+    testWidgets('licznik obudzony ułamek milisekundy za wcześnie sprawdza jeszcze raz', (t) async {
+      final db = MemoryCloudStore();
+      var early = Duration.zero;
+      final acks = RuleAcks(
+        store: db,
+        homeId: 'dom',
+        hubId: 'hub',
+        // Spóźnia się tylko przy pierwszym odczycie: czas kończy się tuż po nim.
+        clock: () {
+          final now = t.binding.clock.now().subtract(early);
+          early = Duration.zero;
+          return now;
+        },
+      );
+      var seen = 0;
+      acks
+        ..addListener(() => seen++)
+        ..track('a', (name: 'A', at: 5, deleted: false));
+      await t.pump(acks.settleTime - const Duration(seconds: 1));
+      final before = seen;
+      early = const Duration(microseconds: 400);
+      await t.pump(const Duration(seconds: 1));
+      expect(seen, before, reason: 'czas jeszcze nie minął');
+      await t.pump(const Duration(milliseconds: 2));
+      expect(seen, before + 1);
+      acks.dispose();
+      await t.runAsync(() => Future<void>.delayed(Duration.zero));
+    });
+
     test('kilka stosów naraz: zły wygrywa, a nazwa mówi, który', () async {
       final (db, acks) = open();
       await until(() => acks.status.supported, 'gałąź z huba');

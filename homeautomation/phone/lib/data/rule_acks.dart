@@ -121,7 +121,16 @@ class RuleAcks extends ChangeNotifier {
 
   void _wait() {
     _late?.cancel();
-    _late = _saved.isEmpty || !hasListeners || _left <= Duration.zero ? null : Timer(_left, notifyListeners);
+    _late = _saved.isEmpty || !hasListeners || _left <= Duration.zero ? null : Timer(_left, _elapsed);
+  }
+
+  /// Licznik liczy pełne milisekundy i na Androidzie, Linuksie i w przeglądarce budzi się ułamek przed czasem.
+  /// Bez ponowienia „czekam” zostałoby na ekranie na zawsze. Zegar czytamy raz: między dwoma odczytami czas mógłby
+  /// się skończyć i nikt by się o tym nie dowiedział.
+  void _elapsed() {
+    final left = _left;
+    if (left <= Duration.zero) return notifyListeners();
+    _late = Timer(left + const Duration(milliseconds: 1), _elapsed);
   }
 
   void _stop() {
