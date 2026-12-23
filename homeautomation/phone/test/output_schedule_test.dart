@@ -77,7 +77,7 @@ class _Automations extends HubAutomations {
   Future<void> save(Automation a) async => items[a.id] = a;
 
   @override
-  Future<void> remove(String id) async => items.remove(id);
+  Future<void> remove(String id, {String? name}) async => items.remove(id);
 }
 
 Automation _rule(String id, Json when, Json then, {List<Json> conditions = const []}) =>

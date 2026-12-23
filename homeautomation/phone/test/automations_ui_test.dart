@@ -74,7 +74,7 @@ class _MemAutomations extends HubAutomations {
   }
 
   @override
-  Future<void> remove(String id) async => items.remove(id);
+  Future<void> remove(String id, {String? name}) async => items.remove(id);
 }
 
 void main() {

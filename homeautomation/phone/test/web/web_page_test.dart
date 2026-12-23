@@ -13,6 +13,7 @@ import 'package:homeautomation/data/connection_manager.dart';
 import 'package:homeautomation/data/device_store.dart';
 import 'package:homeautomation/data/discovery.dart';
 import 'package:homeautomation/data/errors.dart';
+import 'package:homeautomation/data/rule_acks.dart';
 import 'package:homeautomation/models/device_type.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
@@ -225,6 +226,46 @@ void main() {
     });
   });
 
+  group('hub potwierdza reguły', () {
+    test('przyjęta zmiana istniejącej, której starszy hub nie potwierdza', () async {
+      final (home, s) = await _open(DemoHub.confirms);
+      final a = (await s.load()).items.first;
+      await s.save(a.copyWith(name: 'Inaczej'));
+      expect(s.note.value!.kind, SyncKind.waiting);
+      await until(() => s.note.value!.kind == SyncKind.confirmed, 'przyjęcie');
+      expect(s.note.value!.text, 'Zapisane, hub przyjął zmiany.');
+      expect(s.settled.value, greaterThan(0));
+      expect(home.commands, hasLength(1));
+      expect(s.missing, isNull, reason: 'liczba reguł jest niepotrzebna');
+    });
+
+    test('powód: nie przyjął, nie wykonuje, przyjął z uwagą; usunięcie', () async {
+      final (_, s) = await _open(DemoHub.confirms);
+      final a = (await s.load()).items.first;
+      Future<String> save(String name, SyncKind want) async {
+        await s.save(a.copyWith(name: name));
+        await until(() => s.note.value!.kind == want, name);
+        return s.note.value!.text;
+      }
+
+      expect(await save('Za duża', SyncKind.rejected), contains('jest za duża. Działa poprzednia.'));
+      expect(await save('Zła', SyncKind.rejected), contains('warunek 1: brakuje urządzenia albo pomiaru'));
+      expect(await save('Uwaga', SyncKind.confirmed), contains('przyjął, ale: krok 2'));
+      await s.remove(a.id);
+      await until(() => s.note.value!.text.startsWith('Usunięte'), 'usunięcie');
+    });
+
+    test('spóźniona odpowiedź: najpierw „jeszcze nie potwierdził”, potem wynik', () async {
+      final (home, s) = await _open(DemoHub.late);
+      final a = (await s.load()).items.first;
+      await s.save(a.copyWith(name: 'Inaczej'));
+      expect(await _after(s), SyncKind.unconfirmed);
+      expect(s.note.value!.text, contains('jeszcze nie potwierdził'));
+      home.confirm();
+      await until(() => s.note.value!.kind == SyncKind.confirmed, 'odpowiedź');
+    });
+  });
+
   group('równoczesna edycja', () {
     test('zmiana z telefonu zatrzymuje pierwszy zapis, drugi ją świadomie zastępuje', () async {
       final (home, s) = await _open(DemoHub.ok);
@@ -329,6 +370,17 @@ void main() {
       await close(t);
       await open(t, hub: DemoHub.offline);
       expect(find.text('Hub jest offline'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('hub potwierdza: przy regule widać, czego nie wykonuje', (t) async {
+      final account = await open(t, hub: DemoHub.confirms);
+      expect(find.byKey(const Key('ack-hol-po-zmroku')), findsNothing);
+      account.home.store.set('homes/dom/automations/hol-po-zmroku/name', 'Zła');
+      account.home.confirm();
+      await t.pump(const Duration(milliseconds: 50));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.textContaining('Hub nie wykonuje tej reguły: warunek 1: brakuje'), findsOneWidget);
       await close(t);
     });
 

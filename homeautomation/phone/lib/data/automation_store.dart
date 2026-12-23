@@ -8,6 +8,7 @@ import '../models/json_utils.dart';
 import 'cloud_store.dart';
 import 'errors.dart';
 import 'hub_api.dart';
+import 'rule_acks.dart';
 
 /// Regułę zmieniono albo usunięto w innym miejscu, odkąd ją odczytano. Nic nie zapisano; ponowny zapis tej samej
 /// reguły świadomie zastępuje tamtą wersję.
@@ -62,6 +63,12 @@ class HubAutomations {
       ]..sort((a, b) => a.name.compareTo(b.name)),
     );
   }
+
+  /// Potwierdzenia z huba zapisów przez chmurę; null = bez chmury.
+  late final RuleAcks? acks = _cloud ? makeAcks() : null;
+
+  @protected
+  RuleAcks makeAcks() => RuleAcks(store: store!, homeId: homeId!, hubId: hub.device.id);
 
   /// Moje zapisy: id → `updatedAt`, null = usunięta.
   @protected
@@ -125,10 +132,12 @@ class HubAutomations {
     }
     mine[a.id] = now;
     await store!.write('homes/$homeId/automations/${a.id}', a.toJson(updatedAt: now));
+    acks?.track(a.id, (name: a.name, at: now, deleted: false));
     await hub.sendJson({'reload': true});
   }
 
-  Future<void> remove(String id) async {
+  /// [name] - do zdania o potwierdzeniu.
+  Future<void> remove(String id, {String? name}) async {
     final local = _local;
     if (local != null) {
       await local.deleteAutomation(id);
@@ -138,6 +147,7 @@ class HubAutomations {
     if (!_cloud) throw const ThermostatException('Połącz się z hubem w sieci domowej.');
     await store!.write('homes/$homeId/automations/$id', null);
     mine[id] = null;
+    acks?.track(id, (name: name ?? id, at: null, deleted: true));
     await hub.sendJson({'reload': true});
   }
 

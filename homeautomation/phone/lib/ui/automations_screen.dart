@@ -24,6 +24,7 @@ import '../services.dart';
 import 'clock_bubble.dart';
 import 'dashboard_tiles.dart' show channelName, describeSet, fallbackPoint;
 import 'point_controls.dart' show optionLabel;
+import 'sync_card.dart';
 import 'widget_editor.dart';
 import 'widgets.dart';
 
@@ -248,6 +249,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     if (_load != null) return;
     _service = widget.service ?? _fromCloud();
     widget.refresh?.addListener(_reload);
+    _service.acks?.addListener(_acked);
     _reload();
   }
 
@@ -256,9 +258,22 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     return HubAutomations(hub: widget.controller, store: cloud.available ? cloud.store : null, homeId: cloud.homeId);
   }
 
+  /// Hub odpowiedział na zapis przez chmurę.
+  void _acked() {
+    if (mounted) setState(() {});
+  }
+
+  /// Co hub mówi o regule [a]; w domu odpowiada od razu przy zapisie.
+  Widget? _ackLine(Automation a, {bool named = false}) {
+    final s = _service.isLocal ? null : _service.acks?.remark(a.id, a.updatedAt);
+    if (s == null) return null;
+    return AckLine('${named ? '${_stackText(a)}: ' : ''}${s.text()}', key: Key('ack-${a.id}'), error: s.failed);
+  }
+
   @override
   void dispose() {
     widget.refresh?.removeListener(_reload);
+    _service.acks?.removeListener(_acked);
     super.dispose();
   }
 
@@ -384,7 +399,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
           _reload();
         case 'delete':
           for (final s in stacks) {
-            await _service.remove(s.id);
+            await _service.remove(s.id, name: s.name);
             gone++;
           }
           await _drafts.put(a.id, null);
@@ -473,6 +488,15 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                       ].join(' · '),
                     ),
                   ),
+              // Strona pokazuje to we własnym nagłówku.
+              if (widget.banner == null && !_service.isLocal)
+                ListenableBuilder(
+                  listenable: widget.controller,
+                  builder: (_, _) => switch (_service.acks?.note(live: widget.controller.live)) {
+                    null => const SizedBox.shrink(),
+                    final n => SyncCard(n),
+                  },
+                ),
               if (!info.timeKnown)
                 Card(
                   color: cs.errorContainer,
@@ -524,13 +548,19 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                   ),
                   title: Text(stacks.first.name),
                   subtitle: stacks.length == 1
-                      ? Text(
-                          [
-                            if (_draftRules.containsKey(stacks.first.id)) 'Szkic niezapisanych zmian',
-                            _stackText(stacks.first),
-                          ].join(' · '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              [
+                                if (_draftRules.containsKey(stacks.first.id)) 'Szkic niezapisanych zmian',
+                                _stackText(stacks.first),
+                              ].join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            ?_ackLine(stacks.first),
+                          ],
                         )
                       : Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -542,6 +572,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
+                            for (final a in stacks) ?_ackLine(a, named: true),
                           ],
                         ),
                   onTap: () => _edit(stacks: stacks, info: info),

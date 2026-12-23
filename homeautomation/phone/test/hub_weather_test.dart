@@ -71,7 +71,7 @@ class _MemAutomations extends HubAutomations {
   @override
   Future<void> save(Automation a) async => items[a.id] = a;
   @override
-  Future<void> remove(String id) async => items.remove(id);
+  Future<void> remove(String id, {String? name}) async => items.remove(id);
 }
 
 /// Hub przez chmurę: stan i Config z testu, zapamiętane Set (Config zmienia się jak w hubie).

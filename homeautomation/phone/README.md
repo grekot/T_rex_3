@@ -728,12 +728,17 @@ node tools/www.mjs --config <ścieżka>/firebase_options.dart   # prawdziwe kont
 ```
 
 `--config` podmienia `lib/firebase_options.dart` tylko na czas budowy. Podgląd z atrapą (`tool/web_demo/`) to osobne
-wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old|picky|mute`.
+wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old|picky|mute|confirms|late`.
 
 - **Tylko chmura**: strona nie szuka urządzeń w sieci i nie łączy się z hubem. Pisze wyłącznie
   `homes/{h}/automations/{id}` i polecenie `{"reload":true}` (`AutomationsOnlyStore`); reguły bazy bez zmian, więc
   automatyki widzi i zmienia tylko właściciel domu. Próbę ▶ liczy przeglądarka.
-- **Po zapisie** strona mówi, co wiadomo (`WebAutomations`): hub nie potwierdza przez chmurę pojedynczej reguły.
+- **Potwierdzenia z huba** (od hub 0.3.63; `lib/models/rule_status.dart`, `lib/data/rule_acks.dart`): hub zapisuje
+  w `devices/{hub}/rules`, którą wersję każdej automatyki i sceny ma i czy ją wykonuje. Strona, lista automatyk poza
+  domem i lista scen mówią „hub przyjął” albo podają powód (miejsce i co jest nie tak), także przy samej regule.
+  Po 25 s bez odpowiedzi: „hub jeszcze nie potwierdził”, a nasłuch trwa dalej. Zapis jest ważny tylko dla tej samej
+  wersji firmware co `info/fw`; bez niego zostają komunikaty z następnego punktu.
+- **Po zapisie, starszy hub**: strona mówi, co wiadomo (`WebAutomations`), bo hub nie potwierdza pojedynczej reguły.
   Zna jednak liczbę włączonych reguł, które hub wykonuje (`automations` w State), i wpis `unreadable` w dzienniku:
   - liczba zmieniła się zgodnie z zapisem → „hub ma już zmiany”; jest mniejsza niż w bazie → „hub nie wykonuje”;
   - zmiana istniejącej reguły nie zmienia liczby → strona mówi, że hub tego nie potwierdza;

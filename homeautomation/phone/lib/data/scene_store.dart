@@ -10,7 +10,8 @@ import 'dashboard_store.dart';
 abstract class SceneStore {
   Stream<List<Scene>> watch(String homeId);
 
-  Future<void> save(String homeId, Scene scene);
+  /// Zwraca `updatedAt` zapisane w chmurze; null = scena jest tylko w telefonie.
+  Future<int?> save(String homeId, Scene scene);
 
   Future<void> remove(String homeId, String sceneId);
 }
@@ -55,10 +56,13 @@ class CloudSceneStore implements SceneStore {
 
   /// `updatedAt` = teraz (ms): hub przy uzgadnianiu bierze nowszą wersję (pkt 11).
   @override
-  Future<void> save(String homeId, Scene scene) => store.write('homes/$homeId/scenes/${scene.id}', {
-    ...scene.toJson(),
-    'updatedAt': DateTime.now().millisecondsSinceEpoch,
-  });
+  Future<int?> save(String homeId, Scene scene) async {
+    final now = DateTime.now().millisecondsSinceEpoch, before = scene.updatedAt;
+    // Zegar tego urządzenia może się spóźniać.
+    final at = before != null && before >= now ? before + 1 : now;
+    await store.write('homes/$homeId/scenes/${scene.id}', {...scene.toJson(), 'updatedAt': at});
+    return at;
+  }
 
   @override
   Future<void> remove(String homeId, String sceneId) => store.write('homes/$homeId/scenes/$sceneId', null);
@@ -90,11 +94,12 @@ class LocalSceneStore implements SceneStore {
   }
 
   @override
-  Future<void> save(String homeId, Scene scene) async {
+  Future<int?> save(String homeId, Scene scene) async {
     final all = await _load(homeId)
       ..[scene.id] = scene.toJson();
     await cache.set('local_scenes_$homeId', jsonEncode(all));
     _changes.add(homeId);
+    return null;
   }
 
   @override
@@ -123,7 +128,7 @@ class AccountSceneStore implements SceneStore {
   Stream<List<Scene>> watch(String homeId) => _current.watch(homeId);
 
   @override
-  Future<void> save(String homeId, Scene scene) => _current.save(homeId, scene);
+  Future<int?> save(String homeId, Scene scene) => _current.save(homeId, scene);
 
   @override
   Future<void> remove(String homeId, String sceneId) => _current.remove(homeId, sceneId);

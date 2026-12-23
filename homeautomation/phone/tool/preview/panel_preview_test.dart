@@ -81,7 +81,7 @@ class _Scenes implements SceneStore {
   Stream<List<Scene>> watch(String homeId) =>
       Stream.value(const [Scene(id: 'film', name: 'Film'), Scene(id: 'parter-wyl', name: 'Wyłącz parter')]);
   @override
-  Future<void> save(String homeId, Scene scene) async {}
+  Future<int?> save(String homeId, Scene scene) async => null;
   @override
   Future<void> remove(String homeId, String sceneId) async {}
 }

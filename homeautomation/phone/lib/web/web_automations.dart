@@ -1,5 +1,5 @@
-// Automatyki na stronie: tylko przez chmurę. Hub nie potwierdza tą drogą pojedynczej reguły, więc strona mówi
-// osobno, co jest w bazie, a co wiadomo o hubie.
+// Automatyki na stronie: tylko przez chmurę. Hub od 0.3.63 potwierdza każdą regułę ([RuleAcks]); przy starszym strona
+// mówi osobno, co jest w bazie, a co wiadomo o hubie.
 
 import 'dart:async';
 
@@ -8,35 +8,10 @@ import 'package:flutter/foundation.dart';
 import '../data/automation_store.dart';
 import '../data/cloud_store.dart';
 import '../data/errors.dart';
+import '../data/rule_acks.dart';
 import '../models/hub.dart';
 import '../models/hub_weather.dart';
 import '../models/json_utils.dart';
-
-/// Co wiadomo o ostatnim zapisie.
-enum SyncKind {
-  /// Zapisane w bazie, czekamy na hub.
-  waiting,
-
-  /// Hub offline: pobierze zmiany po powrocie.
-  offline,
-
-  /// Hub nie odpowiedział na polecenie albo je odrzucił.
-  noAnswer,
-
-  /// Hub dostał polecenie, ale nic nie potwierdza, że przyjął samą regułę.
-  unconfirmed,
-
-  /// Liczba reguł wykonywanych przez hub zmieniła się zgodnie z zapisem.
-  confirmed,
-
-  /// Hub pominął regułę.
-  rejected,
-
-  /// W bazie jest już inna wersja (nowsza z huba albo z telefonu).
-  replaced,
-}
-
-typedef SyncNote = ({SyncKind kind, String text});
 
 class WebAutomations extends HubAutomations {
   WebAutomations({
@@ -48,7 +23,10 @@ class WebAutomations extends HubAutomations {
     this.gather = const Duration(milliseconds: 400),
     this.settleTime = const Duration(seconds: 25),
     this.step = const Duration(seconds: 1),
-  });
+  }) {
+    acks!.addListener(_acked);
+    hub.addListener(_acked);
+  }
 
   final Duration storeTimeout;
 
@@ -77,6 +55,20 @@ class WebAutomations extends HubAutomations {
   int _run = 0;
   bool _disposed = false;
 
+  @override
+  RuleAcks makeAcks() => RuleAcks(store: store!, homeId: homeId!, hubId: hub.device.id, settleTime: settleTime);
+
+  /// Hub potwierdza reguły, więc zdanie o zapisie bierze się z jego odpowiedzi, także spóźnionej.
+  bool _byAcks = false;
+
+  void _acked() {
+    if (_disposed || !_byAcks || _timer != null) return;
+    final now = acks!.note(live: hub.live), before = note.value;
+    if (now == null || now == before) return;
+    note.value = now;
+    if (now.kind != SyncKind.waiting) settled.value++;
+  }
+
   String get _path => 'homes/$homeId/automations';
 
   /// Ile włączonych reguł hub naprawdę wykonuje (`automations` w State: bez wyłączonych i bez błędnych).
@@ -88,6 +80,8 @@ class WebAutomations extends HubAutomations {
   /// Ilu włączonych reguł z bazy hub nie wykonuje; null = nie wiadomo (hub offline, zmiany w drodze).
   int? get missing {
     final run = _running, cloud = _enabledInCloud;
+    // Nowszy hub podaje to przy każdej regule osobno.
+    if (acks!.status.supported) return null;
     if (!hub.live || run == null || cloud == null || _busy) return null;
     return cloud > run ? cloud - run : 0;
   }
@@ -141,6 +135,7 @@ class WebAutomations extends HubAutomations {
   }
 
   void _wrote(String id, String name) {
+    _byAcks = false;
     _names[id] = name;
     _batch.add(id);
     note.value = (kind: SyncKind.waiting, text: 'Zapisane w chmurze. Czekam, aż hub pobierze zmiany…');
@@ -158,17 +153,19 @@ class WebAutomations extends HubAutomations {
     _start();
     mine[a.id] = now;
     await _io(() => store!.write('$_path/${a.id}', a.toJson(updatedAt: now)), slow: _unsure);
+    acks!.track(a.id, (name: a.name, at: now, deleted: false));
     _wrote(a.id, a.name);
   }
 
   @override
-  Future<void> remove(String id) async {
+  Future<void> remove(String id, {String? name}) async {
     final j = toJsonObject(await _io(() => store!.read('$_path/$id'), slow: 'Baza nie odpowiada, nic nie usunięto.'));
-    final name = j?['name'] is String ? j!['name'] as String : id;
+    final known = j?['name'] is String ? j!['name'] as String : name ?? id;
     _start();
     await _io(() => store!.write('$_path/$id', null), slow: _unsure);
     mine[id] = null;
-    _wrote(id, name);
+    acks!.track(id, (name: known, at: null, deleted: true));
+    _wrote(id, known);
   }
 
   Future<void> _settle() async {
@@ -183,6 +180,13 @@ class WebAutomations extends HubAutomations {
       settled.value++;
     }
 
+    if (acks!.status.supported) {
+      _before = null;
+      _batch.clear();
+      _byAcks = true;
+      if (hub.live) unawaited(hub.sendJson({'reload': true}));
+      return _acked();
+    }
     if (!hub.live) {
       return done(
         SyncKind.offline,
@@ -280,6 +284,8 @@ class WebAutomations extends HubAutomations {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    acks!.removeListener(_acked);
+    hub.removeListener(_acked);
     note.dispose();
     settled.dispose();
   }

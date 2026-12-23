@@ -100,6 +100,9 @@ class Scene {
   /// Pola, których ta wersja nie zna - zapisują się bez zmian.
   final Json extra;
 
+  /// Wersja z chmury (ms).
+  int? get updatedAt => extra['updatedAt'] is num ? (extra['updatedAt'] as num).toInt() : null;
+
   /// Urządzenia, którymi steruje scena (bez zagnieżdżonych scen).
   Set<String> get devices => {for (final a in actions) ?a.device};
 

@@ -1,6 +1,6 @@
 // Podgląd strony z edytorem automatyk na wymyślonym domu: bez konta, bez internetu i bez prawdziwego huba.
 // Osobne wejście, więc zwykła budowa (lib/main_web.dart) go nie zawiera. Uruchomienie: node tools/www.mjs --demo
-// Adres przyjmuje ?hub=offline|old|picky|mute.
+// Adres przyjmuje ?hub=offline|old|picky|mute|confirms|late.
 
 import 'dart:async';
 import 'dart:convert';

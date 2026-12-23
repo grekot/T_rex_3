@@ -102,7 +102,7 @@ class _Scenes implements SceneStore {
   @override
   Stream<List<Scene>> watch(String homeId) => Stream.value(items);
   @override
-  Future<void> save(String homeId, Scene scene) async {}
+  Future<int?> save(String homeId, Scene scene) async => null;
   @override
   Future<void> remove(String homeId, String sceneId) async {}
 }

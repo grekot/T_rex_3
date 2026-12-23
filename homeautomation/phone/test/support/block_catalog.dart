@@ -177,7 +177,7 @@ class MemRules extends HubAutomations {
   }
 
   @override
-  Future<void> remove(String id) async {
+  Future<void> remove(String id, {String? name}) async {
     if (id == failRemove) throw const ThermostatException('Hub nie odpowiada.');
     removed.add(id);
     saved.removeWhere((a) => a.id == id);

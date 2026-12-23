@@ -15,10 +15,12 @@ import '../data/dashboard_store.dart';
 import '../data/device_store.dart';
 import '../data/discovery.dart';
 import '../data/home_repository.dart';
+import '../data/rule_acks.dart';
 import '../data/scene_store.dart';
 import '../models/home.dart';
 import '../models/hub.dart';
 import '../ui/automations_screen.dart';
+import '../ui/sync_card.dart';
 import 'web_automations.dart';
 import 'web_store.dart';
 
@@ -364,24 +366,7 @@ class HubBanner extends StatelessWidget {
                 'Hub nie podał listy nowych bloków („lub”, „powtórz”, timer i inne). Pokażą się po aktualizacji huba.',
               ),
             ),
-          if (note != null)
-            Card(
-              key: Key('webNote-${note.kind.name}'),
-              color: bad ? cs.errorContainer : cs.surfaceContainerHighest,
-              margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: ListTile(
-                leading: note.kind == SyncKind.waiting
-                    ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5))
-                    : Icon(switch (note.kind) {
-                        SyncKind.confirmed => Icons.check_circle_outline,
-                        SyncKind.rejected => Icons.error_outline,
-                        SyncKind.offline => Icons.cloud_queue,
-                        SyncKind.replaced => Icons.published_with_changes,
-                        _ => Icons.help_outline,
-                      }),
-                title: Text(note.text),
-              ),
-            ),
+          if (note != null) SyncCard(note),
           if (missing > 0 && !bad)
             ListTile(
               key: const Key('webMissing'),

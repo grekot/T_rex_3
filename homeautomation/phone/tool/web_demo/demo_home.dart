@@ -24,6 +24,13 @@ enum DemoHub {
 
   /// Nie potwierdza polecenia.
   mute,
+
+  /// Potwierdza każdą regułę (od hub 0.3.63). Z „zła” w nazwie nie wykonuje, „duża” nie przyjmuje, przy „uwaga”
+  /// pomija krok.
+  confirms,
+
+  /// Potwierdza, ale bardzo późno: dopiero po [DemoHome.confirm].
+  late,
 }
 
 const demoBlocks = ['any', 'all', 'not', 'wait', 'repeat', 'stop', 'skip', 'condFor', 'cmpPoint', 'timer'];
@@ -130,7 +137,44 @@ class DemoHome {
     );
     store.set('homes/dom/automations', rules ?? demoRules);
     _count();
+    if (_confirms) confirm();
     store.onPush = _command;
+  }
+
+  bool get _confirms => hub == DemoHub.confirms || hub == DemoHub.late;
+  String get fw => _confirms ? '0.3.63' : '0.3.62';
+
+  final _runs = <String, int>{};
+
+  /// Zapis potwierdzeń jak w hubie (API.md „Potwierdzenie reguł w chmurze”).
+  void confirm() {
+    Json of(String kind) {
+      final all = store.get('homes/dom/$kind');
+      return {
+        for (final e in (all is Map ? all : const <Object?, Object?>{}).entries)
+          '${e.key}': _entry('$kind/${e.key}', (e.value as Map).cast<String, dynamic>()),
+      };
+    }
+
+    store.set('$path/rules', {'fw': fw, 'automations': of('automations'), 'scenes': of('scenes')});
+  }
+
+  Object _entry(String key, Json doc) {
+    final at = doc['updatedAt'] as int? ?? 0, name = '${doc['name']}'.toLowerCase();
+    if (name.contains('duża')) return {'at': at, 'runs': ?_runs[key], 'error': 'too_large'};
+    if (name.contains('zła')) {
+      return {
+        'at': at,
+        'problems': ['if[0] point'],
+      };
+    }
+    _runs[key] = at;
+    if (!name.contains('uwaga')) return at;
+    return {
+      'at': at,
+      'runs': at,
+      'warnings': ['then[1] unknown'],
+    };
   }
 
   static const owner = 'demo-uid';
@@ -147,7 +191,7 @@ class DemoHome {
     final seen = DateTime.now().subtract(hub == DemoHub.offline ? const Duration(hours: 1) : Duration.zero);
     store.set('homes/dom/deviceIndex/$id', {'type': type, 'name': name, if (type != 'hub') 'via': _hubId});
     store.set('homes/dom/devices/$id', {
-      'info': {'type': type, 'name': name, if (type != 'hub') 'via': _hubId},
+      'info': {'type': type, 'name': name, if (type != 'hub') 'via': _hubId, if (type == 'hub') 'fw': fw},
       'state': {'id': id, ...state},
       'config': {'name': name},
       'describe': {'type': type, 'points': points},
@@ -178,6 +222,7 @@ class DemoHome {
     store.set('$path/lastCommand', {'key': key, 'ok': true});
     await Future<void>.delayed(answer);
     _count();
+    if (hub == DemoHub.confirms) confirm();
   }
 }
 
