@@ -103,7 +103,7 @@ class _HubCallsCardState extends State<HubCallsCard> {
           title: const Text('Zaktualizuj hub'),
           subtitle: const Text(
             'Ten hub nie umie jeszcze dodawać urządzeń i zmieniać ustawień technicznych przez internet. '
-            'Potrafi to od wersji 0.3.65.',
+            'Potrafi to od wersji 0.3.66.',
           ),
         ),
       );

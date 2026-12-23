@@ -102,6 +102,7 @@ void main() {
     await open(t);
     for (final (key, text) in [
       ('devices', 'Dodaj urządzenie'),
+      ('sonoffs', 'Dodaj z konta eWeLink'),
       ('automations', 'Dobranoc'),
       ('scenes', 'Wyłącz światła'),
       ('calendar', 'Kalendarz'),
@@ -131,11 +132,25 @@ void main() {
 
   testWidgets('domownik: bez pozycji właściciela i bez wywołań huba', (t) async {
     final h = await open(t, uid: 'demo-domownik');
-    for (final s in ['automations', 'members', 'updates', 'hub-hub-demo']) {
+    for (final s in ['sonoffs', 'automations', 'members', 'updates', 'hub-hub-demo']) {
       expect(find.byKey(Key('site-$s')), findsNothing, reason: s);
     }
     await tap(t, find.byKey(const Key('site-devices')));
     expect(h.tunnel.calls, isEmpty);
+    await close(t);
+  });
+
+  testWidgets('Sonoff znaleziony w sieci: strona odsyła do działu „Sonoffy”, nic nie dodaje', (t) async {
+    final h = await open(t, at: SiteSection.hub);
+    await tap(t, find.byKey(const Key('hubDevices')));
+    await until(t, find.byKey(const Key('hubDiscover')));
+    await tap(t, find.byKey(const Key('hubDiscover')));
+    await until(t, find.textContaining('192.168.1.53'));
+    expect(find.byKey(const Key('ewelinkAccount')), findsNothing);
+    await tap(t, find.textContaining('192.168.1.53'));
+    expect(find.byKey(const Key('siteSonoffs')), findsOneWidget);
+    expect(calls(h), isNot(contains('POST /api/devices')));
+    await tap(t, find.text('OK'));
     await close(t);
   });
 

@@ -7,6 +7,7 @@ import 'package:homeautomation/data/cloud_store.dart';
 import 'package:homeautomation/models/json_utils.dart';
 
 import '../../test/support/memory_cloud_store.dart';
+import 'demo_sonoffs.dart';
 
 /// Jak zachowuje się hub.
 enum DemoHub {
@@ -34,7 +35,7 @@ enum DemoHub {
 
 const demoBlocks = ['any', 'all', 'not', 'wait', 'repeat', 'stop', 'skip', 'condFor', 'cmpPoint', 'timer'];
 
-const _hubId = 'hub-demo';
+const demoHubId = 'hub-demo';
 
 Json _point(String key, String name, String kind, [Json more = const {}]) => {
   'key': key,
@@ -85,7 +86,14 @@ const demoRules = <String, Json>{
 };
 
 class DemoHome {
-  DemoHome({this.hub = DemoHub.ok, this.answer = const Duration(milliseconds: 600), Map<String, Json>? rules}) {
+  /// [sonoffs]: hub umie Sonoffy z konta eWeLink (od 0.3.65).
+  DemoHome({
+    this.hub = DemoHub.ok,
+    this.answer = const Duration(milliseconds: 600),
+    Map<String, Json>? rules,
+    bool sonoffs = false,
+  }) {
+    if (sonoffs) this.sonoffs = DemoSonoffs(this);
     for (final (id, name) in const [('dom', 'Dom'), ('domek', 'Domek nad jeziorem')]) {
       store.set('users/$owner/homes/$id', true);
       store.set('homes/$id/name', name);
@@ -100,7 +108,7 @@ class DemoHome {
       'wieczor': {'name': 'Wieczór', 'actions': <Object>[]},
     });
     _device(
-      _hubId,
+      demoHubId,
       'hub',
       'Hub',
       {
@@ -138,10 +146,14 @@ class DemoHome {
     _count();
     if (_confirms) confirm();
     store.onPush = command;
+    this.sonoffs?.start();
   }
 
   bool get _confirms => hub == DemoHub.confirms || hub == DemoHub.late;
-  String get fw => _confirms ? '0.3.63' : '0.3.62';
+  String get fw => sonoffs != null ? '0.3.65' : (_confirms ? '0.3.63' : '0.3.62');
+
+  /// null = starszy hub.
+  DemoSonoffs? sonoffs;
 
   final _runs = <String, int>{};
 
@@ -177,7 +189,7 @@ class DemoHome {
   }
 
   static const owner = 'demo-uid';
-  static const path = 'homes/dom/devices/$_hubId';
+  static const path = 'homes/dom/devices/$demoHubId';
 
   final DemoHub hub;
   final Duration answer;
@@ -188,9 +200,9 @@ class DemoHome {
 
   void _device(String id, String type, String name, Json state, List<Json> points) {
     final seen = DateTime.now().subtract(hub == DemoHub.offline ? const Duration(hours: 1) : Duration.zero);
-    store.set('homes/dom/deviceIndex/$id', {'type': type, 'name': name, if (type != 'hub') 'via': _hubId});
+    store.set('homes/dom/deviceIndex/$id', {'type': type, 'name': name, if (type != 'hub') 'via': demoHubId});
     store.set('homes/dom/devices/$id', {
-      'info': {'type': type, 'name': name, if (type != 'hub') 'via': _hubId, if (type == 'hub') 'fw': fw},
+      'info': {'type': type, 'name': name, if (type != 'hub') 'via': demoHubId, if (type == 'hub') 'fw': fw},
       'state': {'id': id, ...state},
       'config': {'name': name},
       'describe': {'type': type, 'points': points},
@@ -201,7 +213,7 @@ class DemoHome {
   /// Podgląd: hub cały czas daje znak życia.
   void keepAlive() => Timer.periodic(const Duration(minutes: 1), (_) {
     if (hub == DemoHub.offline) return;
-    for (final id in const [_hubId, 'node-hol', 'node-salon']) {
+    for (final id in [demoHubId, 'node-hol', 'node-salon', ...?sonoffs?.onlineIds]) {
       store.set('homes/dom/devices/$id/lastSeen', DateTime.now().millisecondsSinceEpoch);
     }
   });
@@ -217,6 +229,7 @@ class DemoHome {
   Future<void> command(String where, String key, Object value) async {
     commands.add(value);
     if (hub == DemoHub.offline || hub == DemoHub.mute) return;
+    if (await sonoffs?.command(where, key, value as Map) ?? false) return;
     await Future<void>.delayed(answer);
     store.set('$path/lastCommand', {'key': key, 'ok': true});
     await Future<void>.delayed(answer);

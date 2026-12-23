@@ -86,7 +86,7 @@ class HubTunnel {
     final j = await store.read('$_hub/config/calls');
     final info = HubCallsInfo.fromConfig({'calls': j});
     if (info == null) {
-      throw const ThermostatException('Hub nie umie jeszcze tego przez internet. Zaktualizuj hub do 0.3.65.');
+      throw const ThermostatException('Hub nie umie jeszcze tego przez internet. Zaktualizuj hub do 0.3.66.');
     }
     if (!info.enabled) throw const ThermostatException(_disabled);
     final known = await keys.read(hubId);

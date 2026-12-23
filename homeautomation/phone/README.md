@@ -746,20 +746,24 @@ node tools/www.mjs --config <ścieżka>/firebase_options.dart   # prawdziwe kont
 
 `--config` podmienia `lib/firebase_options.dart` tylko na czas budowy. Podgląd (`tool/web_demo/`) to osobne wejście, którego
 zwykła budowa nie zawiera. Duży dom (`demo_house.dart`) stoi na atrapach z `tool/fake`; adres przyjmuje `?ekran=devices|hub|…`,
-a `?hub=ok|offline|old|picky|mute|confirms|late` włącza mały dom ze stanami huba przy automatykach.
+a `?hub=ok|offline|old|picky|mute|confirms|late` włącza mały dom ze stanami huba przy automatykach
+(`?sonoffs=old`: hub bez dodawania z konta).
 
 - **Tylko chmura**: strona nie szuka urządzeń w sieci i nie zna ich tokenów. Zwykłe zmiany idą jak z telefonu poza domem,
   a granic pilnują reguły bazy.
-- **Wywołania huba** (API.md pkt 11a, od hub 0.3.65; `lib/data/hub_tunnel.dart`, `sealed_box.dart`): właściciel domu woła przez
+- **Wywołania huba** (API.md pkt 11a, od hub 0.3.66; `lib/data/hub_tunnel.dart`, `sealed_box.dart`): właściciel domu woła przez
   bazę lokalne API huba i jego węzłów, a całe wywołanie i odpowiedź są zaszyfrowane do klucza huba. Dzięki temu działają
   poza domem urządzenia huba, telefony, WiFi, diagnostyka, ntfy i próba automatyk - na stronie i w telefonie
   (`DeviceController.adminApi`). Nowy klucz huba trzeba potwierdzić na jego ekranie, tam jest też wyłącznik.
 - **Tylko w telefonie albo w domu**: dodanie nowego urządzenia (Bluetooth, sieć `HA_*`, kod), przypisanie własnego węzła do huba,
   wgranie pliku firmware, zmiana sieci WiFi, nowy token telefonu, rejestracja zegarka, zdjęcia na zegary.
-- **eWeLink** (`ewelink_hub.dart`): logowanie w osobnym oknie, powrót na `web/ewelink.html`. eWeLink nie odpowiada obcym stronom,
-  więc kod logowania wymienia hub i trzyma klucze 10 minut w RAM. APP SECRET zostaje w pamięci karty. W portalu
-  dev.ewelink.cc jest jedno pole adresu: `ewelink.html` przekazuje logowania telefonu i komputera na ich własny adres, a w aplikacji
-  trzeba wtedy włączyć „Loguję się też na stronie WWW”.
+- **Sonoffy z konta eWeLink** (dział „Sonoffy”, od hub 0.3.65, kontrakt: `docs/API.md` pkt 11 w repo termostatu): eWeLink nie
+  pozwala pytać z przeglądarki (CORS), więc robi to hub. Strona podpisuje zapytanie (`SonoffLogin.signed`) i szyfruje polecenie
+  kluczem huba (`hub_seal.dart`); APP SECRET nie opuszcza przeglądarki, a lista wraca bez kluczy urządzeń.
+  APPID i APP SECRET są w pamięci karty, na życzenie w `localStorage` (`ewelink_app_*`, kasuje je wylogowanie).
+  - Portal eWeLink ma jedno pole adresu powrotu i zajmuje je logowanie w aplikacji (`127.0.0.1:8765`), dlatego użytkownik
+    wkleja adres z paska karty z błędem. Kod żyje 30 s, więc przed logowaniem strona sprawdza, czy hub jest gotowy.
+  - Światło przełącza w tym dziale wyłącznie `WebSonoffs.setChannel`, po kliknięciu przełącznika.
 - **Potwierdzenia z huba** (od hub 0.3.63; `lib/models/rule_status.dart`, `lib/data/rule_acks.dart`): hub zapisuje
   w `devices/{hub}/rules`, którą wersję każdej automatyki i sceny ma i czy ją wykonuje. Strona, lista automatyk poza
   domem i lista scen mówią „hub przyjął” albo podają powód (miejsce i co jest nie tak), także przy samej regule.
@@ -860,7 +864,7 @@ flutter test
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
   `support/automatyzacje-przyklady.json`), układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
-- `web/`: strona WWW - wszystkie ekrany na dużym zmyślonym domu, Sonoff z konta eWeLink, obsługa węzła przez hub, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
+- `web/`: strona WWW - wszystkie ekrany na dużym zmyślonym domu, Sonoffy (szyfrowanie wg wektora z kontraktu, nic nie przełączone), obsługa węzła przez hub, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
   równoczesna edycja, ekrany, wylogowanie.
 - `pc_token_test.dart`: kod komputera i wysyłka tokenów na atrapę `pair_pc.py` (403, 410).
 - `homes_test.dart`: dom, zaproszenie, dołączenie jedną operacją (klucze jak w regułach), wygasły kod, wyjście z domu,

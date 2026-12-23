@@ -23,6 +23,7 @@ import '../ui/account_menu.dart';
 import '../ui/onboarding_screen.dart';
 import '../ui/widgets.dart';
 import 'notice.dart';
+import 'login_tab.dart';
 import 'site_shell.dart';
 import 'web_automations.dart';
 import 'web_store.dart';
@@ -41,12 +42,22 @@ abstract class WebAccount {
 }
 
 class HomeSite extends StatefulWidget {
-  const HomeSite({super.key, required this.account, this.data, this.service, this.initial = SiteSection.dashboard});
+  const HomeSite({
+    super.key,
+    required this.account,
+    this.data,
+    this.service,
+    this.initial = SiteSection.dashboard,
+    this.loginTab = openLoginTab,
+  });
 
   /// null = strona zbudowana bez konfiguracji Firebase.
   final WebAccount? account;
   final BrowserData? data;
   final SiteSection initial;
+
+  /// Karta z logowaniem eWeLink; w podglądzie i testach udawana.
+  final LoginTab Function() loginTab;
 
   /// Do testów: krótsze czasy.
   final WebAutomations Function(DeviceController<Object?, Object?> hub, CloudAccess cloud)? service;
@@ -81,6 +92,7 @@ class _HomeSiteState extends State<HomeSite> {
           cloud: cloud,
           data: _data,
           initial: widget.initial,
+          loginTab: widget.loginTab,
           service: widget.service,
           signOut: widget.account!.signOut,
         ),
@@ -128,12 +140,14 @@ class _HomeGate extends StatefulWidget {
     required this.data,
     required this.signOut,
     required this.initial,
+    required this.loginTab,
     this.service,
   });
 
   final CloudAccess cloud;
   final BrowserData data;
   final SiteSection initial;
+  final LoginTab Function() loginTab;
   final Future<void> Function() signOut;
   final WebAutomations Function(DeviceController<Object?, Object?> hub, CloudAccess cloud)? service;
 
@@ -242,6 +256,7 @@ class _HomeGateState extends State<_HomeGate> {
         session: s,
         menu: _menu(),
         initial: widget.initial,
+        loginTab: widget.loginTab,
         service: widget.service,
       );
     },

@@ -71,13 +71,14 @@ Json _p(String key, String name, String kind, [Json more = const {}]) => {
 const _temp = {'unit': '°C', 'decimals': 1}, _ctl = {'access': _on};
 
 class DemoHouse extends DemoHome {
-  DemoHouse._({super.answer = const Duration(milliseconds: 300), super.rules}) : super(hub: DemoHub.confirms);
+  DemoHouse._({super.answer = const Duration(milliseconds: 300), super.rules})
+    : super(hub: DemoHub.confirms, sonoffs: true);
 
   static const hubId = 'hub-demo';
   static const aura = 'zegar-demo01', radio = 'zegar-demo02', panel = 'panel-demo01', thermostat = 'termostat-demo01';
   static const lights = 'ewelink-1000aa0001', bridge = 'bt-demo01', bedroom = 'ble-a4c1380000aa';
 
-  final fakeHub = FakeHub(id: hubId, name: 'Hub', fw: '0.3.65')
+  final fakeHub = FakeHub(id: hubId, name: 'Hub', fw: '0.3.66')
     ..location = {'lat': 52.23, 'lon': 21.01}
     ..blocks = demoBlocks
     ..wifiApSupported = true;
@@ -490,8 +491,9 @@ class DemoHouse extends DemoHome {
     final call = value is Map && value['call'] is Map;
     if (call) return;
     commands.add(value);
+    if (await sonoffs!.command(where, key, value as Map)) return;
     final id = where.split('/').last;
-    final values = ((value as Map)['values'] as Map? ?? const {}).cast<String, dynamic>();
+    final values = (value['values'] as Map? ?? const {}).cast<String, dynamic>();
     await Future<void>.delayed(answer);
     final errors = _set(id, values);
     mirror();

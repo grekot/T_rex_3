@@ -25,12 +25,15 @@ import '../ui/watch_screen.dart';
 import '../ui/wide_layout.dart';
 import '../ui/widget_editor.dart' show ScenePickerScreen;
 import 'automations_section.dart';
+import 'login_tab.dart';
+import 'sonoffs_section.dart';
 import 'web_automations.dart';
 
 /// Pozycje menu; `hub` pokazuje się osobno dla każdego huba.
 enum SiteSection {
   dashboard(Icons.dashboard_outlined, 'Pulpit'),
   devices(Icons.devices_other_outlined, 'Urządzenia'),
+  sonoffs(Icons.electrical_services, 'Sonoffy'),
   automations(Icons.extension_outlined, 'Automatyki'),
   scenes(Icons.auto_awesome_outlined, 'Sceny'),
   calendar(Icons.event_note_outlined, 'Kalendarz'),
@@ -46,10 +49,10 @@ enum SiteSection {
   final String label;
 
   /// Tylko właściciel domu.
-  bool get owner => const [automations, members, updates].contains(this);
+  bool get owner => const [sonoffs, automations, members, updates].contains(this);
 
   /// Ekran sam wykorzystuje całą szerokość.
-  bool get wide => const [dashboard, devices, automations, scenes].contains(this);
+  bool get wide => const [dashboard, devices, sonoffs, automations, scenes].contains(this);
 }
 
 /// Od tej szerokości menu jest stale widoczne.
@@ -61,6 +64,7 @@ class SiteShell extends StatefulWidget {
     required this.session,
     required this.menu,
     this.initial = SiteSection.dashboard,
+    this.loginTab = openLoginTab,
     this.service,
   });
 
@@ -69,6 +73,7 @@ class SiteShell extends StatefulWidget {
   /// Dom i konto.
   final Widget menu;
   final SiteSection initial;
+  final LoginTab Function() loginTab;
 
   /// Do testów: krótsze czasy.
   final WebAutomations Function(DeviceController<Object?, Object?> hub, CloudAccess cloud)? service;
@@ -140,6 +145,7 @@ class _SiteShellState extends State<SiteShell> {
     return switch (_at.section) {
       SiteSection.dashboard => DashboardScreen(hub: hub, session: session),
       SiteSection.devices => DevicesTab(hub: hub, session: session),
+      SiteSection.sonoffs => SonoffsSection(hub: hub, homeId: _homeId, loginTab: widget.loginTab),
       SiteSection.automations => AutomationsSection(hub: hub, home: session.current!, service: widget.service),
       SiteSection.scenes => ScenePickerScreen(hub: hub, pick: false),
       SiteSection.calendar => CalendarScreen(store: CalendarStore(cloud.store, _homeId)),
