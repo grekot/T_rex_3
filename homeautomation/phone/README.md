@@ -375,10 +375,25 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   2 połączenia”, „Układ Bluetooth nie odpowiada”. Typ nieznany zapisywał się do 1.6.0 jako `""`, a `""` czytało się
   jak termostat (API 1) - teraz termostat to tylko brak pola, a urządzenie z typem nieznanym bierze typ z
   `GET /api/info` po połączeniu lokalnym i zapisuje go. Atrapa: `dart run tool/fake_device.dart --type btnode`;
-  **Sonoff (eWeLink)** (pkt 11 „eWeLink LAN”, urządzenie zostaje w eWeLink): klucz urządzenia `devicekey` (UUID 36
-  znaków, walidacja, wklejanie ze schowka, podpowiedź o `tools/ewelink_klucze.py`) jako `localKey`; listwa (`strip`)
-  - wybór kanałów 1-4, osobne `POST /api/devices` z `channel` 0-3 i nazwami „<nazwa> 1..4”; błąd `key` na liście
-  („Zły klucz urządzenia”) - dotknięcie albo menu „Zmień klucz urządzenia” (POST z tym samym `id`);
+  **Sonoff (eWeLink)** (pkt 11 „eWeLink LAN”, urządzenie zostaje w eWeLink): „Szukaj w sieci” → Sonoff → aplikacja
+  pobiera z konta eWeLink klucz (`devicekey` = `localKey`), nazwę, liczbę i nazwy kanałów, użytkownik potwierdza.
+  Moduł wielokanałowy (`strip`) to jedno urządzenie z `channels` 2-4. Błąd `key` na liście („Zły klucz urządzenia”) -
+  dotknięcie albo menu „Zmień klucz urządzenia” → „Pobierz nowy klucz i zapisz” (POST z tym samym `id`). Klucz można
+  też wkleić ręcznie (UUID, 36 znaków; na komputerze daje go `tools/ewelink_klucze.py` z repozytorium firmware);
+- **Konto eWeLink** (ikona klucza w „Szukaj w sieci” albo przycisk w oknie dodawania; `lib/data/ewelink_*.dart`,
+  `lib/ui/ewelink_*.dart`): podłącza się raz. Na dev.ewelink.cc trzeba mieć aplikację OAuth 2.0 z adresem
+  przekierowania `http://127.0.0.1:8765/ewelink` (ten sam co w skrypcie); jej APPID i APP SECRET wpisuje się w
+  aplikacji, a hasło tylko na stronie eWeLink w przeglądarce.
+  - Na czas logowania (najwyżej 5 min) aplikacja nasłuchuje na `127.0.0.1:8765`, sprawdza `state` i od razu wymienia
+    kod na tokeny, bo kod jest ważny 30 s. Na Androidzie trzyma ją wtedy usługa pierwszoplanowa
+    `EwelinkLoginService` - bez niej system uśpiłby aplikację pod przeglądarką.
+  - Token dostępu działa 30 dni, odświeżania 60 dni. Aplikacja odświeża je sama przy pobieraniu klucza; po dłuższej
+    przerwie wystarczy zalogować się ponownie, bez wpisywania APPID.
+  - APPID, APP SECRET i tokeny są tylko w szyfrowanym magazynie urządzenia (`flutter_secure_storage`), nie w Firebase
+    i nie w hubie. „Odłącz konto” kasuje je; Sonoffy w hubie działają dalej.
+  - Urządzenia szuka się po `deviceId`, potem na listach wszystkich domów konta, z odstępem co najmniej 500 ms między
+    zapytaniami. Sonoffa bez włączonej „Kontroli LAN” hub nie widzi, więc nie ma go na liście (podpowiedź „Nie
+    widzisz swojego Sonoffa?”);
 - **Harmonogram wyjścia** (ekran światła / przełącznika, `output_schedule_section.dart`): stałe godziny „Pn–Pt 6:30
   włącz” na całe urządzenie (`on`) albo kanał (`onN`); wpis = automatyka huba z jednym wyzwalaczem `time` + `days`,
   bez warunków, z jedną akcją `set` (`OutputSchedule`), nazwa „Harmonogram: <urządzenie> - włącz … 06:30”. Takie

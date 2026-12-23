@@ -5,6 +5,8 @@ import 'data/connection_manager.dart';
 import 'data/dashboard_store.dart';
 import 'data/device_store.dart';
 import 'data/discovery.dart';
+import 'data/ewelink_account.dart';
+import 'data/ewelink_cloud.dart';
 import 'data/pairing.dart';
 import 'data/room_store.dart';
 import 'data/scene_store.dart';
@@ -25,10 +27,12 @@ class Services extends InheritedWidget {
     DashboardStore? dashboards,
     SceneStore? scenes,
     SoftApProvisioning? softAp,
+    EwelinkAccount? ewelink,
     required super.child,
   }) : dashboards = dashboards ?? LocalDashboardStore(cache: MemoryTextCache()),
        scenes = scenes ?? LocalSceneStore(cache: MemoryTextCache()),
-       softAp = softAp ?? SoftApProvisioning();
+       softAp = softAp ?? SoftApProvisioning(),
+       ewelink = ewelink ?? EwelinkAccount();
 
   factory Services.production({required CloudAccess cloud, required Widget child}) {
     final store = SecureDeviceStore();
@@ -43,6 +47,7 @@ class Services extends InheritedWidget {
       rooms: AccountRoomStore(cloud),
       dashboards: AccountDashboardStore(cloud),
       scenes: AccountSceneStore(cloud),
+      ewelink: EwelinkAccount(store: SecureEwelinkStore()),
       child: child,
     );
   }
@@ -64,6 +69,9 @@ class Services extends InheritedWidget {
 
   /// Sceny domu (`homes/{h}/scenes`).
   final SceneStore scenes;
+
+  /// Konto eWeLink (klucze Sonoffów) - tylko w tym telefonie.
+  final EwelinkAccount ewelink;
   final ThermostatDiscovery discovery;
   final ConnectionManager manager;
   final PairingService pairing;
