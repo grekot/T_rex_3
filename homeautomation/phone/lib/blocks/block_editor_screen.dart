@@ -114,7 +114,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   late BlockCatalog _catalog = widget.catalog ?? BlockCatalog.now(widget.hub);
   late BlockText _text = BlockText(_catalog);
   List<ShelfGroup>? _groups;
-  int _group = 1;
+
+  /// Pusta reguła zaczyna od „Kiedy”, inna od urządzeń.
+  late int _group = widget.initial == null ? 0 : 1;
 
   int? _sel;
   SlotRef? _slot;

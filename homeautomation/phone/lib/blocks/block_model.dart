@@ -6,6 +6,8 @@
 // Niewypełnione miejsca (tylko w edytorze i w szkicu, nigdy w hubie): puste gniazdo warunku to `{}`, niewybrane
 // urządzenie, punkt albo scena to pusty tekst.
 
+import 'dart:math' as math;
+
 import 'dart:convert';
 
 import '../models/hub.dart';
@@ -336,6 +338,15 @@ typedef BlockProblem = ({int? block, SlotRef? slot, String text});
 /// Id „bloku” całego „Kiedy” (nie ma go w JSON-ie).
 const hatId = 0;
 
+/// Poziomy „jeżeli” i „powtórz” w kroku, którego ta wersja nie rozkłada na bloki (także pod `skip`).
+int _rawDepth(Object? step) {
+  if (step is! Map) return 0;
+  int of(Object? list) => list is List ? list.fold<int>(0, (m, s) => math.max(m, _rawDepth(s))) : 0;
+  if (step.containsKey('skip')) return _rawDepth(step['skip']);
+  if (step.containsKey('repeat')) return 1 + of(step['do']);
+  return step.containsKey('if') ? 1 + math.max(of(step['then']), of(step['else'])) : 0;
+}
+
 class RuleDoc {
   RuleDoc._({
     required this.source,
@@ -577,12 +588,14 @@ class RuleDoc {
 
   // ---- zmiany
 
-  /// Najgłębsze „jeżeli” liczone jak w hubie (warunek reguły nie jest poziomem).
+  /// Najgłębsze „jeżeli” i „powtórz” razem, liczone jak w hubie (warunek reguły nie jest poziomem).
   int get ifDepth {
-    int depth(List<StepBlock> l) => l.fold(0, (m, s) {
-      if (s is! IfStep) return m;
-      final d = [depth(s.then), depth(s.otherwise ?? const [])].reduce((a, b) => a > b ? a : b) + 1;
-      return d > m ? d : m;
+    int depth(List<StepBlock> l) => l.fold<int>(0, (m, s) {
+      final int d = switch (s) {
+        IfStep() => 1 + math.max(depth(s.then), depth(s.otherwise ?? const [])),
+        LeafStep() => _rawDepth(s.json),
+      };
+      return math.max(m, d);
     });
     // Po zmianie układu jedyne „jeżeli … to” zawsze trafia do warunku reguły.
     return depth(_single?.then ?? then);
@@ -711,7 +724,7 @@ class RuleDoc {
     }
 
     walk(then);
-    if (ifDepth > maxIfDepth) add(null, '„jeżeli” może być najwyżej na $maxIfDepth poziomach.');
+    if (ifDepth > maxIfDepth) add(null, '„jeżeli” i „powtórz” mogą być razem najwyżej na $maxIfDepth poziomach.');
     return out;
   }
 

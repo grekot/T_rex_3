@@ -69,7 +69,7 @@ void main() {
       });
     }
 
-    // Kopia wspólnego pliku huba i aplikacji: docs/automatyzacje-przyklady.json w repo firmware.
+    // Kopia wspólnego pliku huba i aplikacji: docs/automatyzacje-przyklady.json z repo firmware, commit f6c278b.
     final shared = jsonDecode(File('test/support/automatyzacje-przyklady.json').readAsStringSync()) as Map;
     for (final v in (shared['valid'] as List).cast<Map>()) {
       if (v['rule'] is! Map) continue;
@@ -212,6 +212,28 @@ void main() {
       expect(d.problems(), isEmpty);
       // Drugi blok obok zrobiłby z niego trzy poziomy.
       expect(d.canInsert((list: mainList, index: 1), leaf()), isFalse);
+    });
+
+    test('nieznane „powtórz” też zajmuje poziom', () {
+      final d = _doc([
+        {
+          'if': [_night],
+          'then': [_log],
+        },
+        _log,
+      ]);
+      final inner = (list: (owner: d.then.first.id, key: 'then'), index: 0);
+      StepBlock repeat(Json step) => LeafStep({
+        'repeat': 2,
+        'do': [step],
+      });
+      final branch = {
+        'if': [_night],
+        'then': [_log],
+      };
+      expect(d.canInsert(inner, repeat(_log)), isTrue);
+      expect(d.canInsert(inner, repeat(branch)), isFalse);
+      expect(d.canInsert(inner, LeafStep({'skip': repeat(branch).toJson()})), isFalse);
     });
 
     test('lista pełna nie przyjmuje kolejnego kroku', () {

@@ -1,5 +1,6 @@
 // Próba (▶): przebieg reguły policzony w telefonie na bieżących stanach. Niczym nie steruje.
-// Warunki liczone jak w hubie (HubCore `compareValue`, `condOk`): brak danych = „nie”.
+// Warunki liczone jak w hubie (API.md pkt 11 „Bloki automatyzacji”): tak, nie albo brak danych (null);
+// spełnione jest tylko „tak”.
 
 import 'block_catalog.dart';
 import 'block_model.dart';
@@ -45,37 +46,39 @@ int? _minutes(Object? hhmm) {
   return h == null || m == null ? null : h * 60 + m;
 }
 
-/// Jak `compareValue` w hubie: brak danych i różne typy nie spełniają porównania (poza `ne` przy różnych typach).
-bool compareValues(Object? a, String op, Object? b) {
+/// null = brak danych: nieznana wartość albo `gt lt gte lte` z czymś, co nie jest liczbą.
+bool? compareValues(Object? a, String op, Object? b) {
   bool known(Object? v) => v is bool || v is num || v is String;
-  if (!known(a) || !known(b)) return false;
+  if (!known(a) || !known(b)) return null;
   final eq = a is num && b is num ? (a - b).abs() < 1e-9 : a == b;
   if (op == 'eq') return eq;
   if (op == 'ne') return !eq;
-  if (a is! num || b is! num) return false;
+  if (a is! num || b is! num) return null;
   return switch (op) {
     'gt' => a > b,
     'lt' => a < b,
     'gte' => a >= b,
     'lte' => a <= b,
-    _ => false,
+    _ => null,
   };
 }
 
-/// Wynik warunku i powód, gdy to nie zwykłe „nie”.
-typedef TrialAnswer = ({bool ok, String? note});
+/// Wynik warunku (null = brak danych) i dopisek.
+typedef TrialAnswer = ({bool? ok, String? note});
 
 TrialAnswer evalCond(CondBlock? c, TrialEnv env) {
   switch (c) {
     case null:
-      return (ok: false, note: 'puste miejsce');
+      return (ok: null, note: 'puste miejsce');
     case AndCond():
-      final a = evalCond(c.a, env);
-      return a.ok ? evalCond(c.b, env) : a;
+      // Jedno „nie” wystarcza; bez niego brak danych gdziekolwiek = brak danych.
+      final a = evalCond(c.a, env), b = evalCond(c.b, env);
+      if (a.ok == false || b.ok == false) return a.ok == false ? a : b;
+      return a.ok == null ? a : (b.ok == null || a.note == null ? b : a);
     case CmpCond():
       final l = c.left;
       return l == null
-          ? (ok: false, note: 'puste miejsce')
+          ? (ok: null, note: 'puste miejsce')
           : _compare(env.point(l.device, l.point), c.op, c.right, condFor(c));
     case LeafCond():
       final j = c.json;
@@ -83,7 +86,7 @@ TrialAnswer evalCond(CondBlock? c, TrialEnv env) {
       switch (c.kind) {
         case LeafKind.sun:
           final night = env.night;
-          if (night == null) return (ok: false, note: 'hub nie zna wschodu i zachodu słońca');
+          if (night == null) return (ok: null, note: 'hub nie zna wschodu i zachodu słońca');
           return (ok: j['sun'] == 'night' ? night : !night, note: null);
         case LeafKind.window:
           final parts = '${j['time']}'.split('-');
@@ -98,14 +101,14 @@ TrialAnswer evalCond(CondBlock? c, TrialEnv env) {
           final op = opOf(j)!;
           return _compare(env.point('${j['device']}', '${j['point']}'), op, j[op], condFor(c));
         case LeafKind.unknown:
-          return (ok: false, note: 'nie znam tego warunku');
+          return (ok: null, note: 'nie znam tego warunku');
       }
   }
 }
 
 TrialAnswer _compare(Object? v, String op, Object? want, num? held) {
-  if (v == null) return (ok: false, note: 'brak danych z urządzenia');
   final ok = compareValues(v, op, want);
+  if (ok == null) return (ok: null, note: v == null ? 'urządzenie nic nie podaje' : 'to nie jest liczba');
   return (ok: ok, note: ok && held != null ? 'zakładam, że trwa już ${durationText(held)}' : null);
 }
 
@@ -128,9 +131,17 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env) {
           final r = evalCond(s.cond, env);
           final what = s.cond == null ? 'pusty warunek' : text.sentence(doc, s.cond!);
           final note = r.note == null ? '' : ' (${r.note})';
-          final next = r.ok || (s.otherwise?.isNotEmpty ?? false) ? '' : '. Pomijam bloki w środku';
-          add(s, 'Teraz: $what? ${r.ok ? 'Tak' : 'Nie'}$note$next.');
-          walk(r.ok ? s.then : s.otherwise ?? const []);
+          final yes = r.ok ?? false;
+          final next = yes || (s.otherwise?.isNotEmpty ?? false) ? '' : '. Pomijam bloki w środku';
+          add(
+            s,
+            'Teraz: $what? ${switch (r.ok) {
+              true => 'Tak',
+              false => 'Nie',
+              null => 'Brak danych, czyli niespełnione',
+            }}$note$next.',
+          );
+          walk(yes ? s.then : s.otherwise ?? const []);
         case LeafStep():
           final said = text.sentence(doc, s);
           add(s, switch (s.kind) {

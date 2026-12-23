@@ -1,5 +1,8 @@
 // Części edytora puzli bez ekranu: zdania, układ, półka, próba, szkice.
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_catalog.dart';
@@ -150,7 +153,7 @@ void main() {
     test('„w przeciwnym razie”, pomiary i brak danych', () {
       final p = runTrial(_doc('przycisk'), text, noon);
       expect(p.last.text, 'Reguła zrobiłaby: przełącz Lampa w salonie.');
-      bool ok(Json c, [TrialEnv? env]) => evalCond(
+      bool? ok(Json c, [TrialEnv? env]) => evalCond(
         (_steps(
                   [
                     {'log': 'x'},
@@ -164,7 +167,7 @@ void main() {
       expect(ok({'device': 'ble-salon', 'point': 'temp', 'gt': 20}), isTrue);
       expect(ok({'device': 'ble-salon', 'point': 'temp', 'lt': 20}), isFalse);
       expect(ok({'device': 'hub-dom', 'point': 'weather.temp', 'gte': 6.5}), isTrue);
-      expect(ok({'device': 'nie-ma', 'point': 'temp', 'lt': 20}), isFalse);
+      expect(ok({'device': 'nie-ma', 'point': 'temp', 'lt': 20}), isNull);
       expect(ok({'time': '22:00-06:00'}), isFalse);
       expect(
         ok({
@@ -191,6 +194,33 @@ void main() {
       );
       expect(evalCond(_cond({'sun': 'day'}), night).note, contains('hub nie zna'));
     });
+  });
+
+  // Wspólne wyniki warunków huba i aplikacji (support/automatyzacje-przyklady.json). `all` to tu lista warunków reguły;
+  // przypadki z blokami etapu 2 (`any`, `not`, porównanie dwóch pomiarów) poczekają na te bloki.
+  test('próba liczy warunki tak jak hub: tak, nie, brak danych', () {
+    final eval =
+        (jsonDecode(File('test/support/automatyzacje-przyklady.json').readAsStringSync()) as Map)['eval'] as Map;
+    final now = eval['now'] as Map, states = eval['states'] as Map;
+    final env = TrialEnv(
+      now: DateTime.parse('${now['date']} ${now['time']}'),
+      night: now['night'] as bool,
+      point: (device, point) => (states[device] as Map?)?[point],
+    );
+    var checked = 0;
+    for (final c in (eval['cases'] as List).cast<Map>()) {
+      final cond = (c['cond'] as Map).cast<String, dynamic>();
+      final list = [
+        for (final x in cond['all'] as List? ?? [cond]) (x as Map).cast<String, dynamic>(),
+      ];
+      final d = _steps([
+        {'log': 'x'},
+      ], conditions: list);
+      if (d.hasUnknown) continue;
+      expect(evalCond((d.then.single as IfStep).cond, env).ok, c['result'], reason: '$cond');
+      checked++;
+    }
+    expect(checked, greaterThanOrEqualTo(11));
   });
 
   test('szkice: zapis po kolei, osobno dla domu, usuwanie', () async {
