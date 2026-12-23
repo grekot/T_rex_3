@@ -20,6 +20,8 @@ final _prefs = SharedPreferencesAsync();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Zmyślony hub dostaje przy każdym starcie nowy klucz, więc poprzedni trzeba zapomnieć.
+  await _prefs.remove('hubKey_${DemoHouse.hubId}');
   // „Baza” przetrwa odświeżenie strony.
   final saved = await _prefs.getString('demo_rules');
   final rules = saved == null
