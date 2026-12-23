@@ -86,7 +86,11 @@ class DashboardPanel extends StatelessWidget {
     this.updates = false,
     this.quickTiles = false,
     this.dashboards = 0,
+    this.shortcuts = true,
   });
+
+  /// Skróty do ekranów; na stronie WWW są w menu po lewej.
+  final bool shortcuts;
 
   /// Kafelki szybkich ustawień Androida.
   final bool quickTiles;
@@ -115,7 +119,7 @@ class DashboardPanel extends StatelessWidget {
     final withAccount = session != null;
     final d = dashboard;
     void pick(PanelAction a) => Navigator.of(context).pop(a);
-    final shortcuts = [
+    final tiles = [
       _Shortcut(
         key: const Key('panel-devices'),
         icon: Icons.devices_other_outlined,
@@ -189,7 +193,7 @@ class DashboardPanel extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (withAccount) AccountMenu(session: session),
+              if (withAccount && shortcuts) AccountMenu(session: session),
               IconButton(
                 key: const Key('panel-close'),
                 tooltip: 'Zamknij',
@@ -199,15 +203,16 @@ class DashboardPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          GridView.count(
-            crossAxisCount: 3,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            childAspectRatio: 1.35,
-            children: shortcuts,
-          ),
+          if (shortcuts)
+            GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1.35,
+              children: tiles,
+            ),
           if (d != null) ...[
             const Divider(height: 24),
             Row(

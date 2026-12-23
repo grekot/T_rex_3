@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 import '../models/firmware.dart';
@@ -45,7 +46,13 @@ class FirmwareCatalog {
     } on Object catch (e) {
       final cached = await _cached();
       if (cached != null) return cached;
-      throw ThermostatException('Nie udało się pobrać listy wydań firmware ($e).');
+      // Przeglądarka nie mówi, czy to brak sieci, czy serwer nie wpuszcza stron.
+      throw ThermostatException(
+        kIsWeb
+            ? 'Nie udało się pobrać listy wydań firmware. Sprawdź internet. Jeśli reszta strony działa, serwer wydań '
+                  'nie wpuszcza jeszcze tej strony - aktualizacje uruchomisz w aplikacji na telefonie.'
+            : 'Nie udało się pobrać listy wydań firmware ($e).',
+      );
     }
   }
 

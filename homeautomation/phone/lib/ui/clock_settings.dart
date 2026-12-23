@@ -3143,7 +3143,7 @@ class _ClockPhotosPageState extends State<ClockPhotosPage> with _ClockConfig {
     final on = clockScreenList(cfg).contains('photo');
     return page('Zdjęcia', [
       const Text(
-        'Zdjęcia wybiera aplikacja „Zdjęcia” na tym telefonie. HomeAutomation przenosi je na zegar w sieci domowej: '
+        'Zdjęcia wybiera aplikacja „Zdjęcia” na telefonie. HomeAutomation przenosi je na zegar w sieci domowej: '
         'w tle co ok. 15 min, przy otwarciu aplikacji i ekranu zegara - najwyżej 6 naraz, najnowsze najpierw.',
       ),
       if (!on)

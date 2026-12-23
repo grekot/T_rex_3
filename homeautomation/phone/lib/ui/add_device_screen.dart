@@ -7,6 +7,7 @@ import '../provisioning/prov_qr.dart';
 import 'ble_setup_screen.dart';
 import 'pairing_screen.dart';
 import 'qr_scan_screen.dart';
+import 'site_scope.dart';
 
 /// „Dodaj urządzenie”: nowe przez Bluetooth (konfiguracja WiFi + parowanie, pkt 9), nowe bez Bluetooth
 /// przez jego sieć WiFi `HA_*` (pkt 9.4) albo już działające w sieci domowej kodem (kolejne telefony, pkt 2).
@@ -36,19 +37,23 @@ class AddDeviceScreen extends StatelessWidget {
     final ble = Services.of(context).provisioning.supported;
     // Komputer: nowe urządzenia (Bluetooth, sieć WiFi urządzenia, kod QR) tylko z telefonu.
     final setUp = canSetUpDevices;
+    // Strona WWW nie widzi sieci domowej: tu tylko drogowskaz.
+    final site = SiteScope.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Dodaj urządzenie')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           if (!setUp) ...[
-            const _Option(
-              key: Key('addPhoneOnly'),
+            _Option(
+              key: const Key('addPhoneOnly'),
               icon: Icons.smartphone,
               title: 'Nowe urządzenie',
-              text:
-                  'Nowe urządzenia (Bluetooth, sieć WiFi urządzenia, kod QR z naklejki) dodaje się w aplikacji '
-                  'na telefonie. Tutaj możesz połączyć się z urządzeniem, które już działa w sieci domowej.',
+              text: site
+                  ? 'Własne urządzenia (zegar, panel, czujnik) dodaje się w aplikacji na telefonie, bo potrzebny jest '
+                        'Bluetooth albo kod z naklejki. Potem pojawią się też tutaj.'
+                  : 'Nowe urządzenia (Bluetooth, sieć WiFi urządzenia, kod QR z naklejki) dodaje się w aplikacji '
+                        'na telefonie. Tutaj możesz połączyć się z urządzeniem, które już działa w sieci domowej.',
             ),
             const SizedBox(height: 12),
           ],
@@ -85,17 +90,25 @@ class AddDeviceScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          _Option(
-            key: const Key('addCode'),
-            icon: Icons.pin,
-            title: 'Urządzenie już działa w sieci domowej',
-            text: setUp
-                ? 'Na przykład dla kolejnego telefonu w domu. Telefon w tej samej sieci WiFi, '
-                      'potem 6-cyfrowy kod z ekranu urządzenia (bez ekranu - kod z naklejki).'
-                : 'Komputer w sieci domowej, potem 6-cyfrowy kod z ekranu urządzenia (bez ekranu - kod '
-                      'z naklejki). Każdy komputer dostaje własny token.',
-            onTap: () => _go(context, const PairingScreen()),
-          ),
+          if (site)
+            const _Option(
+              key: Key('addViaHub'),
+              icon: Icons.hub_outlined,
+              title: 'Shelly, Sonoff, Tasmota',
+              text: 'Dodasz je tutaj: w menu wybierz hub, potem „Urządzenia huba” i „Szukaj w sieci”.',
+            )
+          else
+            _Option(
+              key: const Key('addCode'),
+              icon: Icons.pin,
+              title: 'Urządzenie już działa w sieci domowej',
+              text: setUp
+                  ? 'Na przykład dla kolejnego telefonu w domu. Telefon w tej samej sieci WiFi, '
+                        'potem 6-cyfrowy kod z ekranu urządzenia (bez ekranu - kod z naklejki).'
+                  : 'Komputer w sieci domowej, potem 6-cyfrowy kod z ekranu urządzenia (bez ekranu - kod '
+                        'z naklejki). Każdy komputer dostaje własny token.',
+              onTap: () => _go(context, const PairingScreen()),
+            ),
         ],
       ),
     );

@@ -6,7 +6,22 @@ import '../controllers/home_session.dart';
 import '../data/cloud_access.dart';
 import '../services.dart';
 import 'onboarding_screen.dart';
+import 'site_scope.dart';
 import 'widgets.dart';
+
+Future<bool> confirmLeaveHome(BuildContext context, String name) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Opuścić dom „$name”?'),
+        content: const Text('Stracisz dostęp do jego urządzeń przez chmurę. Wrócić możesz tylko z nowym zaproszeniem.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Opuść')),
+        ],
+      ),
+    ) ==
+    true;
 
 /// Menu w pasku: wybór domu, nowy dom / dołączenie kodem, powiadomienia, wylogowanie.
 /// Bez konta (bez Firebase) nic nie pokazuje.
@@ -44,18 +59,7 @@ class _AccountMenuState extends State<AccountMenu> {
       final name = await showTextInputDialog(context, title: 'Nazwa domu', initial: s.current?.name ?? '');
       if (name != null) await s.rename(name);
     } else if (v == 'leave' && s != null) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('Opuścić dom „${s.current?.name ?? ''}”?'),
-          content: const Text('Stracisz dostęp do jego urządzeń przez chmurę. Wrócić możesz tylko z nowym zaproszeniem.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Opuść')),
-          ],
-        ),
-      );
-      if (ok == true) await s.leave();
+      if (await confirmLeaveHome(context, s.current?.name ?? '')) await s.leave();
     } else if (v == 'alerts') {
       final on = !(_alertsOn ?? true);
       setState(() => _alertsOn = on);
@@ -69,7 +73,7 @@ class _AccountMenuState extends State<AccountMenu> {
   @override
   Widget build(BuildContext context) {
     final cloud = Services.of(context).cloud;
-    if (cloud is NoCloudAccess) return const SizedBox.shrink();
+    if (cloud is NoCloudAccess || SiteScope.of(context)) return const SizedBox.shrink();
     final s = widget.session;
     return PopupMenuButton<String>(
       key: const Key('accountMenu'),

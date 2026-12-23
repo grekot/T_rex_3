@@ -31,6 +31,7 @@ import 'tile_settings.dart';
 import 'updates_screen.dart';
 import 'watch_screen.dart';
 import 'wide_layout.dart';
+import 'site_scope.dart';
 import 'widget_editor.dart';
 import 'widgets.dart';
 
@@ -530,6 +531,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _openPanel() async {
     final d = _current;
     final hubs = widget.hub.hubs;
+    final site = SiteScope.of(context);
     final a = await showTopSheet<PanelAction>(
       context,
       builder: (_) => DashboardPanel(
@@ -542,7 +544,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         notifications: _notifications,
         automations: hubs.isNotEmpty && hubs.first.canConfig,
         updates: !_withAccount || _owner,
-        quickTiles: defaultTargetPlatform == TargetPlatform.android,
+        quickTiles: !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+        shortcuts: !site,
         dashboards: _list?.length ?? 0,
       ),
     );

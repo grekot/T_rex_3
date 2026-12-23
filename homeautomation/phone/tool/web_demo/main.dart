@@ -1,16 +1,19 @@
-// Podgląd strony z edytorem automatyk na wymyślonym domu: bez konta, bez internetu i bez prawdziwego huba.
+// Podgląd strony na wymyślonym domu: bez konta, bez internetu i bez prawdziwego huba.
 // Osobne wejście, więc zwykła budowa (lib/main_web.dart) go nie zawiera. Uruchomienie: node tools/www.mjs --demo
-// Adres przyjmuje ?hub=offline|old|picky|mute|confirms|late.
+// Adres przyjmuje ?ekran=<pozycja menu>, a ?hub=ok|offline|old|picky|mute|confirms|late włącza mały dom, który pokazuje
+// same stany huba przy automatykach.
 
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:homeautomation/data/cloud_access.dart';
+import 'package:homeautomation/web/site_shell.dart';
 import 'package:homeautomation/web/web_app.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'demo_home.dart';
+import 'demo_house.dart';
 
 final _prefs = SharedPreferencesAsync();
 
@@ -18,14 +21,19 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // „Baza” przetrwa odświeżenie strony.
   final saved = await _prefs.getString('demo_rules');
-  final home = DemoHome(
-    hub: DemoHub.values.asNameMap()[Uri.base.queryParameters['hub']] ?? DemoHub.ok,
-    rules: saved == null
-        ? null
-        : {for (final e in (jsonDecode(saved) as Map).entries) '${e.key}': (e.value as Map).cast<String, dynamic>()},
-  )..keepAlive();
+  final rules = saved == null
+      ? null
+      : {for (final e in (jsonDecode(saved) as Map).entries) '${e.key}': (e.value as Map).cast<String, dynamic>()};
+  final q = Uri.base.queryParameters, small = DemoHub.values.asNameMap()[q['hub']];
+  final home = small == null ? await DemoHouse.start(rules: rules) : DemoHome(hub: small, rules: rules);
+  home.keepAlive();
   home.store.watch('homes/dom/automations').listen((v) => _prefs.setString('demo_rules', jsonEncode(v ?? const {})));
-  runApp(AutomationsWebApp(account: _DemoAccount(home, await _prefs.getBool('demo_user') ?? false)));
+  runApp(
+    HomeSite(
+      account: _DemoAccount(home, await _prefs.getBool('demo_user') ?? false),
+      initial: SiteSection.values.asNameMap()[q['ekran']] ?? SiteSection.dashboard,
+    ),
+  );
 }
 
 class _DemoAccount implements WebAccount {
@@ -59,7 +67,7 @@ class _DemoAccount implements WebAccount {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.extension_outlined, size: 64),
+          const Icon(Icons.home_outlined, size: 64),
           const SizedBox(height: 12),
           const Text('Podgląd na wymyślonym domu'),
           const SizedBox(height: 16),

@@ -732,10 +732,10 @@ Budowanie lokalnie: `flutter build windows --release` (wynik w `build\windows\x6
 - Wymaga Visual Studio 2022 **17.14+** (MSVC 14.44) z „Desktop development with C++”.
 - Firebase C++ SDK 14.1.0 z FlutterFire na starszym MSVC kończy się błędem linkera (`__std_find_first_of_trivial_pos_1`, `_Avx2WmemEnabled`).
 
-## Strona z edytorem automatyk (WWW)
+## Strona WWW
 
-Osobne wejście `lib/main_web.dart` (`lib/web/`): logowanie, dom, lista automatyk i edytor z puzli z tego samego kodu.
-Bez sterowania urządzeniami i reszty aplikacji. **Nigdzie nie jest opublikowana.**
+Osobne wejście `lib/main_web.dart` (`lib/web/`): cała aplikacja w przeglądarce, z menu po lewej (`site_shell.dart`; na wąskim
+ekranie wysuwane). Ekrany są te same co w telefonie. **Nigdzie nie jest opublikowana.**
 
 Podgląd na tym komputerze (serwer słucha tylko na `localhost:8787`; `--port`, `--no-build`):
 
@@ -744,12 +744,22 @@ node tools/www.mjs --demo                                # wymyślony dom, bez k
 node tools/www.mjs --config <ścieżka>/firebase_options.dart   # prawdziwe konto i prawdziwy dom
 ```
 
-`--config` podmienia `lib/firebase_options.dart` tylko na czas budowy. Podgląd z atrapą (`tool/web_demo/`) to osobne
-wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old|picky|mute|confirms|late`.
+`--config` podmienia `lib/firebase_options.dart` tylko na czas budowy. Podgląd (`tool/web_demo/`) to osobne wejście, którego
+zwykła budowa nie zawiera. Duży dom (`demo_house.dart`) stoi na atrapach z `tool/fake`; adres przyjmuje `?ekran=devices|hub|…`,
+a `?hub=ok|offline|old|picky|mute|confirms|late` włącza mały dom ze stanami huba przy automatykach.
 
-- **Tylko chmura**: strona nie szuka urządzeń w sieci i nie łączy się z hubem. Pisze wyłącznie
-  `homes/{h}/automations/{id}` i polecenie `{"reload":true}` (`AutomationsOnlyStore`); reguły bazy bez zmian, więc
-  automatyki widzi i zmienia tylko właściciel domu. Próbę ▶ liczy przeglądarka.
+- **Tylko chmura**: strona nie szuka urządzeń w sieci i nie zna ich tokenów. Zwykłe zmiany idą jak z telefonu poza domem,
+  a granic pilnują reguły bazy.
+- **Wywołania huba** (API.md pkt 11a, od hub 0.3.65; `lib/data/hub_tunnel.dart`, `sealed_box.dart`): właściciel domu woła przez
+  bazę lokalne API huba i jego węzłów, a całe wywołanie i odpowiedź są zaszyfrowane do klucza huba. Dzięki temu działają
+  poza domem urządzenia huba, telefony, WiFi, diagnostyka, ntfy i próba automatyk - na stronie i w telefonie
+  (`DeviceController.adminApi`). Nowy klucz huba trzeba potwierdzić na jego ekranie, tam jest też wyłącznik.
+- **Tylko w telefonie albo w domu**: dodanie nowego urządzenia (Bluetooth, sieć `HA_*`, kod), przypisanie własnego węzła do huba,
+  wgranie pliku firmware, zmiana sieci WiFi, nowy token telefonu, rejestracja zegarka, zdjęcia na zegary.
+- **eWeLink** (`ewelink_hub.dart`): logowanie w osobnym oknie, powrót na `web/ewelink.html`. eWeLink nie odpowiada obcym stronom,
+  więc kod logowania wymienia hub i trzyma klucze 10 minut w RAM. APP SECRET zostaje w pamięci karty. W portalu
+  dev.ewelink.cc jest jedno pole adresu: `ewelink.html` przekazuje logowania telefonu i komputera na ich własny adres, a w aplikacji
+  trzeba wtedy włączyć „Loguję się też na stronie WWW”.
 - **Potwierdzenia z huba** (od hub 0.3.63; `lib/models/rule_status.dart`, `lib/data/rule_acks.dart`): hub zapisuje
   w `devices/{hub}/rules`, którą wersję każdej automatyki i sceny ma i czy ją wykonuje. Strona, lista automatyk poza
   domem i lista scen mówią „hub przyjął” albo podają powód (miejsce i co jest nie tak), także przy samej regule.
@@ -766,8 +776,8 @@ wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old
   i komputerze robi tak samo (`DocVersions`), w domu pytając hub (`GET /api/automations/{id}`), a przy scenach zawsze
   bazę (puzle i formularz). Szkic pamięta wersję, z której powstał. Odczyt i zapis to dwa kroki, więc zmiana dokładnie
   pomiędzy nimi przejdzie niezauważona.
-- **W przeglądarce** zostaje sesja Firebase, szkice, wybrany dom i ikony urządzeń; wylogowanie kasuje wszystko (o szkice
-  pyta). Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera z serwerów Google.
+- **W przeglądarce** zostaje sesja Firebase, szkice, wybrany dom, kopia pulpitów i ikony urządzeń; wylogowanie kasuje wszystko
+  (o szkice pyta) oprócz kluczy publicznych hubów, po których strona pozna podmianę. Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera z serwerów Google.
 - **Hosting** (przygotowany, nieuruchomiony): `firebase.json` i `.firebaserc`, projekt `zakupy-8ec54`, proponowana
   strona `homeautomation-automatyki`, `Cache-Control: no-cache`. Pierwsze wejście to ok. 1,1 MB z hostingu, następne
   kilka kB do czasu nowej wersji.
@@ -850,7 +860,7 @@ flutter test
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
   `support/automatyzacje-przyklady.json`), układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
-- `web/`: strona z edytorem - co może zapisać, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
+- `web/`: strona WWW - wszystkie ekrany na dużym zmyślonym domu, Sonoff z konta eWeLink, obsługa węzła przez hub, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
   równoczesna edycja, ekrany, wylogowanie.
 - `pc_token_test.dart`: kod komputera i wysyłka tokenów na atrapę `pair_pc.py` (403, 410).
 - `homes_test.dart`: dom, zaproszenie, dołączenie jedną operacją (klucze jak w regułach), wygasły kod, wyjście z domu,

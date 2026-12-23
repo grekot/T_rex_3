@@ -98,7 +98,7 @@ class _MembersScreenState extends State<MembersScreen> {
                   ),
                 ),
               if (_invites.isNotEmpty) ...[
-                const SectionHeader('Zaproszenia z tego telefonu'),
+                const SectionHeader('Twoje zaproszenia'),
                 for (final i in _invites)
                   ListTile(
                     leading: const Icon(Icons.mail_outline),

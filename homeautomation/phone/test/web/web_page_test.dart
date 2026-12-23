@@ -1,4 +1,4 @@
-// Strona z edytorem automatyk: osłona bazy, co wiadomo o zapisie, równoczesna edycja, ekrany i wylogowanie.
+// Strona WWW, automatyki: co wiadomo o zapisie, równoczesna edycja, ekrany i wylogowanie.
 // ignore_for_file: depend_on_referenced_packages (pamięć przeglądarki w testach)
 
 import 'dart:async';
@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_drafts.dart';
 import 'package:homeautomation/controllers/device_controller.dart';
 import 'package:homeautomation/data/cloud_access.dart';
-import 'package:homeautomation/data/cloud_store.dart';
 import 'package:homeautomation/data/connection_manager.dart';
 import 'package:homeautomation/data/device_store.dart';
 import 'package:homeautomation/data/discovery.dart';
@@ -18,15 +17,14 @@ import 'package:homeautomation/models/device_type.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
 import 'package:homeautomation/models/set_values.dart';
+import 'package:homeautomation/web/site_shell.dart';
 import 'package:homeautomation/web/web_app.dart';
 import 'package:homeautomation/web/web_automations.dart';
-import 'package:homeautomation/web/web_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../../tool/web_demo/demo_home.dart';
-import '../support/memory_cloud_store.dart';
 import '../support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
@@ -124,37 +122,6 @@ class _Account implements WebAccount {
 
 void main() {
   setUp(() => SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty());
-
-  group('osłona bazy', () {
-    test('przepuszcza tylko automatyki i „pobierz reguły”', () async {
-      final db = MemoryCloudStore();
-      final CloudStore store = AutomationsOnlyStore(db);
-      await store.write('homes/dom/automations/a', {'name': 'A'});
-      expect(await store.read('homes/dom/automations/a'), {'name': 'A'});
-      await store.push('commands/dom/hub', {
-        'values': {'reload': true},
-        'by': 'ja',
-      });
-
-      final before = '${db.root}';
-      for (final refused in [
-        () => store.write('homes/dom/automations', null),
-        () => store.write('homes/dom/automations/a/name', 'B'),
-        () => store.write('homes/dom/scenes/a', {'name': 'A'}),
-        () => store.update('homes/dom/deviceIndex/x', {'name': 'x'}),
-        () => store.push('commands/dom/lampa', {
-          'values': {'on': true},
-        }),
-        () => store.push('commands/dom/hub', {
-          'values': {'reload': true, 'runScene': 'x'},
-        }),
-        () => store.push('homes', {'name': 'Nowy'}),
-      ]) {
-        await expectLater(refused(), throwsUnsupportedError);
-      }
-      expect('${db.root}', before);
-    });
-  });
 
   group('co wiadomo po zapisie', () {
     test('nowa reguła: hub wykonuje o jedną więcej - potwierdzone, jedno polecenie na kilka zapisów', () async {
@@ -313,7 +280,13 @@ void main() {
   });
 
   group('ekrany', () {
-    Future<_Account> open(WidgetTester t, {DemoHub hub = DemoHub.ok, bool signedIn = true, String? homeId}) async {
+    Future<_Account> open(
+      WidgetTester t, {
+      DemoHub hub = DemoHub.ok,
+      bool signedIn = true,
+      String? homeId,
+      SiteSection at = SiteSection.automations,
+    }) async {
       t.view
         ..physicalSize = const Size(1200, 900)
         ..devicePixelRatio = 1;
@@ -323,7 +296,7 @@ void main() {
         DemoHome(hub: hub, answer: _ms),
         signedIn: signedIn,
       );
-      await t.pumpWidget(AutomationsWebApp(account: account, service: _quick));
+      await t.pumpWidget(HomeSite(account: account, service: _quick, initial: at));
       for (var i = 0; i < 10; i++) {
         await t.pump(const Duration(milliseconds: 50));
       }
@@ -338,19 +311,19 @@ void main() {
     }
 
     testWidgets('bez konfiguracji i bez zalogowania', (t) async {
-      await t.pumpWidget(const AutomationsWebApp(account: null));
+      await t.pumpWidget(const HomeSite(account: null));
       expect(find.textContaining('bez konfiguracji Firebase'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       await open(t, signedIn: false);
       expect(find.text('LOGOWANIE'), findsOneWidget);
     });
 
-    testWidgets('lista: tylko puzle, bez dziennika, formularza i „Uruchom teraz”', (t) async {
+    testWidgets('automatyki: tylko puzle, bez formularza, z dziennikiem; stary hub bez „Uruchom teraz”', (t) async {
       await open(t);
-      expect(find.text('Automatyki · Dom'), findsOneWidget);
+      expect(find.byKey(const Key('siteHome')), findsOneWidget);
       expect(find.text('Hub jest online'), findsOneWidget);
       expect(find.byKey(const Key('webOldHub')), findsNothing);
-      expect(find.byTooltip('Dziennik'), findsNothing);
+      expect(find.byTooltip('Dziennik'), findsOneWidget);
       await t.tap(
         find.descendant(
           of: find.byKey(const Key('automation-hol-po-zmroku')),
@@ -361,7 +334,7 @@ void main() {
       expect(find.text('Usuń'), findsOneWidget);
       expect(find.text('Uruchom teraz'), findsNothing);
       expect(find.text('Edytuj w formularzu'), findsNothing);
-      await t.tapAt(const Offset(5, 5));
+      await t.tapAt(const Offset(1190, 890));
       await t.pumpAndSettle();
       await t.tap(find.text('Światło w holu po zmroku'));
       await t.pumpAndSettle();
@@ -396,7 +369,11 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('webHome-rodzice')));
       await t.pumpAndSettle();
-      expect(find.textContaining('tylko właściciel domu „U rodziców”'), findsOneWidget);
+      expect(find.text('U rodziców'), findsWidgets);
+      for (final s in [SiteSection.automations, SiteSection.members, SiteSection.updates]) {
+        expect(find.byKey(Key('site-${s.name}')), findsNothing, reason: 'to zmienia tylko właściciel');
+      }
+      await close(t);
     });
 
     testWidgets('wylogowanie pyta o szkice i czyści pamięć przeglądarki', (t) async {

@@ -5,7 +5,6 @@ import 'dart:async';
 import 'package:homeautomation/data/cloud_access.dart';
 import 'package:homeautomation/data/cloud_store.dart';
 import 'package:homeautomation/models/json_utils.dart';
-import 'package:homeautomation/web/web_store.dart';
 
 import '../../test/support/memory_cloud_store.dart';
 
@@ -138,7 +137,7 @@ class DemoHome {
     store.set('homes/dom/automations', rules ?? demoRules);
     _count();
     if (_confirms) confirm();
-    store.onPush = _command;
+    store.onPush = command;
   }
 
   bool get _confirms => hub == DemoHub.confirms || hub == DemoHub.late;
@@ -215,7 +214,7 @@ class DemoHome {
     store.set('$path/state/automations', n);
   }
 
-  Future<void> _command(String where, String key, Object value) async {
+  Future<void> command(String where, String key, Object value) async {
     commands.add(value);
     if (hub == DemoHub.offline || hub == DemoHub.mute) return;
     await Future<void>.delayed(answer);
@@ -226,14 +225,14 @@ class DemoHome {
   }
 }
 
-/// Zalogowany właściciel [home]; baza za tą samą osłoną co na prawdziwej stronie.
+/// Zalogowany właściciel [home].
 class DemoAccess extends CloudAccess {
   DemoAccess(this.home);
 
   final DemoHome home;
 
   @override
-  late final CloudStore store = AutomationsOnlyStore(home.store);
+  CloudStore get store => home.store;
 
   @override
   String? get unavailableReason => null;
