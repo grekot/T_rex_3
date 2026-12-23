@@ -22,6 +22,9 @@ class ShelfItem {
   };
 }
 
+/// Najdłuższa przerwa (s), którą telefon odczeka w scenie bez huba.
+const maxPhoneDelay = 60;
+
 class ShelfGroup {
   const ShelfGroup(this.name, this.color, this.items);
 
@@ -42,7 +45,16 @@ Json _on(CatalogPoint? p, {Object? value = true, bool toggle = false}) => {
 };
 
 /// Grupy w kolejności z makiety. [features] - lista `blocks` huba, [timer] - nazwa wpisana na klockach timera.
-List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, String timer = 'Timer 1'}) {
+/// [scene] - półka do sceny (bez „Kiedy”), [sceneId] - ta scena, żeby nie uruchamiała sama siebie. Bez huba ([hub])
+/// scenę wykonuje telefon, a on umie tylko ustawić urządzenie, chwilę poczekać i uruchomić inną scenę.
+List<ShelfGroup> shelfGroups(
+  BlockCatalog c, {
+  Set<String> features = const {},
+  String timer = 'Timer 1',
+  bool scene = false,
+  String? sceneId,
+  bool hub = true,
+}) {
   EventBlock event(Json j) => EventBlock(j);
   final inputs = c.inputs, states = c.states, numbers = c.numbers, outputs = c.outputs;
   bool contact(CatalogPoint p) => c.isContact(p.device.id, p.point.key);
@@ -98,6 +110,8 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, S
   final set = settable.where((p) => p.point.key == 'target').firstOrNull ?? settable.firstOrNull;
   final action = outputs.where((p) => p.point.kind == PointKind.action).firstOrNull;
   final clock = c.bubbleClocks.firstOrNull;
+
+  final otherScene = c.scenes.where((s) => s.id != sceneId).firstOrNull?.id ?? '';
 
   ShelfItem step(Json j) => ShelfItem(LeafStep(j));
   final groups = [
@@ -173,12 +187,25 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, S
       ),
     ]),
     ShelfGroup('Sceny', BlockColor.scene, [
-      step({'scene': c.scenes.firstOrNull?.id ?? ''}),
+      step({'scene': otherScene}),
     ]),
     ShelfGroup('Wiadomości', BlockColor.note, [
       step({'notify': 'Okno jest otwarte', 'level': 'info'}),
-      step({'log': 'Reguła zadziałała'}),
+      step({'log': scene ? 'Scena zadziałała' : 'Reguła zadziałała'}),
     ]),
   ];
-  return [for (final g in groups) ShelfGroup(g.name, g.color, allowedItems(g.items, features))];
+  if (!hub) {
+    return [
+      groups.firstWhere((g) => g.color == BlockColor.device),
+      ShelfGroup('Czas', BlockColor.time, [
+        step({'delay': 5}),
+        step({'delay': maxPhoneDelay}),
+      ]),
+      groups.firstWhere((g) => g.color == BlockColor.scene),
+    ];
+  }
+  return [
+    for (final g in groups)
+      if (!scene || g.color != BlockColor.event) ShelfGroup(g.name, g.color, allowedItems(g.items, features)),
+  ];
 }

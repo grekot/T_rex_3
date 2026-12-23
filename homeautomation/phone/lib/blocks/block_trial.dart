@@ -138,11 +138,16 @@ TrialAnswer _compare(Object? v, String op, Object? want, num? held) {
 
 /// Przebieg reguły po zdarzeniu; [hub] - wyniki warunków z huba, null = wszystko liczy telefon.
 List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers? hub}) {
+  final what = doc.scene ? 'scena' : 'reguła', does = doc.scene ? 'Scena zrobiłaby' : 'Reguła zrobiłaby';
   final out = <TrialStep>[
     (
       block: doc.hat,
       text:
-          '${doc.when.isEmpty ? 'Brakuje „Kiedy”, zakładam, że reguła rusza.' : 'Zakładam, że zdarzenie właśnie nastąpiło.'}'
+          '${doc.scene
+              ? 'Zakładam, że ktoś właśnie uruchomił scenę.'
+              : doc.when.isEmpty
+              ? 'Brakuje „Kiedy”, zakładam, że reguła rusza.'
+              : 'Zakładam, że zdarzenie właśnie nastąpiło.'}'
           '${hub == null ? '' : ' Warunki sprawdził hub.'}',
     ),
   ];
@@ -151,13 +156,13 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers?
   /// „jest po zmroku? Tak (dopisek)” i czy spełnione.
   (String, bool) ask(CondStep s) {
     final r = evalCond(s.cond, env, hub: hub ?? const {});
-    final what = s.cond == null ? 'pusty warunek' : text.sentence(doc, s.cond!);
+    final asked = s.cond == null ? 'pusty warunek' : text.sentence(doc, s.cond!);
     final said = switch (r.ok) {
       true => 'Tak',
       false => 'Nie',
       null => 'Brak danych, czyli niespełnione',
     };
-    return ('$what? $said${r.note == null ? '' : ' (${r.note})'}', r.ok ?? false);
+    return ('$asked? $said${r.note == null ? '' : ' (${r.note})'}', r.ok ?? false);
   }
 
   /// false = reguła doszła do „zakończ regułę”.
@@ -175,24 +180,24 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers?
           final held = s.held > 0 ? ' przez ${durationText(s.held)}' : '';
           add(
             s,
-            'Tu reguła czeka, aż warunek będzie spełniony$held, najdłużej ${durationText(s.timeout)} '
+            'Tu $what czeka, aż warunek będzie spełniony$held, najdłużej ${durationText(s.timeout)} '
             '(w próbie chwilę). Teraz: $said.${yes ? '' : ' Po tym czasie i tak pójdzie dalej.'}',
           );
         case RepeatStep():
-          add(s, 'Reguła powtórzy to, co w środku, ${s.count} razy. Pokazuję raz.');
+          add(s, '${doc.scene ? 'Scena' : 'Reguła'} powtórzy to, co w środku, ${s.count} razy. Pokazuję raz.');
           if (!walk(s.steps)) return false;
         case LeafStep(kind: StepKind.stop):
-          add(s, 'Tu reguła się kończy. Dalszych bloków nie wykona.');
+          add(s, 'Tu $what się kończy. Dalszych bloków nie wykona.');
           return false;
         case LeafStep():
           final said = text.sentence(doc, s);
           add(s, switch (s.kind) {
-            StepKind.delay => 'Tu reguła czeka ${durationText(s.json['delay'] as num)} (w próbie chwilę).',
-            StepKind.timerStart => 'Reguła zrobiłaby: $said i od razu poszła dalej.',
-            StepKind.timerReset => 'Reguła zrobiłaby: $said. Idący timer liczyłby znowu od pełnego czasu.',
-            StepKind.timerStop => 'Reguła zrobiłaby: $said. Jego koniec niczego by nie uruchomił.',
+            StepKind.delay => 'Tu $what czeka ${durationText(s.json['delay'] as num)} (w próbie chwilę).',
+            StepKind.timerStart => '$does: $said i od razu poszła dalej.',
+            StepKind.timerReset => '$does: $said. Idący timer liczyłby znowu od pełnego czasu.',
+            StepKind.timerStop => '$does: $said. Jego koniec niczego by nie uruchomił.',
             StepKind.unknown => 'Nieznany blok, pomijam.',
-            _ => 'Reguła zrobiłaby: $said.',
+            _ => '$does: $said.',
           });
       }
     }

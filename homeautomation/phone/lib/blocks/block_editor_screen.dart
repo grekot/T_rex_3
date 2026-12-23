@@ -1,4 +1,5 @@
 // Edytor automatyki z puzli (plan AUTOMATYZACJE-PUZLE.md pkt 3): płótno z regułą, półka z klockami, próba, zapis.
+// Ten sam edytor układa sceny ([BlockEditorScreen.scene]): bez „Kiedy”, stosów i włącznika.
 // Telefon: półka na dole, klocek podnosi się po przytrzymaniu. Szerokie okno: półka z lewej, mysz przeciąga od razu.
 
 import 'dart:async';
@@ -14,10 +15,12 @@ import '../data/automation_store.dart';
 import '../data/errors.dart';
 import '../data/hub_api.dart';
 import '../models/clock.dart';
+import '../models/dashboard.dart' show newLocalId;
 import '../models/describe.dart';
 import '../models/hub.dart';
 import '../models/json_utils.dart';
 import '../models/output_schedule.dart';
+import '../models/scene.dart';
 import '../ui/clock_bubble.dart' show showBubbleDialog;
 import '../ui/widgets.dart' show showTextInputDialog;
 import 'block_automation.dart';
@@ -38,6 +41,9 @@ const blockLiftDelay = Duration(milliseconds: 260);
 const _maxRules = 50;
 
 const _newRuleName = 'Nowa reguła';
+
+/// Tyle liter mieści nazwa sceny na kafelku (jak w formularzu).
+const _sceneNameLength = 24;
 
 /// Margines reguły na płótnie i miejsce pod nią.
 const _padX = 12.0, _padTop = 14.0, _padBottom = 80.0;
@@ -79,7 +85,7 @@ class BlockEditorScreen extends StatefulWidget {
   const BlockEditorScreen({
     super.key,
     required this.hub,
-    required this.service,
+    required HubAutomations this.service,
     this.initial,
     this.more = const [],
     this.draftId,
@@ -89,10 +95,45 @@ class BlockEditorScreen extends StatefulWidget {
     this.openForm,
     this.trialStep = const Duration(milliseconds: 1100),
     this.now,
-  });
+  }) : scene = null,
+       saveScene = null,
+       openSceneForm = null,
+       loadInfo = null;
+
+  /// Scena: te same bloki bez „Kiedy”. Ekran zwraca zapisaną [Scene]. [service] - hub, który ją wykona (próba);
+  /// null = bez huba, scenę wykona telefon.
+  const BlockEditorScreen.scene({
+    super.key,
+    required this.hub,
+    required Future<void> Function(Scene scene) this.saveScene,
+    this.scene,
+    this.service,
+    this.draftId,
+    this.info = const AutomationsInfo(),
+    this.loadInfo,
+    this.catalog,
+    this.drafts,
+    this.openSceneForm,
+    this.trialStep = const Duration(milliseconds: 1100),
+    this.now,
+  }) : initial = null,
+       more = const [],
+       openForm = null;
 
   final DeviceHub hub;
-  final HubAutomations service;
+  final HubAutomations? service;
+
+  /// Scena do zmiany; null = nowa.
+  final Scene? scene;
+  final Future<void> Function(Scene scene)? saveScene;
+
+  /// „Edytuj w formularzu” dla sceny; zwraca zapisaną scenę.
+  final Future<Scene?> Function(BuildContext context, Scene scene)? openSceneForm;
+
+  /// Dane z huba, których ekran scen jeszcze nie ma (bloki, słońce, nazwy timerów).
+  final Future<AutomationsInfo> Function()? loadInfo;
+
+  bool get isScene => saveScene != null;
 
   /// Reguła z huba; null = nowa.
   final Automation? initial;
@@ -122,8 +163,27 @@ class BlockEditorScreen extends StatefulWidget {
 
 @visibleForTesting
 class BlockEditorScreenState extends State<BlockEditorScreen> {
-  late final List<Automation> _sources = [?widget.initial, ...widget.more];
-  late AutomationDoc doc = _sources.isEmpty ? AutomationDoc.empty(name: _newRuleName) : AutomationDoc.of(_sources);
+  /// Edytujemy scenę, nie automatykę.
+  bool get _isScene => widget.isScene;
+
+  /// Wersja z huba: stosy automatyki albo jedna scena (nazwa i kroki).
+  late final List<Automation> _sources = [
+    if (widget.scene case final s?)
+      Automation(id: s.id, name: s.name, then: [for (final a in s.actions) a.toJson()])
+    else ...[
+      ?widget.initial,
+      ...widget.more,
+    ],
+  ];
+  late AutomationDoc doc = _fromHub();
+
+  AutomationDoc _fromHub() => _isScene
+      ? AutomationDoc.scene(_sources.firstOrNull)
+      : _sources.isEmpty
+      ? AutomationDoc.empty(name: _newRuleName)
+      : AutomationDoc.of(_sources);
+
+  late AutomationsInfo _info = widget.info;
   final _undo = <AutomationDoc>[];
   final _redo = <AutomationDoc>[];
 
@@ -137,12 +197,12 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   static String _body(Automation a) => jsonEncode(a.toJson()..remove('updatedAt'));
 
   late BlockCatalog _catalog = widget.catalog ?? BlockCatalog.now(widget.hub);
-  late BlockText _text = BlockText(_catalog);
+  late BlockText _text = BlockText(_catalog, scene: _isScene);
   List<ShelfGroup>? _groups;
   String _groupsTimer = '';
 
   /// Pusta reguła zaczyna od „Kiedy”, inna od urządzeń.
-  late int _group = widget.initial == null ? 0 : 1;
+  late int _group = widget.initial == null || _isScene ? 0 : 1;
 
   int? _sel;
   SlotRef? _slot;
@@ -151,8 +211,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   Set<int> _marked = const {};
   List<String> _hubProblems = const [];
 
-  late final RuleDrafts _drafts = widget.drafts ?? RuleDrafts(widget.hub.homeId);
-  late final String _draftId = widget.initial?.id ?? widget.draftId ?? RuleDrafts.newKey();
+  late final RuleDrafts _drafts = widget.drafts ?? RuleDrafts(widget.hub.homeId, scenes: _isScene);
+  late final String _draftId = _sources.firstOrNull?.id ?? widget.draftId ?? RuleDrafts.newKey();
   bool _fromDraft = false;
   bool _saving = false;
 
@@ -188,9 +248,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   Set<String> get _features {
     for (final h in widget.hub.hubs) {
       final fromState = hubBlocks(h.stateJson);
-      if (fromState.isNotEmpty) return {...widget.info.blocks, ...fromState};
+      if (fromState.isNotEmpty) return {..._info.blocks, ...fromState};
     }
-    return widget.info.blocks;
+    return _info.blocks;
   }
 
   @override
@@ -198,6 +258,20 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     super.initState();
     unawaited(_openDraft());
     if (widget.catalog == null) unawaited(_loadCatalog());
+    if (widget.loadInfo != null) unawaited(_loadInfo());
+  }
+
+  Future<void> _loadInfo() async {
+    try {
+      final i = await widget.loadInfo!().timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      setState(() {
+        _info = i;
+        _groups = null;
+      });
+    } on Object {
+      // Hub nie odpowiada: zostają bloki z jego stanu, a próba liczy w telefonie.
+    }
   }
 
   Future<void> _loadCatalog() async {
@@ -208,14 +282,14 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   void _useCatalog(BlockCatalog c) {
     _catalog = c;
-    _text = BlockText(c);
+    _text = BlockText(c, scene: _isScene);
     _groups = null;
   }
 
   Future<void> _openDraft() async {
     final j = (await _drafts.load())[_draftId];
     if (j == null || !mounted || _undo.isNotEmpty) return;
-    final d = AutomationDoc.fromDraft(j, _sources);
+    final d = AutomationDoc.fromDraft(j, _sources, scene: _isScene);
     if (!d.changed) return;
     setState(() {
       doc = d;
@@ -301,9 +375,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _stopTrial();
     _sel = id;
     _slot = slot;
-    if (slot != null && _groupList[_group].color != BlockColor.op) {
-      _group = _groupList.indexWhere((g) => g.color == BlockColor.cond);
-    }
+    final conds = _groupList.indexWhere((g) => g.color == BlockColor.cond);
+    if (slot != null && conds >= 0 && _groupList[_group].color != BlockColor.op) _group = conds;
   });
 
   void _say(String text, [Duration time = const Duration(milliseconds: 3200)]) {
@@ -316,13 +389,23 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final timer = _timers().firstOrNull ?? 'Timer 1';
     if (timer != _groupsTimer) _groups = null;
     _groupsTimer = timer;
-    return _groups ??= shelfGroups(_catalog, features: _features, timer: timer);
+    return _groups ??= shelfGroups(
+      _catalog,
+      features: _features,
+      timer: timer,
+      scene: _isScene,
+      sceneId: widget.scene?.id,
+      hub: !_isScene || _hasHub,
+    );
   }
+
+  /// Jest hub, więc to on wykona scenę, a nie telefon.
+  bool get _hasHub => widget.service != null;
 
   /// Nazwy timerów: najpierw z tej automatyki, potem z pozostałych.
   Set<String> _timers() => {
     for (final s in doc.stacks) ...timerNames(s.toDraft()),
-    for (final a in widget.info.items) ...timerNames([a.when, a.then]),
+    for (final a in _info.items) ...timerNames([a.when, a.then]),
   };
 
   /// Stos, na którym teraz pracuje użytkownik: z zaznaczeniem, a bez niego ostatni.
@@ -330,7 +413,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   String _sentence(Block b) => _text.sentence(doc.stackOf(b.id) ?? doc.stacks.first, b);
 
-  String _hatText(RuleDoc s) => s.when.isEmpty ? 'puste' : s.when.map((w) => _text.sentence(s, w)).join(', albo ');
+  String _hatText(RuleDoc s) => s.scene
+      ? s.name
+      : s.when.isEmpty
+      ? 'puste'
+      : s.when.map((w) => _text.sentence(s, w)).join(', albo ');
 
   /// Wybór stosu, gdy jest ich kilka; null = anulowano.
   Future<RuleDoc?> _pickStack(String title) async {
@@ -473,6 +560,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       Icons.sync,
       () => unawaited(_pickMode(stack.hat)),
     );
+    if (isHat(_sel) && _isScene) {
+      return [a('name', 'Zmień nazwę', Icons.edit_outlined, () => unawaited(_rename()))];
+    }
     if (isHat(_sel)) {
       void shift(bool up) {
         _mutate(() => doc.moveStack(stack.hat, up: up));
@@ -676,6 +766,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       _select(f.block);
       return _pickMode(f.block);
     }
+    if (f.kind == FieldKind.name) {
+      _select(f.block);
+      return _rename();
+    }
     final b = doc.find(f.block);
     if (b == null) return;
     _select(b.id);
@@ -688,7 +782,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     }
 
     switch (f.kind) {
-      case FieldKind.mode:
+      case FieldKind.mode || FieldKind.name:
         return;
       case FieldKind.join:
         final any = (b as JoinCond).any;
@@ -911,15 +1005,21 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         final v = await _pickValueNumber('${j['device']}', '${j['point']}', j[op] as num);
         return v == null ? null : (x) => x[op] = v;
       case FieldKind.scene:
+        // Scena nie uruchamia sama siebie.
+        final scenes = _catalog.scenes.where((s) => s.id != widget.scene?.id);
         return put(
           'scene',
-          _catalog.scenes.isEmpty
+          scenes.isEmpty
               ? Future(() {
-                  _say('Nie ma jeszcze scen. Dodasz je na ekranie Sceny.');
+                  _say(
+                    _isScene
+                        ? 'Nie ma jeszcze innych scen do uruchomienia.'
+                        : 'Nie ma jeszcze scen. Dodasz je na ekranie Sceny.',
+                  );
                   return null;
                 })
               : pickOption<String>(context, 'Scena', [
-                  for (final s in _catalog.scenes) (value: s.id, label: s.name, note: null),
+                  for (final s in scenes) (value: s.id, label: s.name, note: null),
                 ], selected: '${j['scene']}'),
         );
       case FieldKind.verb:
@@ -989,6 +1089,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       case FieldKind.place ||
           FieldKind.held ||
           FieldKind.mode ||
+          FieldKind.name ||
           FieldKind.join ||
           FieldKind.count ||
           FieldKind.timeout:
@@ -1035,7 +1136,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   Set<String> _bubbleIds(String device) => clockBubbleIds([
     for (final stack in doc.stacks)
       for (final s in stack.then) s.toJson(),
-    for (final a in widget.info.items)
+    for (final a in _info.items)
       if (_sources.every((s) => s.id != a.id)) ...a.then,
   ], device);
 
@@ -1273,10 +1374,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     // Hub liczy warunki dokładnie, ze śledzeniem „przez …”; gdy nie odpowie, zostaje liczenie w telefonie.
     RuleTest? test;
     final asked = stack.toTest();
-    if (_features.isNotEmpty && widget.service.isLocal) {
+    final service = widget.service;
+    if (_features.isNotEmpty && service != null && service.isLocal) {
       setState(() => _testing = true);
       try {
-        test = await widget.service.test(asked).timeout(const Duration(seconds: 5));
+        test = await service.test(asked).timeout(const Duration(seconds: 5));
       } on Object {
         // starszy hub albo brak odpowiedzi
       }
@@ -1285,7 +1387,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       // W międzyczasie reguła się zmieniła: odpowiedź jest o czym innym.
       final now = doc.stackOf(stack.hat);
       if (!identical(now, stack) || _drag != null || jsonEncode(stack.toTest()) != jsonEncode(asked)) {
-        return _say('Reguła się zmieniła. Uruchom próbę jeszcze raz.');
+        return _say('${_isScene ? 'Scena' : 'Reguła'} się zmieniła. Uruchom próbę jeszcze raz.');
       }
     }
     final answers = test == null ? null : hubAnswers(stack, test);
@@ -1294,13 +1396,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         ? test?.problems ?? const <String>[]
         : const <String>[];
     _messageTimer?.cancel();
-    final env = TrialEnv.live(_catalog, sunrise: widget.info.sunrise, sunset: widget.info.sunset, now: widget.now);
+    final env = TrialEnv.live(_catalog, sunrise: _info.sunrise, sunset: _info.sunset, now: widget.now);
     setState(() {
       _sel = null;
       _slot = null;
       _trial = runTrial(stack, _text, env, hub: answers);
       if (problems.isNotEmpty) {
-        _hubProblems = [for (final p in problems) 'Hub nie przyjąłby tej reguły: $p'];
+        _hubProblems = [for (final p in problems) 'Hub nie przyjąłby tej ${_isScene ? 'sceny' : 'reguły'}: $p'];
         _marked = {for (final p in problems) ?stack.blockOfHubProblem(p, test: true)};
       }
     });
@@ -1344,14 +1446,14 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       context,
       title: 'Nazwa',
       initial: doc.name == _newRuleName ? '' : doc.name,
-      hint: 'np. Taras o zmroku',
-      maxLength: 40,
+      hint: _isScene ? 'np. Wychodzę z domu' : 'np. Taras o zmroku',
+      maxLength: _isScene ? _sceneNameLength : 40,
       fieldKey: const Key('blockName'),
     );
     if (t != null && mounted) _mutate(() => doc.name = t);
   }
 
-  bool get _isNew => widget.initial == null;
+  bool get _isNew => _sources.isEmpty;
 
   /// Pokazuje pierwszy kłopot; true = reguła kompletna.
   bool _complete() {
@@ -1372,10 +1474,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     if (!_complete()) return;
     if (doc.name.trim().isEmpty || doc.name == _newRuleName) {
       await _rename();
-      if (!mounted || doc.name == _newRuleName) return;
+      if (!mounted || doc.name.trim().isEmpty || doc.name == _newRuleName) return;
     }
+    if (_isScene) return _saveScene();
     final saving = doc;
-    final others = widget.info.items.where((a) => !_onHub.containsKey(a.id));
+    final others = _info.items.where((a) => !_onHub.containsKey(a.id));
     final rules = doc.toAutomations(newId: _newId ??= hubDocId(doc.name), taken: {for (final a in others) ?a.group});
     final fresh = rules.where((a) => !_onHub.containsKey(a.id)).length;
     if (fresh > 0 && others.length + _onHub.length + fresh > _maxRules) {
@@ -1413,13 +1516,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         // Bez zmian zapisuje się jak dotąd całość.
         if (!dirty.contains(a.id) && (dirty.isNotEmpty || gone.isNotEmpty)) continue;
         at = saving.stacks[i];
-        await widget.service.save(a);
+        await widget.service!.save(a);
         _onHub[a.id] = _body(a);
         _wrote = true;
       }
       at = null;
       for (final id in gone) {
-        await widget.service.remove(id);
+        await widget.service!.remove(id);
         _onHub.remove(id);
         _wrote = true;
       }
@@ -1440,13 +1543,40 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     }
   }
 
+  /// Scena z bloków. Nietknięte kroki i pola, których ta wersja nie zna, zostają bez zmian.
+  Scene _scene() => (widget.scene ?? Scene(id: _newId ??= newLocalId('s'), name: '')).copyWith(
+    name: doc.name,
+    actions: [for (final j in doc.stacks.single.toAutomation().then) ?SceneAction.fromJson(j)],
+  );
+
+  Future<void> _saveScene() async {
+    final navigator = Navigator.of(context);
+    final scene = _scene();
+    setState(() {
+      _saving = true;
+      _stopTrial();
+      _hubProblems = const [];
+    });
+    try {
+      await widget.saveScene!(scene);
+      await _drafts.put(_draftId, null);
+      navigator.pop(scene);
+    } on ThermostatException catch (e) {
+      if (mounted) setState(() => _hubProblems = [e.message]);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _leave() async {
     final navigator = Navigator.of(context);
     final v = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Nie zapisano zmian'),
-        content: Text('Szkic zostanie $inThisDevice i wrócisz do niego z listy automatyk. Hub go nie zobaczy.'),
+        content: Text(
+          'Szkic zostanie $inThisDevice i wrócisz do niego z listy ${_isScene ? 'scen' : 'automatyk'}. Hub go nie zobaczy.',
+        ),
         actions: [
           TextButton(
             key: const Key('blockDiscard'),
@@ -1465,7 +1595,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     if (v == null) return;
     await _drafts.put(_draftId, v == 'keep' ? doc.toDraft() : null);
     // Lista ma się odświeżyć, gdy część stosów trafiła już do huba.
-    navigator.pop(_wrote);
+    navigator.pop(_isScene ? null : _wrote);
   }
 
   Future<void> _menu(String v) async {
@@ -1483,6 +1613,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           _complete();
           return;
         }
+        if (_isScene) {
+          final navigator = Navigator.of(context);
+          final saved = await widget.openSceneForm!(context, _scene());
+          if (saved == null) return;
+          await _drafts.put(_draftId, null);
+          return navigator.pop(saved);
+        }
         // Nowa reguła dostanie id od nazwy wpisanej w formularzu.
         final rule = doc.toAutomations().single;
         final navigator = Navigator.of(context);
@@ -1490,6 +1627,19 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         if (saved != true) return;
         await _drafts.put(_draftId, null);
         navigator.pop(true);
+      case 'run' when _isScene:
+        final ok = await _confirm(
+          'Uruchomić naprawdę?',
+          '${_hasHub ? 'Hub' : 'Telefon'} wykona bloki tej sceny od razu i ruszy prawdziwe urządzenia.',
+          'Uruchom',
+        );
+        if (!ok) return;
+        try {
+          final problems = await widget.hub.runScene(widget.scene!);
+          if (mounted) _say(problems.isEmpty ? 'Scena uruchomiona.' : problems.join(' '));
+        } on ThermostatException catch (e) {
+          if (mounted) _say(e.message);
+        }
       case 'run':
         final stack = await _pickStack('Który stos uruchomić?');
         if (stack == null) return;
@@ -1501,7 +1651,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         );
         if (!ok) return;
         try {
-          await widget.service.run(stack.source.id);
+          await widget.service!.run(stack.source.id);
           if (mounted) _say('Hub uruchomił regułę.');
         } on ThermostatException catch (e) {
           if (mounted) _say(e.message);
@@ -1517,7 +1667,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     ];
     final lay = stackLays([
       for (final l in layers) l.rule(_width),
-    ], doc.stacks.any((s) => s.when.isEmpty) ? null : layers.last.nextStack(hot: _drag?.overNew ?? false));
+    ], doc.stacks.any((s) => s.scene || s.when.isEmpty) ? null : layers.last.nextStack(hot: _drag?.overNew ?? false));
     final s = BlockScene(
       colors: BlockPalette.of(context),
       marks: BlockMarks(
@@ -1606,7 +1756,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       for (final b in s.bodies)
         node(
           b.rect,
-          isHat(b.id) ? 'Kiedy: ${_hatText(doc.stackOf(b.id)!)}' : _sentence(doc.find(b.id)!),
+          isHat(b.id) ? '${_isScene ? 'Scena' : 'Kiedy'}: ${_hatText(doc.stackOf(b.id)!)}' : _sentence(doc.find(b.id)!),
           () => _select(b.id),
           selected: _sel == b.id,
         ),
@@ -1672,11 +1822,18 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               ? null
               : TextButton(
                   onPressed: () {
-                    _mutate(() => doc = AutomationDoc.of(_sources));
+                    _mutate(() => doc = _fromHub());
                     setState(() => _fromDraft = false);
                   },
                   child: const Text('Wersja z huba'),
                 ),
+        ),
+      if (!_hasHub && doc.stacks.single.steps.any((s) => !_phoneRuns(s)))
+        note(
+          'Bez huba scenę wykonuje telefon. Umie tylko ustawić urządzenie, uruchomić inną scenę i poczekać '
+          'najwyżej minutę; reszta bloków potrzebuje huba.',
+          icon: Icons.warning_amber,
+          key: const Key('blockPhoneNote'),
         ),
       if (owner != null) note('Reguła z ekranu urządzenia „${_catalog.deviceName(owner)}”. Tam też ją zmienisz.'),
       if (schedule != null)
@@ -1699,6 +1856,16 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         note('$clockRadioPressWarning.', icon: Icons.warning_amber),
     ];
   }
+
+  /// Krok, który telefon wykona sam, bez huba ([DeviceHub.runScene]).
+  static bool _phoneRuns(StepBlock s) =>
+      s is LeafStep &&
+      !s.skipped &&
+      switch (s.kind) {
+        StepKind.set || StepKind.bubble || StepKind.scene => true,
+        StepKind.delay => (s.json['delay'] as num) <= maxPhoneDelay,
+        _ => false,
+      };
 
   /// Komunikat: w telefonie nad regułą (jak w makiecie), w szerokim oknie na dole, gdzie nic nie zasłania.
   Widget _messageCard({required bool bottom}) {
@@ -1986,7 +2153,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Text(
-                      doc.name.isEmpty ? _newRuleName : doc.name,
+                      doc.name.isEmpty ? (_isScene ? 'Nowa scena' : _newRuleName) : doc.name,
                       style: size.width < blockWideWidth
                           ? Theme.of(context).textTheme.titleSmall?.copyWith(height: 1.15)
                           : Theme.of(context).textTheme.titleMedium,
@@ -2026,11 +2193,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
                   onSelected: _menu,
                   itemBuilder: (_) => [
                     const PopupMenuItem(value: 'rename', child: Text('Zmień nazwę')),
-                    CheckedPopupMenuItem(value: 'enabled', checked: doc.enabled, child: const Text('Włączona')),
-                    const PopupMenuItem(value: 'mode', child: Text('Gdy reguła już trwa…')),
-                    if (widget.openForm != null && doc.fitsForm)
+                    if (!_isScene) ...[
+                      CheckedPopupMenuItem(value: 'enabled', checked: doc.enabled, child: const Text('Włączona')),
+                      const PopupMenuItem(value: 'mode', child: Text('Gdy reguła już trwa…')),
+                    ],
+                    if ((widget.openForm != null || widget.openSceneForm != null) && doc.fitsForm)
                       const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
-                    if (!_isNew && !doc.changed && widget.service.isLocal)
+                    if (!_isNew && !doc.changed && (_isScene || widget.service!.isLocal))
                       const PopupMenuItem(value: 'run', child: Text('Uruchom naprawdę…')),
                   ],
                 ),

@@ -245,3 +245,87 @@ final timerStacks = <(String, Json)>[
       },
     ),
 ];
+
+/// Sceny: dwie pierwsze to wspólne przykłady huba i aplikacji (docs/automatyzacje-przyklady.json), „obce” ma pola
+/// i kroki, których ta wersja nie zna, i powiadomienie bez wagi.
+const sceneExamples = <String, Map<String, dynamic>>{
+  'wychodze': {
+    'name': 'Wychodzę',
+    'actions': [
+      {
+        'device': 'sonoff-salon',
+        'set': {'on': false},
+      },
+      {
+        'wait': [
+          {'device': 'czujnik-drzwi', 'point': 'door', 'eq': false},
+        ],
+        'timeout': 300,
+      },
+      {
+        'if': [
+          {'device': 'czujnik-salon', 'point': 'motion', 'eq': true},
+        ],
+        'then': [
+          {'stop': true},
+        ],
+      },
+      {
+        'device': 'termostat-dom',
+        'set': {'target': 18},
+      },
+    ],
+  },
+  'dobranoc': {
+    'name': 'Dobranoc',
+    'actions': [
+      {'timer': 'pranie', 'cancel': true},
+      {
+        'skip': {'timer': 'światło w holu', 'start': 1},
+      },
+    ],
+  },
+  'obce': {
+    'name': 'Obce',
+    'icon': 'moon',
+    'actions': [
+      {'notify': 'Idę spać'},
+      {'delay': 0.5, 'note': 'chwila'},
+      {
+        'device': 'lampa',
+        'set': {'on': true, 'brightness': 40},
+        'retry': 2,
+      },
+      {'teleport': 5},
+      {
+        'if': [
+          {'sun': 'night'},
+        ],
+        'then': [
+          {'log': 'noc'},
+        ],
+      },
+    ],
+  },
+};
+
+/// Scena, której hub nie przyjmie, i miejsce, które wskaże (ten sam plik).
+const badScene = {
+  'actions': [
+    {
+      'if': [
+        {'sun': 'day'},
+      ],
+      'then': [
+        {
+          'repeat': 2,
+          'do': [
+            {'log': 'a'},
+            {'teleport': 5},
+          ],
+        },
+      ],
+    },
+  ],
+};
+const badSceneProblem = 'actions[0].then[0].do[1] unknown';

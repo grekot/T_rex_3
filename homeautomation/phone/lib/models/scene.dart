@@ -13,54 +13,26 @@ num? parseDelay(String? text) {
 
 /// Jedna akcja sceny.
 class SceneAction {
-  const SceneAction.set(String this.device, Json this.set)
-    : delay = null,
-      scene = null,
-      notify = null,
-      level = null,
-      log = null,
-      raw = null;
-  const SceneAction.delay(num this.delay)
-    : device = null,
-      set = null,
-      scene = null,
-      notify = null,
-      level = null,
-      log = null,
-      raw = null;
-  const SceneAction.scene(String this.scene)
-    : device = null,
-      set = null,
-      delay = null,
-      notify = null,
-      level = null,
-      log = null,
-      raw = null;
-  const SceneAction.notify(String this.notify, {this.level = 'info'})
-    : device = null,
-      set = null,
-      delay = null,
-      scene = null,
-      log = null,
-      raw = null;
-  const SceneAction.log(String this.log)
-    : device = null,
-      set = null,
-      delay = null,
-      scene = null,
-      notify = null,
-      level = null,
-      raw = null;
+  const SceneAction._({
+    this.device,
+    this.set,
+    this.delay,
+    this.scene,
+    this.notify,
+    this.level,
+    this.log,
+    this.raw,
+    Json? source,
+  }) : _source = source;
+
+  const SceneAction.set(String device, Json set) : this._(device: device, set: set);
+  const SceneAction.delay(num delay) : this._(delay: delay);
+  const SceneAction.scene(String scene) : this._(scene: scene);
+  const SceneAction.notify(String notify, {String? level = 'info'}) : this._(notify: notify, level: level);
+  const SceneAction.log(String log) : this._(log: log);
 
   /// Krok warunkowy (`if` / `then` / `else`) albo akcja nieznana tej wersji - zapisywana bez zmian.
-  const SceneAction.raw(Json this.raw)
-    : device = null,
-      set = null,
-      delay = null,
-      scene = null,
-      notify = null,
-      level = null,
-      log = null;
+  const SceneAction.raw(Json raw) : this._(raw: raw);
 
   final String? device;
   final Json? set;
@@ -81,6 +53,9 @@ class SceneAction {
   /// Akcja w postaci JSON-a ([SceneAction.raw]).
   final Json? raw;
 
+  /// Akcja tak, jak przyszła: zapis bez zmian daje ten sam JSON, także z polami, których ta wersja nie zna.
+  final Json? _source;
+
   bool get isSet => device != null && set != null;
 
   /// Krok warunkowy „Jeśli…”.
@@ -88,39 +63,48 @@ class SceneAction {
 
   static SceneAction? fromJson(Json j) {
     final device = j['device'], set = j['set'], delay = j['delay'], scene = j['scene'];
-    if (device is String && set is Map) return SceneAction.set(device, set.cast<String, dynamic>());
-    if (delay is num) return SceneAction.delay(delay);
-    if (scene is String) return SceneAction.scene(scene);
-    if (j['notify'] is String) {
-      return SceneAction.notify(j['notify'] as String, level: j['level'] is String ? j['level'] as String : 'info');
+    if (device is String && set is Map) {
+      return SceneAction._(device: device, set: set.cast<String, dynamic>(), source: j);
     }
-    if (j['log'] is String) return SceneAction.log(j['log'] as String);
+    if (delay is num) return SceneAction._(delay: delay, source: j);
+    if (scene is String) return SceneAction._(scene: scene, source: j);
+    if (j['notify'] is String) {
+      final level = j['level'];
+      return SceneAction._(notify: j['notify'] as String, level: level is String ? level : 'info', source: j);
+    }
+    if (j['log'] is String) return SceneAction._(log: j['log'] as String, source: j);
     return j.isEmpty ? null : SceneAction.raw(j);
   }
 
-  Json toJson() => raw ?? {
-      'device': ?device,
-      'set': ?set,
-      'delay': ?delay,
-      'scene': ?scene,
-      'notify': ?notify,
-      if (notify != null) 'level': level ?? 'info',
-      'log': ?log,
-  };
+  Json toJson() =>
+      raw ??
+      _source ??
+      {
+        'device': ?device,
+        'set': ?set,
+        'delay': ?delay,
+        'scene': ?scene,
+        'notify': ?notify,
+        if (notify != null) 'level': level ?? 'info',
+        'log': ?log,
+      };
 }
 
 class Scene {
-  const Scene({required this.id, required this.name, this.actions = const []});
+  const Scene({required this.id, required this.name, this.actions = const [], this.extra = const {}});
 
   final String id;
   final String name;
   final List<SceneAction> actions;
 
+  /// Pola, których ta wersja nie zna - zapisują się bez zmian.
+  final Json extra;
+
   /// Urządzenia, którymi steruje scena (bez zagnieżdżonych scen).
   Set<String> get devices => {for (final a in actions) ?a.device};
 
   Scene copyWith({String? name, List<SceneAction>? actions}) =>
-      Scene(id: id, name: name ?? this.name, actions: actions ?? this.actions);
+      Scene(id: id, name: name ?? this.name, actions: actions ?? this.actions, extra: extra);
 
   factory Scene.fromJson(String id, Json j) => Scene(
     id: id,
@@ -129,9 +113,14 @@ class Scene {
       for (final a in (j['actions'] is List ? j['actions'] as List : const []))
         if (a is Map) ?SceneAction.fromJson(a.cast<String, dynamic>()),
     ],
+    extra: {
+      for (final e in j.entries)
+        if (e.key != 'name' && e.key != 'actions') e.key: e.value,
+    },
   );
 
   Json toJson() => {
+    ...extra,
     'name': name,
     'actions': [for (final a in actions) a.toJson()],
   };

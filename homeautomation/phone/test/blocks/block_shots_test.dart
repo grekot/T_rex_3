@@ -13,6 +13,7 @@ import 'package:homeautomation/blocks/block_editor_screen.dart';
 import 'package:homeautomation/blocks/block_text.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
+import 'package:homeautomation/models/scene.dart';
 
 import '../support/block_catalog.dart';
 import '../support/block_rules.dart';
@@ -248,5 +249,89 @@ void main() {
     await save(tester, 'windows-przeciaganie');
     await g.up();
     await tester.pumpAndSettle();
+  });
+
+  // ---- sceny
+
+  Future<BlockEditorScreenState> openScene(
+    WidgetTester tester,
+    Json? scene, {
+    Size size = const Size(390, 844),
+    bool dark = false,
+    bool local = true,
+  }) async {
+    tester.view.physicalSize = size * 2;
+    tester.view.devicePixelRatio = 2;
+    tester.platformDispatcher.platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearAllTestValues();
+    });
+    final bench = EditorBench(blocks: all);
+    addTearDown(bench.hub.dispose);
+    await tester.pumpWidget(
+      bench.sceneApp(scene: scene == null ? null : Scene.fromJson('scena', scene), local: local, shot: _shot),
+    );
+    await tester.tap(find.text('otwórz'));
+    await tester.pumpAndSettle();
+    return tester.state(find.byType(BlockEditorScreen));
+  }
+
+  const leaving = {
+    'name': 'Wychodzę z domu',
+    'actions': [
+      {
+        'device': 'switch4-hol',
+        'set': {'on1': false},
+      },
+      {
+        'device': 'sonoff-salon',
+        'set': {'on': false},
+      },
+      {
+        'device': 'termostat-dol',
+        'set': {'target': 18},
+      },
+      {
+        'if': [
+          {'device': 'ble-okno', 'point': 'window', 'eq': true},
+        ],
+        'then': [
+          {'notify': 'Okno zostało otwarte', 'level': 'warning'},
+          {'stop': true},
+        ],
+      },
+      {'log': 'Wszystko zamknięte'},
+    ],
+  };
+
+  testWidgets('scena, telefon', (tester) async {
+    await openScene(tester, leaving);
+    await save(tester, 'scena-telefon');
+    await tester.tap(find.byKey(const Key('block-trial')));
+    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pump(const Duration(milliseconds: 1200));
+    await save(tester, 'scena-proba');
+    await tester.pump(const Duration(seconds: 20));
+  });
+
+  testWidgets('nowa scena', (tester) async {
+    await openScene(tester, null);
+    await save(tester, 'scena-nowa');
+  });
+
+  testWidgets('scena bez huba', (tester) async {
+    await openScene(tester, leaving, local: false);
+    await save(tester, 'scena-bez-huba');
+  });
+
+  testWidgets('scena, Windows, ciemny', (tester) async {
+    final s = await openScene(tester, leaving, size: const Size(1360, 800), dark: true);
+    await tester.tap(find.byKey(const Key('blockGroup-logic')));
+    await tester.pumpAndSettle();
+    s.selectForTest(s.doc.stacks.single.then[3].id);
+    await tester.pumpAndSettle();
+    await save(tester, 'scena-windows');
   });
 }

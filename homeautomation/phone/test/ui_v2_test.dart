@@ -631,6 +631,12 @@ void main() {
     expect(find.textContaining('Nie ma jeszcze scen'), findsOneWidget);
     await tester.tap(find.byKey(const Key('newScene')));
     await tester.pumpAndSettle();
+    // Nowa scena otwiera się w puzlach, formularz jest w menu.
+    expect(find.text('Nowa scena'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('blockMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edytuj w formularzu'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('sceneLabel')), 'Wychodzę');
     await tester.tap(find.byKey(const Key('sceneAddStep')));
     await tester.pumpAndSettle();

@@ -185,8 +185,14 @@ repozytorium trzeba najpierw uruchomić `node tools/configure.mjs`.
   każdy), domownicy wybierają gotowe; widżet wskazuje `sceneId`. Akcje: ustawienie urządzenia (`device` + `set`),
   przerwa (`delay`), inna scena, z hubem także powiadomienie i krok „Jeśli…” (jak w automatykach). **Uruchom**: gdy
   w domu jest hub z moim `control` - polecenie `{"runScene": id}` do huba; bez huba telefon wysyła akcje po kolei
-  z moimi uprawnieniami (przerwy do 60 s, dłuższe i krok „Jeśli…” tylko hub). Akcje nieznane tej wersji zostają
-  w scenie bez zmian.
+  z moimi uprawnieniami (przerwy do 60 s, dłuższe i krok „Jeśli…” tylko hub). Akcje i pola nieznane tej wersji
+  zostają w scenie bez zmian.
+  Scenę układa się z puzli (`BlockEditorScreen.scene`, ten sam edytor co automatyki): u góry jest jej nazwa zamiast
+  „Kiedy”, nie ma stosów, włącznika ani „gdy już trwa”. Półka pokazuje bloki z listy `blocks` huba; bez huba tylko to,
+  co wykona telefon (urządzenia, przerwa do minuty, inna scena). Próba ▶ w domu pyta hub (`POST /api/automations/test`
+  z krokami sceny), nic nie zapisuje i niczym nie steruje. Szkice scen są osobno od szkiców reguł
+  (`scene_drafts_{dom}`). Dawny formularz: menu sceny na liście albo menu edytora, „Edytuj w formularzu”.
+  Na stronie WWW scen na razie nie ma.
   Błędy (np. brak uprawnień) wracają w komunikacie.
 
 ## Widżety na ekranie telefonu (Android)

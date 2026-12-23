@@ -26,11 +26,14 @@ import 'package:homeautomation/models/json_utils.dart';
 import 'package:homeautomation/models/light.dart';
 import 'package:homeautomation/data/pairing.dart';
 import 'package:homeautomation/data/room_store.dart';
+import 'package:homeautomation/data/scene_store.dart';
 import 'package:homeautomation/models/room.dart';
+import 'package:homeautomation/models/scene.dart';
 import 'package:homeautomation/provisioning/ble_transport.dart';
 import 'package:homeautomation/provisioning/provisioner.dart';
 import 'package:homeautomation/services.dart';
 import 'package:homeautomation/ui/automations_screen.dart';
+import 'package:homeautomation/ui/widget_editor.dart' show ScenePickerScreen;
 
 DataPoint _p(String key, String name, PointKind kind, {String? unit, int? decimals, List<String> options = const []}) =>
     DataPoint(
@@ -231,7 +234,7 @@ class EditorBench {
     this.openForm,
     this.draftId,
   }) {
-    hub = DeviceHub(store: _store, manager: _manager, cloud: NoCloudAccess());
+    hub = DeviceHub(store: _store, manager: _manager, cloud: NoCloudAccess(), sceneStore: scenes);
     rules = MemRules(
       DeviceController(
         device: const PairedDevice(id: 'hub-dom', name: 'Hub', type: DeviceType.hub),
@@ -261,8 +264,59 @@ class EditorBench {
   /// Wynik ekranu po zamknięciu.
   final results = <bool?>[];
 
+  /// Edytor sceny [scene] (null = nowa); [local] - w domu jest hub. Zapisy trafiają do [savedScenes].
+  Widget sceneApp({Scene? scene, bool local = true, Key? shot, Object? failSave}) => _host(
+    shot,
+    (context) async => sceneResults.add(
+      await Navigator.of(context).push<Scene>(
+        MaterialPageRoute(
+          builder: (_) => BlockEditorScreen.scene(
+            hub: hub,
+            service: local ? rules : null,
+            scene: scene,
+            draftId: draftId,
+            info: AutomationsInfo(blocks: blocks, items: others, sunrise: '06:41', sunset: '16:32'),
+            catalog: testCatalog(),
+            drafts: sceneDrafts,
+            saveScene: (s) async {
+              if (failSave != null) throw failSave;
+              savedScenes.add(s);
+            },
+            openSceneForm: (_, s) async => sceneForm?.call(s),
+            now: DateTime(2026, 1, 5, 19, 30),
+          ),
+        ),
+      ),
+    ),
+  );
+  late final RuleDrafts sceneDrafts = RuleDrafts('dom', cache: cache, scenes: true);
+  final savedScenes = <Scene>[];
+  final sceneResults = <Scene?>[];
+
+  /// Formularz sceny: co odda.
+  Scene? Function(Scene)? sceneForm;
+
+  static Widget _host(Key? shot, Future<void> Function(BuildContext) open) => RepaintBoundary(
+    key: shot,
+    child: TermostatApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(onPressed: () => open(context), child: const Text('otwórz')),
+          ),
+        ),
+      ),
+    ),
+  );
+
   /// Lista automatyk tego domu.
-  Widget list() => Services(
+  Widget list() => _home(AutomationsScreen(hub: hub, controller: rules.hub, service: rules, drafts: drafts));
+
+  /// Lista scen; [scenes] trzyma je w pamięci.
+  Widget sceneList({bool pick = false}) => _home(ScenePickerScreen(hub: hub, pick: pick, drafts: sceneDrafts));
+  late final SceneStore scenes = LocalSceneStore(cache: cache);
+
+  Widget _home(Widget home) => Services(
     store: _store,
     discovery: _NoDiscovery(),
     manager: _manager,
@@ -270,43 +324,26 @@ class EditorBench {
     cloud: NoCloudAccess(),
     provisioning: _NoBle(),
     rooms: _NoRooms(),
-    child: TermostatApp(
-      home: AutomationsScreen(hub: hub, controller: rules.hub, service: rules, drafts: drafts),
-    ),
+    scenes: scenes,
+    child: TermostatApp(home: home),
   );
 
-  Widget app({Key? shot}) => RepaintBoundary(
-    key: shot,
-    child: TermostatApp(
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: TextButton(
-              onPressed: () async => results.add(
-                await Navigator.of(context).push<bool>(
-                  MaterialPageRoute(
-                    builder: (_) => BlockEditorScreen(
-                      hub: hub,
-                      service: rules,
-                      initial: initial == null ? stacks.firstOrNull : Automation.fromJson('regula', initial!),
-                      more: stacks.skip(1).toList(),
-                      draftId: draftId,
-                      info: AutomationsInfo(
-                        blocks: blocks,
-                        items: [...stacks, ...others],
-                        sunrise: '06:41',
-                        sunset: '16:32',
-                      ),
-                      catalog: testCatalog(),
-                      drafts: drafts,
-                      openForm: openForm,
-                      now: DateTime(2026, 1, 5, 19, 30),
-                    ),
-                  ),
-                ),
-              ),
-              child: const Text('otwórz'),
-            ),
+  Widget app({Key? shot}) => _host(
+    shot,
+    (context) async => results.add(
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => BlockEditorScreen(
+            hub: hub,
+            service: rules,
+            initial: initial == null ? stacks.firstOrNull : Automation.fromJson('regula', initial!),
+            more: stacks.skip(1).toList(),
+            draftId: draftId,
+            info: AutomationsInfo(blocks: blocks, items: [...stacks, ...others], sunrise: '06:41', sunset: '16:32'),
+            catalog: testCatalog(),
+            drafts: drafts,
+            openForm: openForm,
+            now: DateTime(2026, 1, 5, 19, 30),
           ),
         ),
       ),

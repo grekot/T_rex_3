@@ -25,6 +25,10 @@ class AutomationDoc {
 
   factory AutomationDoc.empty({String name = ''}) => AutomationDoc._([RuleDoc.empty(name: name)], const ['']);
 
+  /// Scena: jeden stos bez „Kiedy”; [scene] - jej nazwa i kroki (`then`), null = nowa.
+  factory AutomationDoc.scene(Automation? scene, {String name = ''}) =>
+      AutomationDoc._([RuleDoc.of(scene ?? Automation(id: '', name: name), scene: true)], [scene?.id ?? '']);
+
   /// [rules] - co najmniej jedna reguła, w kolejności z [groupRules].
   factory AutomationDoc.of(List<Automation> rules) => AutomationDoc._(
     [for (final (i, a) in rules.indexed) RuleDoc.of(a, hat: hatId - i)],
@@ -32,15 +36,16 @@ class AutomationDoc {
   );
 
   /// Szkic z [toDraft]; [rules] - wersja z huba (pusta lista: nowa automatyka).
-  factory AutomationDoc.fromDraft(Json j, List<Automation> rules) {
+  factory AutomationDoc.fromDraft(Json j, List<Automation> rules, {bool scene = false}) {
     final name = j['name'] is String ? j['name'] as String : '';
     final stacks = <RuleDoc>[];
     for (final s in (j['stacks'] is List ? j['stacks'] as List : const [])) {
       if (s is! Map) continue;
       final id = '${s['id'] ?? ''}';
       final source = rules.where((a) => a.id == id).firstOrNull ?? Automation(id: id, name: name);
-      stacks.add(RuleDoc.fromDraft(s.cast<String, dynamic>(), source, hat: hatId - stacks.length));
+      stacks.add(RuleDoc.fromDraft(s.cast<String, dynamic>(), source, hat: hatId - stacks.length, scene: scene));
     }
+    if (stacks.isEmpty && scene) return AutomationDoc.scene(rules.firstOrNull, name: name);
     if (stacks.isEmpty) return rules.isEmpty ? AutomationDoc.empty(name: name) : AutomationDoc.of(rules);
     return AutomationDoc._(stacks, rules.isEmpty ? const [''] : [for (final a in rules) a.id]);
   }
@@ -48,6 +53,8 @@ class AutomationDoc {
   /// Zawsze co najmniej jeden.
   final List<RuleDoc> stacks;
   final List<String> _loadedIds;
+
+  bool get isScene => stacks.first.scene;
 
   String get name => stacks.first.name;
   set name(String v) {

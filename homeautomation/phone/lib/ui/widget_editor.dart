@@ -2,8 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../blocks/block_drafts.dart';
+import '../blocks/block_editor_screen.dart';
 import '../controllers/device_hub.dart';
+import '../data/automation_store.dart';
 import '../data/device_store.dart';
+import '../data/errors.dart';
 import '../models/dashboard.dart';
 import '../models/describe.dart';
 import '../models/device_type.dart';
@@ -774,22 +778,111 @@ class SizeChooser extends StatelessWidget {
   );
 }
 
-/// Wybór sceny domu do widżetu; właściciel (bez konta - każdy) może tu też tworzyć, zmieniać i usuwać sceny.
-class ScenePickerScreen extends StatelessWidget {
-  const ScenePickerScreen({super.key, required this.hub});
-
-  final DeviceHub hub;
-
-  Future<void> _edit(BuildContext context, [Scene? scene]) async {
-    final saved = await Navigator.of(context).push<Scene>(
-      MaterialPageRoute(
-        builder: (_) => SceneEditorScreen(hub: hub, initial: scene),
-      ),
-    );
-    if (saved != null && scene == null && context.mounted) Navigator.of(context).pop(saved);
+/// Edytor sceny z puzli; [draftId] - szkic nowej. Zwraca zapisaną scenę.
+Future<Scene?> openSceneEditor(
+  BuildContext context,
+  DeviceHub hub, {
+  Scene? scene,
+  String? draftId,
+  RuleDrafts? drafts,
+}) {
+  final services = Services.of(context), cloud = services.cloud, controller = hub.hubs.firstOrNull;
+  final rules = controller == null
+      ? null
+      : HubAutomations(hub: controller, store: cloud.available ? cloud.store : null, homeId: cloud.homeId);
+  Future<void> save(Scene s) async {
+    try {
+      // Bez internetu baza sama czeka bez końca.
+      await services.scenes.save(hub.homeId, s).timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      throw const ThermostatException('Baza nie odpowiada. Sprawdź internet i zapisz jeszcze raz.');
+    } on ThermostatException {
+      rethrow;
+    } on Object catch (e) {
+      throw ThermostatException('Nie zapisano sceny: $e');
+    }
+    unawaited(hub.reloadHubs());
   }
 
-  Future<void> _delete(BuildContext context, Scene scene) async {
+  return Navigator.of(context).push<Scene>(
+    MaterialPageRoute(
+      builder: (_) => BlockEditorScreen.scene(
+        hub: hub,
+        service: rules,
+        scene: scene,
+        draftId: draftId,
+        drafts: drafts,
+        loadInfo: rules?.load,
+        saveScene: save,
+        openSceneForm: (context, s) => _openSceneForm(context, hub, s),
+      ),
+    ),
+  );
+}
+
+Future<Scene?> _openSceneForm(BuildContext context, DeviceHub hub, Scene scene) => Navigator.of(context).push<Scene>(
+  MaterialPageRoute(
+    builder: (_) => SceneEditorScreen(hub: hub, initial: scene),
+  ),
+);
+
+/// Sceny domu: wybór do widżetu ([pick]) albo lista z menu huba, gdzie dotknięcie otwiera scenę. Właściciel (bez
+/// konta - każdy) może tu też tworzyć, zmieniać i usuwać sceny.
+class ScenePickerScreen extends StatefulWidget {
+  const ScenePickerScreen({super.key, required this.hub, this.pick = true, this.drafts});
+
+  final DeviceHub hub;
+  final bool pick;
+
+  /// Do testów.
+  final RuleDrafts? drafts;
+
+  @override
+  State<ScenePickerScreen> createState() => _ScenePickerScreenState();
+}
+
+class _ScenePickerScreenState extends State<ScenePickerScreen> {
+  DeviceHub get hub => widget.hub;
+
+  /// Niezapisane sceny z edytora puzli (tylko w tym urządzeniu).
+  late final _drafts = widget.drafts ?? RuleDrafts(widget.hub.homeId, scenes: true);
+  Map<String, Json> _unsaved = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadDrafts());
+  }
+
+  Future<void> _loadDrafts() async {
+    final d = await _drafts.load();
+    if (mounted) setState(() => _unsaved = d);
+  }
+
+  Future<void> _edit({Scene? scene, String? draft}) async {
+    final saved = await openSceneEditor(context, hub, scene: scene, draftId: draft, drafts: _drafts);
+    if (!mounted) return;
+    if (saved != null && scene == null && widget.pick) return Navigator.of(context).pop(saved);
+    await _loadDrafts();
+  }
+
+  Future<void> _dropDraft(String id) async {
+    await _drafts.put(id, null);
+    await _loadDrafts();
+  }
+
+  Future<void> _menu(Scene scene, String action) async {
+    switch (action) {
+      case 'edit':
+        await _edit(scene: scene);
+      case 'form':
+        if (await _openSceneForm(context, hub, scene) != null) await _dropDraft(scene.id);
+      case 'delete':
+        await _delete(scene);
+    }
+  }
+
+  Future<void> _delete(Scene scene) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -801,7 +894,9 @@ class ScenePickerScreen extends StatelessWidget {
         ],
       ),
     );
-    if (ok == true && context.mounted) await Services.of(context).scenes.remove(hub.homeId, scene.id);
+    if (ok != true || !mounted) return;
+    await Services.of(context).scenes.remove(hub.homeId, scene.id);
+    await _dropDraft(scene.id);
   }
 
   @override
@@ -809,12 +904,12 @@ class ScenePickerScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: hub,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: const Text('Scena')),
+        appBar: AppBar(title: Text(widget.pick ? 'Scena' : 'Sceny')),
         floatingActionButton: hub.canEditShared
             ? FloatingActionButton.extended(
                 key: const Key('newScene'),
                 heroTag: null,
-                onPressed: () => _edit(context),
+                onPressed: _edit,
                 icon: const Icon(Icons.add),
                 label: const Text('Nowa scena'),
               )
@@ -831,18 +926,45 @@ class ScenePickerScreen extends StatelessWidget {
                       : 'Nie ma jeszcze scen. Układa je właściciel domu.',
                 ),
               ),
+            if (hub.canEditShared)
+              for (final d in _unsaved.entries)
+                if (d.key.startsWith(RuleDrafts.newPrefix))
+                  ListTile(
+                    key: Key('sceneDraft-${d.key}'),
+                    leading: const Icon(Icons.edit_note),
+                    title: Text(switch (d.value['name']) {
+                      final String n when n.isNotEmpty => n,
+                      _ => 'Nowa scena',
+                    }),
+                    subtitle: const Text('Szkic - nikt go jeszcze nie widzi'),
+                    onTap: () => _edit(draft: d.key),
+                    trailing: IconButton(
+                      tooltip: 'Usuń szkic',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => _dropDraft(d.key),
+                    ),
+                  ),
             for (final sc in hub.scenes)
               ListTile(
                 key: Key('pickScene-${sc.id}'),
                 leading: const Icon(Icons.auto_awesome),
                 title: Text(sc.name),
-                subtitle: Text(describeScene(hub, sc)),
-                onTap: () => Navigator.of(context).pop(sc),
+                subtitle: Text(
+                  [
+                    if (hub.canEditShared && _unsaved.containsKey(sc.id)) 'Szkic niezapisanych zmian',
+                    describeScene(hub, sc),
+                  ].join(' · '),
+                ),
+                onTap: widget.pick
+                    ? () => Navigator.of(context).pop(sc)
+                    : (hub.canEditShared ? () => _edit(scene: sc) : null),
                 trailing: hub.canEditShared
                     ? PopupMenuButton<String>(
-                        onSelected: (a) => a == 'edit' ? _edit(context, sc) : _delete(context, sc),
+                        key: Key('sceneMenu-${sc.id}'),
+                        onSelected: (a) => _menu(sc, a),
                         itemBuilder: (_) => const [
                           PopupMenuItem(value: 'edit', child: Text('Zmień')),
+                          PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
                           PopupMenuItem(value: 'delete', child: Text('Usuń')),
                         ],
                       )
@@ -854,6 +976,10 @@ class ScenePickerScreen extends StatelessWidget {
     );
   }
 }
+
+/// Krok, którego formularz nie zna, słowami. W scenie „zakończ” dotyczy tylko jej.
+String _hubStepText(DeviceHub hub, Json step) =>
+    step['stop'] == true && !step.containsKey('timer') ? 'zakończ scenę' : describeAction(hub, step);
 
 /// Krótki opis akcji sceny.
 String describeScene(DeviceHub hub, Scene scene) => scene.actions
@@ -867,7 +993,7 @@ String describeScene(DeviceHub hub, Scene scene) => scene.actions
           : a.log != null
           ? 'dziennik'
           : a.raw != null
-          ? (a.isBranch ? 'jeśli…' : 'akcja huba')
+          ? (a.isBranch ? 'jeśli…' : _hubStepText(hub, a.raw!))
           : 'scena ${hub.scene(a.scene!)?.name ?? a.scene}',
     )
     .join(' · ');
@@ -920,7 +1046,10 @@ class _SceneEditorScreenState extends State<SceneEditorScreen> {
   }
 
   Future<void> _save() async {
-    final scene = Scene(id: widget.initial?.id ?? newLocalId('s'), name: _name.text.trim(), actions: _actions);
+    final scene = (widget.initial ?? Scene(id: newLocalId('s'), name: '')).copyWith(
+      name: _name.text.trim(),
+      actions: _actions,
+    );
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -945,7 +1074,7 @@ class _SceneEditorScreenState extends State<SceneEditorScreen> {
       : a.isBranch
       ? '${describeAction(widget.hub, a.raw!)} (wykonuje hub)'
       : a.raw != null
-      ? 'akcja huba'
+      ? '${_hubStepText(widget.hub, a.raw!)} (wykonuje hub)'
       : 'scena ${widget.hub.scene(a.scene!)?.name ?? a.scene}';
 
   Future<void> _addNotify() async {

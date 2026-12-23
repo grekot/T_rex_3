@@ -570,6 +570,7 @@ int _rawDepth(Object? step) {
 
 class RuleDoc {
   RuleDoc._({
+    required this.scene,
     required this.hat,
     required this.source,
     required this.name,
@@ -581,11 +582,16 @@ class RuleDoc {
   }) : _loaded = loaded;
 
   /// Nowa, pusta reguła.
-  factory RuleDoc.empty({String name = ''}) => RuleDoc.of(Automation(id: '', name: name));
+  factory RuleDoc.empty({String name = '', bool scene = false}) => RuleDoc.of(
+    Automation(id: '', name: name),
+    scene: scene,
+  );
 
-  factory RuleDoc.of(Automation a, {int hat = hatId}) {
+  /// [scene] - [a] to scena: kroki bez „Kiedy”, warunków i trybu.
+  factory RuleDoc.of(Automation a, {int hat = hatId, bool scene = false}) {
     final steps = StepBlock.fromList(a.then);
     final doc = RuleDoc._(
+      scene: scene,
       hat: hat,
       source: a,
       name: a.name,
@@ -600,12 +606,13 @@ class RuleDoc {
   }
 
   /// Szkic zapisany przez [toDraft]; [source] - wersja z huba (nowa reguła: pusta).
-  factory RuleDoc.fromDraft(Json j, Automation source, {int hat = hatId}) {
+  factory RuleDoc.fromDraft(Json j, Automation source, {int hat = hatId, bool scene = false}) {
     List<Json> list(Object? v) => [
       for (final x in (v is List ? v : const []))
         if (x is Map) x.cast<String, dynamic>(),
     ];
     return RuleDoc._(
+      scene: scene,
       hat: hat,
       source: source,
       name: j['name'] is String ? j['name'] as String : source.name,
@@ -613,9 +620,12 @@ class RuleDoc {
       mode: j['mode'] is String ? j['mode'] as String : source.mode,
       when: [for (final w in list(j['when'])) EventBlock(_copy(w))],
       then: StepBlock.fromList(list(j['then'])),
-      loaded: RuleDoc.of(source)._loaded,
+      loaded: RuleDoc.of(source, scene: scene)._loaded,
     );
   }
+
+  /// Scena: same kroki, wykonywane, gdy ktoś ją uruchomi.
+  final bool scene;
 
   /// Id „bloku” z „Kiedy” i właściciel głównej listy kroków.
   final int hat;
@@ -643,6 +653,7 @@ class RuleDoc {
   bool get restart => mode == 'restart';
 
   RuleDoc clone() => RuleDoc._(
+    scene: scene,
     hat: hat,
     source: source,
     name: name,
@@ -666,6 +677,8 @@ class RuleDoc {
   /// Jedyny blok pod „Kiedy”, gdy to „jeżeli … to” bez drugiej części: jego warunki trafiają do `if` reguły.
   /// Dzięki temu ponowne zdarzenie przy niespełnionym warunku nie przerywa odliczania (plan pkt 2.1 i 4.2).
   IfStep? get _single {
+    // Scena nie ma warunku całości.
+    if (scene) return null;
     final s = then.length == 1 ? then.single : null;
     return s is IfStep && !s.skipped && s.otherwise == null && s.rest.isEmpty ? s : null;
   }
@@ -686,12 +699,17 @@ class RuleDoc {
   }
 
   /// Treść do sprawdzenia w hubie. Zawsze z drzewa, żeby miejsca z odpowiedzi trafiały w bloki ([blockAt]).
+  /// Hub sprawdza tylko reguły, więc scena idzie jako kroki reguły z dowolną godziną; nic się od tego nie zapisuje.
   Json toTest() {
     final root = _single;
     return {
       'name': name,
       'mode': mode,
-      'when': [for (final w in when) _copy(w.json)],
+      'when': scene
+          ? const [
+              {'time': '00:00'},
+            ]
+          : [for (final w in when) _copy(w.json)],
       'if': root == null ? const <Json>[] : CondBlock.toList(root.cond),
       'then': [for (final s in root?.then ?? then) s.toJson()],
     };
@@ -1010,7 +1028,7 @@ class RuleDoc {
     void add(int? block, String text, [SlotRef? slot]) => out.add((block: block, slot: slot, text: text));
     bool empty(Json j, List<String> keys) => keys.any((k) => j[k] == '');
 
-    if (when.isEmpty) add(hat, 'Dodaj blok „Kiedy”: co ma uruchomić regułę.');
+    if (when.isEmpty && !scene) add(hat, 'Dodaj blok „Kiedy”: co ma uruchomić regułę.');
     for (final w in when) {
       if (empty(w.json, const ['device', 'point', 'input', 'button', 'scene'])) {
         add(w.id, w.kind == EventKind.scene ? 'Wybierz scenę w „Kiedy”.' : 'Wybierz urządzenie w „Kiedy”.');
@@ -1037,7 +1055,12 @@ class RuleDoc {
           if (empty(c.json, const ['device', 'point'])) add(c.id, 'Wybierz urządzenie w warunku.');
       }
       if (c != null && condFor(c) != null && owner != root && !features.contains('condFor')) {
-        add(c.id, '„przez …” działa tylko, gdy „jeżeli” jest jedynym blokiem pod „Kiedy”.');
+        add(
+          c.id,
+          scene
+              ? '„przez …” w warunku sceny wymaga nowszego huba.'
+              : '„przez …” działa tylko, gdy „jeżeli” jest jedynym blokiem pod „Kiedy”.',
+        );
       }
     }
 
@@ -1074,10 +1097,11 @@ class RuleDoc {
 
     walk(then);
     // Bloki, które hub już ma w tej regule, przepuszcza: bez połączenia lista `blocks` bywa pusta.
-    final known = RuleDoc.of(source).needs;
+    final known = RuleDoc.of(source, scene: scene).needs;
     for (final e in needs.entries) {
       if (e.key == 'condFor' || features.contains(e.key) || known.containsKey(e.key)) continue;
-      add(e.value, 'Ten hub nie zna jeszcze ${blockNames[e.key]}. Zaktualizuj hub.');
+      final what = scene && e.key == 'stop' ? '„zakończ scenę”' : blockNames[e.key];
+      add(e.value, 'Ten hub nie zna jeszcze $what. Zaktualizuj hub.');
     }
     if (ifDepth > maxIfDepth) add(null, '„jeżeli” i „powtórz” mogą być razem najwyżej na $maxIfDepth poziomach.');
     return out;
@@ -1087,7 +1111,7 @@ class RuleDoc {
   /// [test] - odpowiedź na [toTest], a nie na zapis.
   int? blockOfHubProblem(String problem, {bool test = false}) {
     // Zapisana reguła ma przed miejscem swoje id („taras: when[0] time”).
-    final m = RegExp(r'(?:^|\s)((?:when|if|then)\[\d+\]\S*)').firstMatch(problem);
+    final m = RegExp(r'(?:^|\s)((?:when|if|then|actions)\[\d+\]\S*)').firstMatch(problem);
     return m == null ? null : _locate(m.group(1)!, test ? _single : ruleIf).id;
   }
 

@@ -38,6 +38,9 @@ enum FieldKind {
   count,
   mode,
   join,
+
+  /// Nazwa sceny.
+  name,
 }
 
 typedef FieldRef = ({int block, FieldKind kind});
@@ -109,9 +112,12 @@ String _sunOffset(int o) {
 }
 
 class BlockText {
-  const BlockText(this.catalog);
+  const BlockText(this.catalog, {this.scene = false});
 
   final BlockCatalog catalog;
+
+  /// Kroki są w scenie, nie w regule.
+  final bool scene;
 
   FieldToken _place(int id, Object? device, Object? point) {
     final unset = device == '' || point == '';
@@ -200,8 +206,18 @@ class BlockText {
     }
   }
 
-  /// „Kiedy” ze wszystkimi zdarzeniami.
-  List<Token> hat(RuleDoc doc) => [
+  /// „Kiedy” ze wszystkimi zdarzeniami; w scenie jej nazwa.
+  List<Token> hat(RuleDoc doc) => doc.scene ? _sceneHat(doc) : _when(doc);
+
+  List<Token> _sceneHat(RuleDoc doc) => [
+    const WordToken('scena'),
+    FieldToken(doc.name.isEmpty ? 'nazwij…' : doc.name, (
+      block: doc.hat,
+      kind: FieldKind.name,
+    ), unset: doc.name.isEmpty),
+  ];
+
+  List<Token> _when(RuleDoc doc) => [
     const WordToken('kiedy'),
     if (doc.when.isEmpty) const HintToken('wybierz blok „Kiedy”'),
     for (final (i, w) in doc.when.indexed) ...[
@@ -353,7 +369,7 @@ class BlockText {
       case StepKind.log:
         return [const WordToken('zapisz w dzienniku'), field('${j['log']}', FieldKind.text)];
       case StepKind.stop:
-        return const [WordToken('zakończ regułę')];
+        return [WordToken(scene ? 'zakończ scenę' : 'zakończ regułę')];
       case StepKind.unknown:
         return const [WordToken('nieznany blok')];
     }

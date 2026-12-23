@@ -7,18 +7,21 @@ import '../models/json_utils.dart';
 
 /// Szkice jednego domu: id reguły (nowa: `new-…`) → treść z [RuleDoc.toDraft].
 class RuleDrafts {
-  RuleDrafts(this.homeId, {TextCache? cache}) : _given = cache;
+  RuleDrafts(this.homeId, {TextCache? cache, this.scenes = false}) : _given = cache;
 
   final String homeId;
+
+  /// Szkice scen, osobno od reguł.
+  final bool scenes;
   final TextCache? _given;
   late final TextCache _cache = _given ?? PrefsTextCache();
 
   static const newPrefix = 'new-';
-  static const keyPrefix = 'rule_drafts_';
+  static const keyPrefix = 'rule_drafts_', scenePrefix = 'scene_drafts_';
 
   static String newKey() => '$newPrefix${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
 
-  String get _key => '$keyPrefix$homeId';
+  String get _key => '${scenes ? scenePrefix : keyPrefix}$homeId';
 
   Future<void> _last = Future.value();
 

@@ -606,7 +606,8 @@ class BlockLayouter {
   Lay hat(double max) {
     final f = _flow(text.hat(doc), max - 58, ink: Colors.white);
     final h = math.max(_head, f.h + 16), w = math.max(170.0, f.w + 58);
-    final path = blockPath(w, [h], hat: true), icon = _icon(BlockPalette.icons[BlockColor.event]!);
+    final path = blockPath(w, [h], hat: true), color = doc.scene ? BlockColor.scene : BlockColor.event;
+    final icon = _icon(BlockPalette.icons[color]!);
     return _Box(w, h, (x, y, s) {
       final at = path.shift(Offset(x, y));
       final ids = {doc.hat, for (final e in doc.when) e.id};
@@ -614,8 +615,8 @@ class BlockLayouter {
       s
         .._path(
           at,
-          fill: BlockPalette.fill(BlockColor.event),
-          stroke: mark ?? BlockPalette.stroke(BlockColor.event),
+          fill: BlockPalette.fill(color),
+          stroke: mark ?? BlockPalette.stroke(color),
           width: mark == null ? 1.2 : 3,
         )
         ..bodies.add((id: doc.hat, path: at, rect: Rect.fromLTWH(x, y, w, h)))

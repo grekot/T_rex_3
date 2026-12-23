@@ -18,7 +18,6 @@ import '../models/describe.dart';
 import '../models/device_type.dart';
 import '../models/hub.dart';
 import '../models/room.dart';
-import '../models/scene.dart';
 import '../services.dart';
 import 'automations_screen.dart';
 import 'calendar_screen.dart';
@@ -361,11 +360,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final to = (i + m.by).clamp(0, list.length - 1);
         list.insert(to, list.removeAt(i));
       case TileEditScene():
-        await Navigator.of(context).push<Scene>(
-          MaterialPageRoute(
-            builder: (_) => SceneEditorScreen(hub: widget.hub, initial: scene),
-          ),
-        );
+        await openSceneEditor(context, widget.hub, scene: scene);
         return;
     }
     await _save(d.copyWith(widgets: list));

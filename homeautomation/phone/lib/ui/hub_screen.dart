@@ -255,8 +255,9 @@ class _HubScreenState extends State<HubScreen> {
           leading: const Icon(Icons.auto_awesome),
           title: const Text('Sceny'),
           subtitle: const Text('Wykonuje je hub (całe, z przerwami)'),
-          onTap: () =>
-              Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ScenePickerScreen(hub: widget.hub))),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => ScenePickerScreen(hub: widget.hub, pick: false)),
+          ),
         ),
         ListTile(
           key: const Key('hubLocation'),
