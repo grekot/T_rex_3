@@ -1,9 +1,34 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import '../controllers/device_controller.dart';
 import '../models/hub.dart';
 import '../models/json_utils.dart';
 import 'cloud_store.dart';
 import 'errors.dart';
 import 'hub_api.dart';
+
+/// Regułę zmieniono albo usunięto w innym miejscu, odkąd ją odczytano. Nic nie zapisano; ponowny zapis tej samej
+/// reguły świadomie zastępuje tamtą wersję.
+class RuleChangedException extends ThermostatException {
+  RuleChangedException(this.name, {this.gone = false})
+    : super(
+        gone
+            ? '„$name” usunięto w międzyczasie w innym miejscu. Nic nie zapisano. '
+                  'Zapisz jeszcze raz, żeby ją przywrócić.'
+            : '„$name” zmieniono w międzyczasie w innym miejscu. Nic nie zapisano. '
+                  'Zapisz jeszcze raz, żeby zastąpić tamtą wersję swoją.',
+      );
+
+  final String name;
+  final bool gone;
+
+  /// Zapis prosto z listy (przełącznik, harmonogram): lista czyta się wtedy od nowa.
+  String get inList =>
+      '„$name” ${gone ? 'usunięto' : 'zmieniono'} w międzyczasie w innym miejscu. Nic nie zapisano, '
+      'lista jest już aktualna.';
+}
 
 /// Automatyki huba (pkt 11, ARCHITEKTURA pkt 4.5). W domu - wprost w hubie (`/api/automations`, z diagnostyką
 /// i „uruchom teraz”; hub sam przenosi zmiany do chmury); poza domem - `homes/{h}/automations/{id}` z `updatedAt`
@@ -38,15 +63,67 @@ class HubAutomations {
     );
   }
 
-  /// Rzuca [HubInvalidException] z listą problemów, gdy hub odrzuci regułę.
-  Future<void> save(Automation a) async {
-    final now = clock().millisecondsSinceEpoch;
+  /// Moje zapisy: id → `updatedAt`, null = usunięta.
+  @protected
+  final mine = <String, int?>{};
+
+  /// O tej wersji cudzej zmiany już ostrzegliśmy: id → jej `updatedAt`.
+  final _warned = <String, int?>{};
+
+  /// Reguła, którą zapis by zastąpił: w domu z huba, poza domem z bazy.
+  @protected
+  Future<Json?> readRule(String id) async {
     final local = _local;
+    if (local != null) return local.automation(id);
+    // Bez internetu baza sama czeka bez końca.
+    return toJsonObject(
+      await store!
+          .read('homes/$homeId/automations/$id')
+          .timeout(
+            const Duration(seconds: 15),
+            onTimeout: () => throw const ThermostatException(
+              'Baza nie odpowiada, nic nie zapisano. Sprawdź internet i spróbuj jeszcze raz.',
+            ),
+          ),
+    );
+  }
+
+  /// `updatedAt` do zapisu [a]; pierwszy zapis na cudzej, nowszej niż odczytana wersji rzuca [RuleChangedException].
+  /// Odczyt i zapis to dwa kroki: zmiana dokładnie pomiędzy nimi przejdzie niezauważona.
+  @protected
+  Future<int> stamp(Automation a) async {
+    final id = a.id, j = await readRule(id);
+    final at = j?['updatedAt'] is num ? (j!['updatedAt'] as num).toInt() : null;
+    bool same(int? v) => at == v && (j != null || v == null);
+    // Moja wersja liczy się także wtedy, gdy zapis nie zdążył się potwierdzić.
+    if (!same(a.updatedAt) &&
+        !(mine.containsKey(id) && same(mine[id])) &&
+        !(_warned.containsKey(id) && _warned[id] == at)) {
+      _warned[id] = at;
+      throw RuleChangedException(a.name, gone: j == null);
+    }
+    // Zegar tego urządzenia może się spóźniać, a przy uzgadnianiu wygrywa nowszy zapis.
+    final now = clock().millisecondsSinceEpoch;
+    return at != null && at >= now ? at + 1 : now;
+  }
+
+  /// Rzuca [HubInvalidException] z listą problemów, gdy hub odrzuci regułę, i [RuleChangedException].
+  Future<void> save(Automation a) async {
+    final local = _local;
+    if (local == null && !_cloud) throw const ThermostatException('Połącz się z hubem w sieci domowej.');
+    final now = await stamp(a);
     if (local != null) {
-      await local.putAutomation(a, updatedAt: now);
+      final before = mine[a.id], had = mine.containsKey(a.id);
+      mine[a.id] = now;
+      try {
+        await local.putAutomation(a, updatedAt: now);
+      } on HubInvalidException {
+        had ? mine[a.id] = before : mine.remove(a.id);
+        rethrow;
+      }
       return;
     }
-    if (!_cloud) throw const ThermostatException('Połącz się z hubem w sieci domowej.');
+    mine[a.id] = now;
     await store!.write('homes/$homeId/automations/${a.id}', a.toJson(updatedAt: now));
     await hub.sendJson({'reload': true});
   }
@@ -55,10 +132,12 @@ class HubAutomations {
     final local = _local;
     if (local != null) {
       await local.deleteAutomation(id);
+      mine[id] = null;
       return;
     }
     if (!_cloud) throw const ThermostatException('Połącz się z hubem w sieci domowej.');
     await store!.write('homes/$homeId/automations/$id', null);
+    mine[id] = null;
     await hub.sendJson({'reload': true});
   }
 

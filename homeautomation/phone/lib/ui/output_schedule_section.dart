@@ -92,6 +92,9 @@ class _OutputScheduleSectionState extends State<OutputScheduleSection> {
         await _store!.save(x.toAutomation(name: 'Harmonogram: ${c.device.name} - ${_what(x)} ${x.time}'));
       }
       _reload();
+    } on RuleChangedException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.inList)));
+      if (mounted) _reload();
     } on ThermostatException catch (e) {
       // Także odrzucona reguła (HubInvalidException) - komunikat z problemami huba.
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
@@ -101,6 +104,10 @@ class _OutputScheduleSectionState extends State<OutputScheduleSection> {
   Future<void> _toggle(OutputSchedule s, bool on) async {
     try {
       await _store!.save(s.copyWith(enabled: on).toAutomation());
+      _reload();
+    } on RuleChangedException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.inList)));
       _reload();
     } on ThermostatException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));

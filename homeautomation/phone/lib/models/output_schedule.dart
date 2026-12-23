@@ -15,6 +15,7 @@ class OutputSchedule {
     this.days = const [1, 2, 3, 4, 5, 6, 7],
     this.enabled = true,
     this.name = '',
+    this.source,
   });
 
   final String id;
@@ -27,6 +28,9 @@ class OutputSchedule {
   final List<int> days;
   final bool enabled;
   final String name;
+
+  /// Automatyka, z której powstał wpis: zapis zachowuje jej pozostałe pola (np. grupę stosów) i `updatedAt`.
+  final Automation? source;
 
   /// `06:30`.
   String get time => '${(minute ~/ 60).toString().padLeft(2, '0')}:${(minute % 60).toString().padLeft(2, '0')}';
@@ -59,12 +63,12 @@ class OutputSchedule {
       days: days,
       enabled: a.enabled,
       name: a.name,
+      source: a,
     );
   }
 
   /// Automatyka huba z tym wpisem; [name] - opis widoczny też w edytorze automatyk.
-  Automation toAutomation({String? name}) => Automation(
-    id: id,
+  Automation toAutomation({String? name}) => (source ?? Automation(id: id, name: this.name)).copyWith(
     name: name ?? this.name,
     enabled: enabled,
     when: [
@@ -87,6 +91,7 @@ class OutputSchedule {
     days: days ?? this.days,
     enabled: enabled ?? this.enabled,
     name: name,
+    source: source,
   );
 }
 

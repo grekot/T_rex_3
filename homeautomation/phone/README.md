@@ -734,8 +734,9 @@ wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old
   - hub offline albo milczy → „zapisane w chmurze”, hub pobierze później.
 - **Nowe bloki** z `blocks` w State huba (chmura); bez nich tylko podstawowe i informacja nad listą.
 - **Równoczesna edycja**: przed zapisem strona sprawdza `updatedAt` w bazie. Gdy regułę zmieniono albo usunięto gdzie
-  indziej, nic nie zapisuje i ostrzega; drugi „Zapisz” świadomie zastępuje tamtą wersję. Aplikacja w telefonie tego
-  nie sprawdza: wygrywa nowszy zapis całej reguły.
+  indziej, nic nie zapisuje i ostrzega; drugi „Zapisz” świadomie zastępuje tamtą wersję. Aplikacja na telefonie
+  i komputerze robi tak samo (`HubAutomations.stamp`), w domu pytając hub (`GET /api/automations/{id}`). Odczyt i zapis
+  to dwa kroki, więc zmiana dokładnie pomiędzy nimi przejdzie niezauważona.
 - **W przeglądarce** zostaje sesja Firebase, szkice, wybrany dom i ikony urządzeń; wylogowanie kasuje wszystko (o szkice
   pyta). Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera z serwerów Google.
 - **Hosting** (przygotowany, nieuruchomiony): `firebase.json` i `.firebaserc`, projekt `zakupy-8ec54`, proponowana

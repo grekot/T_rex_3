@@ -460,6 +460,88 @@ void main() {
     remote.dispose();
   });
 
+  group('automatykę zmieniono w innym miejscu', () {
+    const known = Automation(
+      id: 'wieczor',
+      name: 'Wieczór',
+      when: [
+        {'sun': 'sunset'},
+      ],
+      then: [
+        {'log': 'x'},
+      ],
+    );
+
+    /// Te same kroki w domu i przez chmurę; [put] zmienia dokument obok aplikacji (null = usuwa).
+    Future<void> check(HubAutomations s, Json? Function() doc, void Function(Json?) put) async {
+      put(known.toJson(updatedAt: 1000));
+      final a = (await s.load()).items.single;
+      put(known.copyWith(name: 'Z drugiego telefonu').toJson(updatedAt: 2000));
+      await expectLater(s.save(a.copyWith(name: 'Moja')), throwsA(isA<RuleChangedException>()));
+      expect(doc()!['name'], 'Z drugiego telefonu', reason: 'pierwszy zapis nic nie zmienia');
+      await s.save(a.copyWith(name: 'Moja'));
+      expect(doc()!['name'], 'Moja', reason: 'drugi świadomie zastępuje');
+      await s.save(a.copyWith(name: 'Moja 2'));
+      expect(doc()!['name'], 'Moja 2', reason: 'własny zapis nie ostrzega');
+
+      // Kolejna cudza zmiana ostrzega od nowa.
+      put(known.toJson(updatedAt: 9000000000000));
+      await expectLater(s.save(a), throwsA(isA<RuleChangedException>()));
+      final fresh = (await s.load()).items.single;
+      await s.save(fresh);
+      expect(doc()!['updatedAt'], 9000000000001, reason: 'spóźniony zegar telefonu: zapis i tak jest nowszy');
+
+      put(null);
+      await expectLater(s.save(fresh), throwsA(isA<RuleChangedException>().having((e) => e.gone, 'usunięta', isTrue)));
+      expect(doc(), isNull);
+      await s.save(fresh);
+      expect(doc(), isNotNull);
+
+      // Usunięta przeze mnie i zapisana jeszcze raz - bez ostrzeżenia.
+      await s.remove(known.id);
+      await s.save(fresh);
+      expect(doc(), isNotNull);
+    }
+
+    test('w domu: sprawdza hub', () async {
+      final store = MemoryDeviceStore();
+      final device = PairedDevice(id: fake.id, name: 'Hub', type: DeviceType.hub, lastEndpoint: endpoint);
+      await store.saveDevice(device);
+      await store.saveToken(fake.id, fake.token);
+      final hub = DeviceController(
+        device: device,
+        manager: ConnectionManager(store: store, discovery: _NoDiscovery()),
+        codec: rawCodec,
+      );
+      addTearDown(hub.dispose);
+      await hub.connect();
+      final s = HubAutomations(hub: hub);
+      expect(s.isLocal, isTrue);
+      await check(
+        s,
+        () => fake.automations['wieczor'],
+        (j) => j == null ? fake.automations.remove('wieczor') : fake.automations['wieczor'] = j,
+      );
+    });
+
+    test('poza domem: sprawdza bazę', () async {
+      final cloud = MemoryCloudStore();
+      final hub = DeviceController(
+        device: const PairedDevice(id: 'hub-51e96c', name: 'Hub', type: DeviceType.hub),
+        manager: _StubManager(_CloudHubConn()),
+        codec: rawCodec,
+      );
+      addTearDown(hub.dispose);
+      await hub.connect();
+      const path = 'homes/h1/automations/wieczor';
+      await check(
+        HubAutomations(hub: hub, store: cloud, homeId: 'h1'),
+        () => (cloud.get(path) as Map?)?.cast<String, dynamic>(),
+        (j) => cloud.set(path, j),
+      );
+    });
+  });
+
   test('przypisanie węzła do huba: token od węzła (POST /api/clients) → hub ownNode', () async {
     final node = FakeLight(id: 'swiatlo-0c4f21', channels: 4)..cloudCapable = false;
     await node.start(port: 0, address: InternetAddress.loopbackIPv4);

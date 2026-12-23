@@ -282,6 +282,8 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
       }
     } on HubInvalidException catch (e) {
       _snack(partly(e.message));
+    } on RuleChangedException catch (e) {
+      _snack(partly(e.inList));
     } on ThermostatException catch (e) {
       _snack(partly(e.message));
     }

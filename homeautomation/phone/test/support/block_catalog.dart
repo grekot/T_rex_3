@@ -151,6 +151,9 @@ class MemRules extends HubAutomations {
   /// Odrzucaj tylko tę regułę.
   String? rejectId;
 
+  /// Następny zapis trafia na cudzą zmianę.
+  bool changedElsewhere = false;
+
   /// Tej reguły nie da się usunąć.
   String? failRemove;
 
@@ -162,6 +165,10 @@ class MemRules extends HubAutomations {
 
   @override
   Future<void> save(Automation a) async {
+    if (changedElsewhere) {
+      changedElsewhere = false;
+      throw RuleChangedException(a.name);
+    }
     if (reject.isNotEmpty && (rejectId == null || rejectId == a.id)) throw HubInvalidException(reject);
     saved.add(a);
   }
@@ -311,9 +318,7 @@ class EditorBench {
 Future<void> loadShotFonts() async {
   final dir = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
   // Zależnie od systemu pliki nazywają się `roboto-regular.ttf` albo `Roboto-Regular.ttf`, a Linux to rozróżnia.
-  final files = {
-    for (final f in Directory(dir).listSync().whereType<File>()) f.uri.pathSegments.last.toLowerCase(): f,
-  };
+  final files = {for (final f in Directory(dir).listSync().whereType<File>()) f.uri.pathSegments.last.toLowerCase(): f};
   Future<ByteData> font(String f) async => ByteData.sublistView(await files[f]!.readAsBytes());
   final roboto = FontLoader('Roboto');
   for (final f in ['roboto-regular.ttf', 'roboto-medium.ttf', 'roboto-bold.ttf']) {

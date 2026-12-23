@@ -84,6 +84,28 @@ Automation _rule(String id, Json when, Json then, {List<Json> conditions = const
     Automation(id: id, name: id, when: [when], then: [then], conditions: conditions);
 
 void main() {
+  test('zapis harmonogramu zachowuje resztę reguły: grupę stosów i wersję', () {
+    final a = Automation.fromJson('rano-2', const {
+      'name': 'Rano',
+      'when': [
+        {'time': '06:30'},
+      ],
+      'then': [
+        {
+          'device': 'parter',
+          'set': {'on': true},
+        },
+      ],
+      'group': 'rano',
+      'order': 1,
+      'updatedAt': 1000,
+    });
+    final s = OutputSchedule.from(a)!;
+    expect(s.toAutomation().toJson(), a.toJson());
+    final off = s.copyWith(enabled: false).toAutomation(name: 'Inna');
+    expect((off.group, off.order, off.updatedAt, off.enabled, off.name), ('rano', 1, 1000, false, 'Inna'));
+  });
+
   test('wpis z automatyki: godzina, dni, kanał i akcja; inne automatyki pomijane', () {
     final a = _rule(
       'r1',

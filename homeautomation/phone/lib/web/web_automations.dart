@@ -10,6 +10,7 @@ import '../data/cloud_store.dart';
 import '../data/errors.dart';
 import '../models/hub.dart';
 import '../models/hub_weather.dart';
+import '../models/json_utils.dart';
 
 /// Co wiadomo o ostatnim zapisie.
 enum SyncKind {
@@ -67,12 +68,7 @@ class WebAutomations extends HubAutomations {
   /// Włączone reguły w bazie przy ostatnim odczycie.
   int? _enabledInCloud;
 
-  /// Moje zapisy: id → `updatedAt`, null = usunięta.
-  final _mine = <String, int?>{};
   final _names = <String, String>{};
-
-  /// O tej wersji cudzej zmiany już ostrzegliśmy: id → jej `updatedAt`.
-  final _warned = <String, int?>{};
 
   /// Od pierwszego zapisu serii: ile reguł liczyła baza i ilu brakowało w hubie.
   ({int cloud, int? missing, int at})? _before;
@@ -128,30 +124,11 @@ class WebAutomations extends HubAutomations {
     );
   }
 
-  /// Wersja w bazie przed moim zapisem; rzuca, gdy ktoś ją zmienił od odczytu.
-  Future<int?> _check(String id, String name, int? known) async {
-    final j = toJsonObject(
-      await _io(
-        () => store!.read('$_path/$id'),
-        slow: 'Baza nie odpowiada, nic nie zapisano. Sprawdź internet i spróbuj jeszcze raz.',
-      ),
-    );
-    final at = j?['updatedAt'] is num ? (j!['updatedAt'] as num).toInt() : null;
-    // Moja wersja liczy się także wtedy, gdy baza nie zdążyła potwierdzić zapisu.
-    bool same(int? v) => at == v && (j != null || v == null);
-    if (!same(known) &&
-        !(_mine.containsKey(id) && same(_mine[id])) &&
-        !(_warned.containsKey(id) && _warned[id] == at)) {
-      _warned[id] = at;
-      throw ThermostatException(
-        j == null
-            ? '„$name” usunięto w międzyczasie w innym miejscu. Nic nie zapisano. Zapisz jeszcze raz, żeby ją przywrócić.'
-            : '„$name” zmieniono w międzyczasie w innym miejscu (telefon, druga karta). Nic nie zapisano. '
-                  'Zapisz jeszcze raz, żeby zastąpić tamtą wersję swoją.',
-      );
-    }
-    return at;
-  }
+  @override
+  Future<Json?> readRule(String id) => _io(
+    () async => toJsonObject(await store!.read('$_path/$id')),
+    slow: 'Baza nie odpowiada, nic nie zapisano. Sprawdź internet i spróbuj jeszcze raz.',
+  );
 
   void _start() {
     _timer?.cancel();
@@ -166,7 +143,6 @@ class WebAutomations extends HubAutomations {
   void _wrote(String id, String name) {
     _names[id] = name;
     _batch.add(id);
-    _warned.remove(id);
     note.value = (kind: SyncKind.waiting, text: 'Zapisane w chmurze. Czekam, aż hub pobierze zmiany…');
     _timer?.cancel();
     _timer = Timer(gather, () => unawaited(_settle()));
@@ -178,12 +154,9 @@ class WebAutomations extends HubAutomations {
 
   @override
   Future<void> save(Automation a) async {
-    final at = await _check(a.id, a.name, a.updatedAt);
-    // Zegar tego komputera może się spóźniać, a wygrywa nowszy zapis.
-    var now = clock().millisecondsSinceEpoch;
-    if (at != null && at >= now) now = at + 1;
+    final now = await stamp(a);
     _start();
-    _mine[a.id] = now;
+    mine[a.id] = now;
     await _io(() => store!.write('$_path/${a.id}', a.toJson(updatedAt: now)), slow: _unsure);
     _wrote(a.id, a.name);
   }
@@ -194,7 +167,7 @@ class WebAutomations extends HubAutomations {
     final name = j?['name'] is String ? j!['name'] as String : id;
     _start();
     await _io(() => store!.write('$_path/$id', null), slow: _unsure);
-    _mine[id] = null;
+    mine[id] = null;
     _wrote(id, name);
   }
 
@@ -297,7 +270,7 @@ class WebAutomations extends HubAutomations {
       final j = toJsonObject(await store!.read(_path).timeout(storeTimeout)) ?? const {};
       return {
         for (final id in _batch)
-          if ((j[id] is Map ? (j[id] as Map)['updatedAt'] : null) != _mine[id]) id,
+          if ((j[id] is Map ? (j[id] as Map)['updatedAt'] : null) != mine[id]) id,
       };
     } on Object {
       return const {};

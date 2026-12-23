@@ -161,6 +161,12 @@ class HubApi {
   Future<AutomationsInfo> automations() async =>
       AutomationsInfo.fromJson(_ok(await api.request('GET', '/api/automations')));
 
+  /// Jedna reguła tak, jak trzyma ją hub; null = nie ma takiej.
+  Future<Json?> automation(String id) async {
+    final j = await api.request('GET', '/api/automations/$id');
+    return j is Map && j['ok'] == false && j['error'] == 'not_found' ? null : _ok(j);
+  }
+
   Future<int?> putAutomation(Automation a, {int? updatedAt}) async {
     final j = _ok(await api.request('PUT', '/api/automations/${a.id}', body: a.toJson(updatedAt: updatedAt)));
     return j['updatedAt'] is num ? (j['updatedAt'] as num).toInt() : null;

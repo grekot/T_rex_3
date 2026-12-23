@@ -303,6 +303,19 @@ void main() {
     expect(f.rules.saved.single.toJson(), ruleExamples['hol']);
   });
 
+  testWidgets('zmiana w innym miejscu: edytor ostrzega i zostaje otwarty, drugi zapis zastępuje', (t) async {
+    final f = EditorBench(initial: ruleExamples['hol']);
+    addTearDown(f.hub.dispose);
+    f.rules.changedElsewhere = true;
+    final g = await _open(t, bench: f);
+    await g.tap('blockSave');
+    expect(find.textContaining('w innym miejscu'), findsOneWidget);
+    expect(find.byType(BlockEditorScreen), findsOneWidget);
+    expect(f.rules.saved, isEmpty);
+    await g.tap('blockSave');
+    expect(f.rules.saved.single.toJson(), ruleExamples['hol']);
+  });
+
   testWidgets('wyjście ze zmianami: szkic zostaje i otwiera się ponownie, odrzucenie go kasuje', (t) async {
     final bench = EditorBench(initial: ruleExamples['hol']);
     addTearDown(bench.hub.dispose);
