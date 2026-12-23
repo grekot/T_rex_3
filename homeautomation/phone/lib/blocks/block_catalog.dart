@@ -8,8 +8,11 @@ import '../models/clock.dart';
 import '../models/describe.dart';
 import '../models/device_type.dart';
 import '../models/home.dart';
+import '../models/hub.dart';
 import '../models/json_utils.dart';
 import '../models/light.dart';
+import '../models/scene.dart';
+import '../models/signals.dart';
 import '../ui/dashboard_tiles.dart' show fallbackPoint;
 import '../ui/point_controls.dart' show optionLabel;
 import '../ui/widget_editor.dart' show pointsOf;
@@ -99,11 +102,46 @@ const BoolWords _motion = (
 );
 final _open = _words('otwarte', 'zamknięte');
 
+/// Panele domu z klawiszami, z tego, co telefon już wie.
+List<SignalPanel> signalPanels(DeviceHub hub) => [
+  for (final d in hub.devices)
+    if (d.type == DeviceType.panel)
+      (
+        id: d.id,
+        name: d.name,
+        config: switch (hub.controller(d.id)?.config) {
+          final Map<Object?, Object?> c => c.cast<String, dynamic>(),
+          _ => null,
+        },
+      ),
+];
+
 class BlockCatalog {
-  const BlockCatalog({this.devices = const [], this.scenes = const []});
+  const BlockCatalog({
+    this.devices = const [],
+    this.scenes = const [],
+    this.sceneBodies = const [],
+    this.panels = _noPanels,
+  });
+
+  static List<SignalPanel> _noPanels() => const [];
 
   final List<CatalogDevice> devices;
   final List<({String id, String name})> scenes;
+
+  /// Sceny z krokami i panele z klawiszami: kto wysyła sygnały. Panele pytane na bieżąco, bo Config przychodzi później.
+  final List<Scene> sceneBodies;
+  final List<SignalPanel> Function() panels;
+
+  /// Sygnały domu z regułami [rules] (null = jeszcze nieznane); [exceptScene] - bez tej sceny.
+  SignalBook signals(List<Automation>? rules, {String? exceptScene}) => SignalBook(
+    rules: rules,
+    scenes: [
+      for (final s in sceneBodies)
+        if (s.id != exceptScene) s,
+    ],
+    panels: panels(),
+  );
 
   static CatalogDevice _device(DeviceHub hub, PairedDevice d, List<DataPoint> described) {
     final c = hub.controller(d.id);
@@ -142,12 +180,16 @@ class BlockCatalog {
       for (final d in hub.devices) _device(hub, d, hub.controller(d.id)?.cachedDescription?.points ?? const []),
     ],
     scenes: _scenes(hub),
+    sceneBodies: hub.scenes,
+    panels: () => signalPanels(hub),
   );
 
   /// Z opisami od urządzeń (pytane równocześnie; milczące dostają punkty zapasowe).
   static Future<BlockCatalog> load(DeviceHub hub) async => BlockCatalog(
     devices: await Future.wait([for (final d in hub.devices) pointsOf(hub, d).then((p) => _device(hub, d, p))]),
     scenes: _scenes(hub),
+    sceneBodies: hub.scenes,
+    panels: () => signalPanels(hub),
   );
 
   CatalogDevice? device(Object? id) => devices.where((d) => d.id == id).firstOrNull;

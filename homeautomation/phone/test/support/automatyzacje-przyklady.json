@@ -253,6 +253,27 @@
       }
     },
     {
+      "name": "sygnał: klawisz panelu uruchamia regułę, która wysyła następny sygnał",
+      "stage": 2,
+      "blocks": ["event"],
+      "rule": {
+        "name": "Kino",
+        "enabled": true,
+        "when": [{"event": "kino"}, {"event": "światło w holu"}],
+        "if": [{"time": "16:00-23:59"}],
+        "then": [{"device": "swiatlo-salon", "set": {"on1": false}}, {"event": "rolety w dół"}]
+      }
+    },
+    {
+      "name": "scena: sygnał, a drugi pominięty",
+      "stage": 2,
+      "blocks": ["event", "skip"],
+      "scene": {
+        "name": "Dobranoc",
+        "actions": [{"event": "noc"}, {"skip": {"event": "kino"}}]
+      }
+    },
+    {
       "name": "scena: skasuj timer, a drugi krok timera pominięty",
       "stage": 2,
       "blocks": ["timer", "skip"],
@@ -453,6 +474,28 @@
       "rule": {
         "when": [{"timer": "pranie"}, {"timer": ""}],
         "if": [{"timer": "pranie"}],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "sygnał: zła nazwa (pusta, nie tekst, 33 bajty) i ze stop",
+      "problems": ["then[0] event", "then[1] event", "then[2] event", "then[3] event"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"event": ""},
+          {"event": 5},
+          {"event": "abcdefghijklmnopqrstuvwxyz1234567"},
+          {"event": "kino", "stop": true}
+        ]
+      }
+    },
+    {
+      "name": "sygnał: zły wyzwalacz i sygnał w warunku",
+      "problems": ["when[1] event", "if[0] unknown"],
+      "rule": {
+        "when": [{"event": "kino"}, {"event": ""}],
+        "if": [{"event": "kino"}],
         "then": [{"log": "a"}]
       }
     },

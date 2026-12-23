@@ -281,8 +281,19 @@ class CloudSonoffHub extends SonoffHub {
   Future<void> end() async {
     if (!_open) return;
     _open = false;
+    // Bez czekania na wynik: przejście do innego działu zamyka tę usługę od razu, a polecenie ma i tak dojść.
     try {
-      await _run({'op': 'end'}, limit: const Duration(seconds: 15));
+      final key = HubKey.fromJson(_node ?? const {});
+      if (key == null || !hub.live) return;
+      await hub.sendJson({
+        'ewelink': await sealForHub(
+          key,
+          hubId: hub.device.id,
+          id: newSealId(),
+          ts: (DateTime.now().millisecondsSinceEpoch + _offset) ~/ 1000,
+          content: const {'op': 'end'},
+        ),
+      });
     } on Object {
       // Hub i tak zapomina klucze sam po 15 minutach
     }

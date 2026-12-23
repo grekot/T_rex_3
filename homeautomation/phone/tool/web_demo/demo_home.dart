@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:homeautomation/data/cloud_access.dart';
 import 'package:homeautomation/data/cloud_store.dart';
 import 'package:homeautomation/models/json_utils.dart';
+import 'package:homeautomation/web/web_store.dart';
 
 import '../../test/support/memory_cloud_store.dart';
 import 'demo_sonoffs.dart';
@@ -33,7 +34,7 @@ enum DemoHub {
   late,
 }
 
-const demoBlocks = ['any', 'all', 'not', 'wait', 'repeat', 'stop', 'skip', 'condFor', 'cmpPoint', 'timer'];
+const demoBlocks = ['any', 'all', 'not', 'wait', 'repeat', 'stop', 'skip', 'condFor', 'cmpPoint', 'timer', 'event'];
 
 const demoHubId = 'hub-demo';
 
@@ -142,6 +143,29 @@ class DemoHome {
         _point('lamp', 'Lampa stojąca', 'switch'),
       ],
     );
+    _device(
+      'panel-demo',
+      'panel',
+      'Panel salon',
+      {'page': 'salon'},
+      const [],
+      {
+        'pages': [
+          {
+            'id': 'salon',
+            'title': 'Salon',
+            'buttons': [
+              {
+                'key': 'R2',
+                'icon': 'movie',
+                'label': 'Kino',
+                'press': {'event': 'kino'},
+              },
+            ],
+          },
+        ],
+      },
+    );
     store.set('homes/dom/automations', rules ?? demoRules);
     _count();
     if (_confirms) confirm();
@@ -198,13 +222,13 @@ class DemoHome {
   /// Polecenia, które doszły do huba.
   final commands = <Object>[];
 
-  void _device(String id, String type, String name, Json state, List<Json> points) {
+  void _device(String id, String type, String name, Json state, List<Json> points, [Json config = const {}]) {
     final seen = DateTime.now().subtract(hub == DemoHub.offline ? const Duration(hours: 1) : Duration.zero);
     store.set('homes/dom/deviceIndex/$id', {'type': type, 'name': name, if (type != 'hub') 'via': demoHubId});
     store.set('homes/dom/devices/$id', {
       'info': {'type': type, 'name': name, if (type != 'hub') 'via': demoHubId, if (type == 'hub') 'fw': fw},
       'state': {'id': id, ...state},
-      'config': {'name': name},
+      'config': {'name': name, ...config},
       'describe': {'type': type, 'points': points},
       'lastSeen': seen.millisecondsSinceEpoch,
     });
@@ -213,7 +237,7 @@ class DemoHome {
   /// Podgląd: hub cały czas daje znak życia.
   void keepAlive() => Timer.periodic(const Duration(minutes: 1), (_) {
     if (hub == DemoHub.offline) return;
-    for (final id in [demoHubId, 'node-hol', 'node-salon', ...?sonoffs?.onlineIds]) {
+    for (final id in [demoHubId, 'node-hol', 'node-salon', 'panel-demo', ...?sonoffs?.onlineIds]) {
       store.set('homes/dom/devices/$id/lastSeen', DateTime.now().millisecondsSinceEpoch);
     }
   });
@@ -238,14 +262,14 @@ class DemoHome {
   }
 }
 
-/// Zalogowany właściciel [home].
+/// Zalogowany właściciel [home]; baza za tą samą osłoną co na prawdziwej stronie.
 class DemoAccess extends CloudAccess {
   DemoAccess(this.home);
 
   final DemoHome home;
 
   @override
-  CloudStore get store => home.store;
+  late final CloudStore store = SealedStore(home.store);
 
   @override
   String? get unavailableReason => null;

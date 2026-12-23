@@ -419,10 +419,22 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   okno: półka z lewej, po prawej zaznaczony blok i przebieg próby, Delete, Ctrl+Z / Ctrl+Y. Czynności bloku (usuń,
   powiel…): prawy przycisk myszy, a bez bocznej kolumny pasek pod regułą z „Usuń” i „⋯” (w telefonie to samo).
   „Kiedy” usuwa się jak każdy blok, także przeciągając do kosza; pusty czeka na nowe zdarzenie.
+  Klocek upuszczony na pustym tle zostaje na boku, przygaszony, i się nie wykonuje („Odłóż na bok” w menu bloku; z Shiftem
+  albo „z blokami poniżej” idzie też wszystko pod nim, a pierwszy klocek takiej grupy przenosi ją całą). W szerokim oknie
+  leży tam, gdzie go upuszczono, na telefonie pod stosami w części „Na boku”. Takie bloki są tylko w pamięci tego
+  urządzenia (`RuleDrafts.aside`), osobno od szkicu: zostają po „Zapisz” i po zapisie z formularza, nie trafiają do huba
+  ani chmury, a znikają razem z automatyką albo sceną.
   Automatyka może mieć kilka stosów, każdy z własnym „Kiedy”. W hubie to osobne reguły o wspólnym `group` (id pierwszej)
   i `order`; aplikacja pokazuje je jako jedną pozycję i zapisuje tylko zmienione. Formularz ich nie edytuje.
   Timer (gdy hub ma `timer` w `blocks`): kroki `{"timer":nazwa,"start":s}`, `"reset":true`, `"cancel":true` i zdarzenie
   `{"timer":nazwa}`.
+  Sygnały (gdy hub ma `event` w `blocks`): „Kiedy przyjdzie sygnał” i krok „wyślij sygnał” to `{"event":nazwa}`, nazwa
+  1-32 bajty UTF-8. Nazwy aplikacja zbiera z reguł, scen i Config paneli (`models/signals.dart`); pod blokiem „Kiedy”
+  pisze, kto sygnał wysyła. „żaden klawisz go nie wysyła” tylko wtedy, gdy zna reguły i Config wszystkich paneli.
+- **Panel ścienny** (`panel_pages.dart`): akcja klawisza to urządzenie, scena albo „Automatyka” (sygnał; tylko gdy
+  panel ma `event` w `keyActions`, a hub w `blocks`). Stamtąd „Ułóż automatykę” zapisuje klawisz i otwiera puzle
+  z gotowym „Kiedy”. „Wygląd kafli” (`look`: `keys` / `oled`) jest, gdy `describe` panelu ma ten punkt; podgląd strony
+  rysuje kafle tak jak panel.
   „Edytuj w formularzu” (menu reguły) - dawny edytor: kiedy (godzina z dniami, wschód/zachód z przesunięciem, stan
   urządzenia z „przez N s”, przycisk / wejście węzła krótko / podwójnie / długo albo od razu `down` / `up` / `change`,
   po scenie), tylko jeśli (pora, dni, dzień / noc, stan), wtedy (ustaw urządzenie - także „Przełącz” kanału:
@@ -756,6 +768,8 @@ a `?hub=ok|offline|old|picky|mute|confirms|late` włącza mały dom ze stanami h
   poza domem urządzenia huba, telefony, WiFi, diagnostyka, ntfy i próba automatyk - na stronie i w telefonie
   (`DeviceController.adminApi`). Nowy klucz huba trzeba potwierdzić na jego ekranie, tam jest też wyłącznik.
   Telefony, WiFi i odtworzenie kopii mają drugi, domyślnie wyłączony (`sensitive`); włącza się go tylko w domu.
+- **Osłona** (`SealedStore`): strona nie wyśle zwykłym poleceniem jawnego hasła, tokenu ani klucza - takie polecenie
+  leży w bazie do odczytu.
 - **Tylko w telefonie albo w domu**: dodanie nowego urządzenia (Bluetooth, sieć `HA_*`, kod), przypisanie własnego węzła do huba,
   wgranie pliku firmware, zmiana sieci WiFi, nowy token telefonu, rejestracja zegarka, zdjęcia na zegary.
 - **Sonoffy z konta eWeLink** (dział „Sonoffy”, od hub 0.3.65, kontrakt: `docs/API.md` pkt 11 w repo termostatu): eWeLink nie
@@ -781,8 +795,9 @@ a `?hub=ok|offline|old|picky|mute|confirms|late` włącza mały dom ze stanami h
   i komputerze robi tak samo (`DocVersions`), w domu pytając hub (`GET /api/automations/{id}`), a przy scenach zawsze
   bazę (puzle i formularz). Szkic pamięta wersję, z której powstał. Odczyt i zapis to dwa kroki, więc zmiana dokładnie
   pomiędzy nimi przejdzie niezauważona.
-- **W przeglądarce** zostaje sesja Firebase, szkice, wybrany dom, kopia pulpitów i ikony urządzeń; wylogowanie kasuje wszystko
-  (o szkice pyta) oprócz kluczy publicznych hubów, po których strona pozna podmianę. Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera z serwerów Google.
+- **W przeglądarce** zostaje sesja Firebase, szkice, bloki odłożone na bok, wybrany dom, kopia pulpitów i ikony urządzeń;
+  wylogowanie kasuje wszystko (o szkice i bloki na boku pyta) oprócz kluczy publicznych hubów, po których strona pozna podmianę.
+  Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera z serwerów Google.
 - **Hosting** (przygotowany, nieuruchomiony): `firebase.json` i `.firebaserc`, projekt `zakupy-8ec54`, proponowana
   strona `homeautomation-automatyki`, `Cache-Control: no-cache`. Pierwsze wejście to ok. 1,1 MB z hostingu, następne
   kilka kB do czasu nowej wersji.
@@ -863,7 +878,7 @@ flutter test
   z `updatedAt`, błędna reguła, dziennik, czas), automatyki w domu i przez chmurę (`reload`), przypisanie węzła,
   powiadomienia; `automations_ui_test.dart`: formularz automatyki (słońce → powiadomienie, odrzucona reguła).
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
-  `support/automatyzacje-przyklady.json`), układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
+  `support/automatyzacje-przyklady.json`), sygnały, układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
 - `web/`: strona WWW - wszystkie ekrany na dużym zmyślonym domu, Sonoffy (szyfrowanie wg wektora z kontraktu, nic nie przełączone), obsługa węzła przez hub, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
   równoczesna edycja, ekrany, wylogowanie.

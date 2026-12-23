@@ -888,8 +888,9 @@ class _ScenePickerScreenState extends State<ScenePickerScreen> {
     await _loadDrafts();
   }
 
-  Future<void> _dropDraft(String id) async {
-    await _drafts.put(id, null);
+  /// [gone] - sceny już nie będzie, więc znikają też bloki odłożone na bok.
+  Future<void> _dropDraft(String id, {bool gone = false}) async {
+    await (gone ? _drafts.forget(id) : _drafts.put(id, null));
     await _loadDrafts();
   }
 
@@ -919,7 +920,7 @@ class _ScenePickerScreenState extends State<ScenePickerScreen> {
     if (ok != true || !mounted) return;
     await Services.of(context).scenes.remove(hub.homeId, scene.id);
     _acks?.track(scene.id, (name: scene.name, at: null, deleted: true));
-    await _dropDraft(scene.id);
+    await _dropDraft(scene.id, gone: true);
   }
 
   @override
@@ -967,7 +968,7 @@ class _ScenePickerScreenState extends State<ScenePickerScreen> {
                       trailing: IconButton(
                         tooltip: 'Usuń szkic',
                         icon: const Icon(Icons.delete_outline),
-                        onPressed: () => _dropDraft(d.key),
+                        onPressed: () => _dropDraft(d.key, gone: true),
                       ),
                     ),
               for (final sc in hub.scenes)

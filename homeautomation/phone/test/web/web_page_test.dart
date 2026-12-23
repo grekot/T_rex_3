@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_drafts.dart';
 import 'package:homeautomation/controllers/device_controller.dart';
 import 'package:homeautomation/data/cloud_access.dart';
+import 'package:homeautomation/data/cloud_store.dart';
 import 'package:homeautomation/data/connection_manager.dart';
 import 'package:homeautomation/data/device_store.dart';
 import 'package:homeautomation/data/discovery.dart';
@@ -20,11 +21,13 @@ import 'package:homeautomation/models/set_values.dart';
 import 'package:homeautomation/web/site_shell.dart';
 import 'package:homeautomation/web/web_app.dart';
 import 'package:homeautomation/web/web_automations.dart';
+import 'package:homeautomation/web/web_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../../tool/web_demo/demo_home.dart';
+import '../support/memory_cloud_store.dart';
 import '../support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
@@ -122,6 +125,50 @@ class _Account implements WebAccount {
 
 void main() {
   setUp(() => SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty());
+
+  test('osłona bazy: jawny sekret nie wyjdzie w poleceniu, reszta przechodzi', () async {
+    final db = MemoryCloudStore();
+    final CloudStore store = SealedStore(db);
+    const sealed = {'v': 1, 'kid': 'k', 'id': 'i', 'ts': 1, 'epk': 'e', 'iv': 'i', 'ct': 'c'};
+    for (final values in const <Json>[
+      {'reload': true},
+      {'on2': true},
+      {'ewelink': sealed},
+      {
+        'notify': {
+          'ntfy': {'token': '', 'server': 'https://ntfy.sh'},
+        },
+      },
+    ]) {
+      await store.push('commands/dom/hub', {'values': values});
+    }
+    await store.push('commands/dom/hub', {
+      'call': {'v': 1, 'box': 'AAAA'},
+    });
+    final before = '${db.root}';
+    for (final values in const <Json>[
+      {
+        'ewelink': {'op': 'login', 'appSecret': 'x'},
+      },
+      {
+        'ewelink': {...sealed, 'appid': 'x'},
+      },
+      {'ewelink': 'x'},
+      {
+        'notify': {
+          'ntfy': {'token': 'tk_x'},
+        },
+      },
+      {
+        'list': [
+          {'password': 'x'},
+        ],
+      },
+    ]) {
+      await expectLater(store.push('commands/dom/hub', {'values': values}), throwsUnsupportedError, reason: '$values');
+    }
+    expect('${db.root}', before);
+  });
 
   group('co wiadomo po zapisie', () {
     test('nowa reguła: hub wykonuje o jedną więcej - potwierdzone, jedno polecenie na kilka zapisów', () async {
@@ -382,6 +429,15 @@ void main() {
       await prefs.setString('inna_aplikacja', 'zostaje');
       await prefs.setString('currentHome_${DemoHome.owner}', 'dom');
       await RuleDrafts('dom').put('hol-po-zmroku', {'name': 'x'});
+      const aside = [
+        {
+          'then': [
+            {'delay': 5},
+          ],
+        },
+      ];
+      await RuleDrafts('dom').putAside('hol-po-zmroku', aside);
+      await RuleDrafts('dom').putAside('taras', aside);
       Future<void> signOut() async {
         await t.tap(find.byKey(const Key('webAccount')));
         await t.pumpAndSettle();
@@ -390,7 +446,7 @@ void main() {
       }
 
       await signOut();
-      expect(find.textContaining('szkice w tej przeglądarce: 1'), findsOneWidget);
+      expect(find.textContaining('(automatyki: 2)'), findsOneWidget);
       await t.tap(find.text('Anuluj'));
       await t.pumpAndSettle();
       expect(await RuleDrafts('dom').load(), hasLength(1));

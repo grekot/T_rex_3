@@ -91,12 +91,15 @@ BlockColor stepColor(StepBlock s) => switch (s) {
   LeafStep() => switch (s.kind) {
     StepKind.set || StepKind.bubble => BlockColor.device,
     StepKind.delay || StepKind.timerStart || StepKind.timerReset || StepKind.timerStop => BlockColor.time,
-    StepKind.scene => BlockColor.scene,
+    StepKind.scene || StepKind.signal => BlockColor.scene,
     StepKind.notify || StepKind.log => BlockColor.note,
     StepKind.stop => BlockColor.logic,
     StepKind.unknown => BlockColor.unknown,
   },
 };
+
+IconData stepIcon(StepBlock s) =>
+    s is LeafStep && s.kind == StepKind.signal ? Icons.campaign : BlockPalette.icons[stepColor(s)]!;
 
 // ------------------------------------------------------------------------------------------------ obrysy
 
@@ -319,19 +322,19 @@ class _Flow {
 
 /// Układ jednej reguły albo pojedynczego klocka na szerokość.
 class BlockLayouter {
-  BlockLayouter({required this.doc, required this.text, required TextStyle font, this.ghost, this.ghostAt})
+  BlockLayouter({required this.doc, required this.text, required TextStyle font, this.ghost = const [], this.ghostAt})
     : _font = font.copyWith(fontSize: 15, height: 1.2, letterSpacing: 0, decoration: TextDecoration.none);
 
   final RuleDoc doc;
   final BlockText text;
   final TextStyle _font;
 
-  /// Podgląd wstawianego kroku.
-  final StepBlock? ghost;
+  /// Podgląd wstawianych kroków.
+  final List<StepBlock> ghost;
   final GapRef? ghostAt;
 
   /// Zawartość podglądu, którego nie ma jeszcze w regule.
-  late final RuleDoc? _ghostDoc = ghost == null ? null : (RuleDoc.empty()..then.add(ghost!));
+  late final RuleDoc? _ghostDoc = ghost.isEmpty ? null : (RuleDoc.empty()..then.addAll(ghost));
 
   final _cache = <(String, bool, int), TextPainter>{};
 
@@ -356,6 +359,9 @@ class BlockLayouter {
   )..layout();
 
   static const _gap = 5.0;
+
+  /// Dłuższy dopisek łamie się, zamiast rozpychać blok.
+  static const _noteWidth = 260.0;
 
   _Flow _flow(List<Token> tokens, double max, {required Color ink, int depth = 0}) {
     final lines = <_Line>[_Line()];
@@ -399,6 +405,23 @@ class BlockLayouter {
                 : s._path(box, fill: BlockPalette.fill(BlockColor.unknown), stroke: const Color(0x55000000));
             s._text(p, x + 12, top + lineH / 2);
           });
+        case NoteToken():
+          if (lines.last.items.isNotEmpty) newLine();
+          final p = TextPainter(
+            text: TextSpan(
+              text: t.text,
+              style: _font.copyWith(fontSize: 13, color: Colors.white),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 2,
+            ellipsis: '…',
+            textWidthBasis: TextWidthBasis.longestLine,
+          )..layout(maxWidth: math.min(max, _noteWidth));
+          lines.last
+            ..items.add((x: 0, w: p.width, draw: (x, top, lineH, s) => s._text(p, x, top + lineH / 2)))
+            ..w = p.width
+            ..h = p.height + 4;
+          newLine();
         case BreakToken():
           if (lines.last.items.isNotEmpty) newLine();
       }
@@ -527,7 +550,7 @@ class BlockLayouter {
   static const _left = 44.0, _side = 56.0;
 
   Lay step(StepBlock b, double max, {bool preview = false}) {
-    final color = stepColor(b), icon = _icon(BlockPalette.icons[color]!);
+    final color = stepColor(b), icon = _icon(stepIcon(b));
     final f = _flow(text.step(b), max - _side, ink: Colors.white);
     final head = math.max(_head, f.h + 13);
     final inner = [for (final l in b.lists) _list(l.steps, (owner: b.id, key: l.key), max - _bar)];
@@ -570,10 +593,12 @@ class BlockLayouter {
     final at = ghostAt?.list == ref ? ghostAt!.index : -1;
     final items = [
       for (final (i, b) in list.indexed) ...[
-        if (i == at) (lay: step(ghost!, max, preview: true), gap: null as int?),
+        if (i == at)
+          for (final g in ghost) (lay: step(g, max, preview: true), gap: null as int?),
         (lay: step(b, max), gap: i as int?),
       ],
-      if (at == list.length) (lay: step(ghost!, max, preview: true), gap: null as int?),
+      if (at == list.length)
+        for (final g in ghost) (lay: step(g, max, preview: true), gap: null as int?),
     ];
     final hint = _t(ref.key == 'else' ? 'nic nie rób' : 'puste', color: BlockPalette.light.muted);
     final hintW = hint.width + 58;
@@ -631,6 +656,42 @@ class BlockLayouter {
     return _Box(math.max(top.w, body.w), top.h + body.h + blockTab, (x, y, s) {
       top.place(x, y, s);
       body.place(x, y + top.h, s);
+    });
+  }
+
+  /// Bloki odłożone na bok: przygaszone, z podpisem [label] nad nimi.
+  Lay aside(double max, {String? label}) {
+    final Lay body = switch (doc.piece) {
+      null => _list(doc.then, doc.mainRef, max),
+      final ValueBlock v => _value(v, max),
+      _ => _slot(doc.pieceSlot, max, 0, null),
+    };
+    final tab = doc.piece == null ? blockTab : 0.0, top = label == null ? 0.0 : asideLabel;
+    return _Box(math.max(body.w, label == null ? 0 : _t(label).width), top + body.h + tab, (x, y, s) {
+      if (label != null) s._text(_t(label, color: s.colors.muted), x, y + top / 2 - 2);
+      final before = s._alpha;
+      s._alpha = 0.5;
+      body.place(x, y + top, s);
+      s._alpha = before;
+    });
+  }
+
+  /// Nagłówek części „Na boku” pod stosami; [hot] - podniesiony blok trafi właśnie tu.
+  Lay asideHead({required bool drop, bool hot = false}) {
+    final words = drop ? 'upuść tutaj: odłożysz na bok' : 'Na boku (nie działają)';
+    final t = _t(words), w = t.width + 24, h = drop ? 46.0 : 24.0;
+    return _Box(w, h, (x, y, s) {
+      final color = hot ? s.colors.selection : s.colors.muted;
+      if (drop) {
+        s._path(
+          Path()..addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), const Radius.circular(8))),
+          fill: color.withValues(alpha: 0.1),
+          stroke: color,
+          width: hot ? 3 : 1.4,
+          dashed: !hot,
+        );
+      }
+      s._text(_t(words, color: color), drop ? x + 12 : x, y + h / 2);
     });
   }
 
@@ -706,25 +767,29 @@ class BlockPiecePainter extends CustomPainter {
 /// Odstęp między stosami (z miejscem na ząbek).
 const stackGap = 30.0;
 
-/// Stosy jeden pod drugim, na końcu miejsce na kolejny ([next]).
-Lay stackLays(List<Lay> stacks, Lay? next) {
-  final all = [...stacks, ?next];
-  return _Box(all.fold(0, (m, l) => math.max(m, l.w)), all.fold(0.0, (m, l) => m + l.h) + stackGap * (all.length - 1), (
-    x,
-    y,
-    s,
-  ) {
-    for (final l in all) {
-      l.place(x, y, s);
-      y += l.h + stackGap;
-    }
-  });
+/// Wysokość podpisu nad blokami odłożonymi na bok.
+const asideLabel = 22.0;
+
+/// Najbliższe wolne miejsce dla [want]: w prawo, dopóki mieści się przed [right], a potem w dół.
+Rect freeSpot(Rect want, List<Rect> taken, {required double right}) {
+  var r = want;
+  while (true) {
+    final hit = taken.where((t) => t.inflate(10).overlaps(r)).firstOrNull;
+    if (hit == null) return r;
+    final x = hit.right + 12;
+    r = (x + r.width <= right ? Offset(x, r.top) : Offset(want.left, hit.bottom + 12)) & r.size;
+  }
 }
 
-/// Układ klocka [b] spoza reguły (półka, przeciąganie): slot i zdarzenia szukane są w nim samym.
-Lay layoutPiece(Block b, BlockText text, TextStyle font, double max) {
+/// Układ klocka [b] spoza reguły (półka, przeciąganie) z krokami [more] pod nim: slot i zdarzenia szukane są w nim
+/// samym.
+Lay layoutPiece(Block b, BlockText text, TextStyle font, double max, {List<StepBlock> more = const []}) {
   final doc = RuleDoc.empty();
   switch (b) {
+    case StepBlock() when more.isNotEmpty:
+      doc.then.addAll([b, ...more]);
+      final l = BlockLayouter(doc: doc, text: text, font: font);
+      return l._list(doc.then, doc.mainRef, max);
     case EventBlock():
       doc.when.add(b);
     case StepBlock():

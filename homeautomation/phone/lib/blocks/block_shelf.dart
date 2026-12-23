@@ -123,6 +123,7 @@ List<ShelfGroup> shelfGroups(
       ShelfItem(event(stateJson(state, held: 600))),
       ShelfItem(event({'device': measured?.device.id ?? '', 'point': measured?.point.key ?? '', 'lt': 18})),
       ShelfItem(event({'scene': c.scenes.firstOrNull?.id ?? ''})),
+      ShelfItem(event({'event': ''}), requires: 'event'),
       ShelfItem(event({'timer': timer}), requires: 'timer'),
     ]),
     ShelfGroup('Urządzenia', BlockColor.device, [
@@ -186,8 +187,9 @@ List<ShelfGroup> shelfGroups(
         requires: 'cmpPoint',
       ),
     ]),
-    ShelfGroup('Sceny', BlockColor.scene, [
+    ShelfGroup(hub && features.contains('event') ? 'Sceny i sygnały' : 'Sceny', BlockColor.scene, [
       step({'scene': otherScene}),
+      if (hub) ShelfItem(LeafStep({'event': ''}), requires: 'event'),
     ]),
     ShelfGroup('Wiadomości', BlockColor.note, [
       step({'notify': 'Okno jest otwarte', 'level': 'info'}),

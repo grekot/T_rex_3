@@ -271,6 +271,18 @@ void main() {
       await _close(t);
     });
 
+    testWidgets('przejście do innego działu w trakcie dodawania: hub ma zapomnieć klucze', (t) async {
+      final (home, demo, tab) = await _open(t);
+      await _tap(t, 'sonoffAdd');
+      await _logIn(t, tab);
+      await _see(t, _key('found-1000demo01'));
+      await _tap(t, 'site-automations');
+      await _pumps(t);
+      expect(demo.opened.map((c) => c['op']), ['login', 'end']);
+      expect(home.commands.where((c) => '$c'.contains('on1')), isEmpty);
+      await _close(t);
+    });
+
     testWidgets('zły adres, przeterminowany kod, zablokowana karta', (t) async {
       final (_, demo, tab) = await _open(t);
       await _tap(t, 'sonoffAdd');

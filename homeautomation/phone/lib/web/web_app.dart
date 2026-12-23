@@ -182,7 +182,7 @@ class _HomeGateState extends State<_HomeGate> {
         builder: (ctx) => AlertDialog(
           title: const Text('Wylogować i usunąć szkice?'),
           content: Text(
-            'Niezapisane szkice w tej przeglądarce: $n. Wylogowanie je usunie. '
+            'W tej przeglądarce są niezapisane szkice albo bloki odłożone na bok (automatyki: $n). Wylogowanie je usunie. '
             'Automatyki zapisane w chmurze zostają.',
           ),
           actions: [

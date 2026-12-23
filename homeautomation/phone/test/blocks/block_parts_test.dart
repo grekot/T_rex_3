@@ -92,7 +92,7 @@ void main() {
   group('układ', () {
     BlockScene scene(RuleDoc d, double max, {StepBlock? ghost, GapRef? at}) {
       final s = BlockScene();
-      BlockLayouter(doc: d, text: text, font: font, ghost: ghost, ghostAt: at).rule(max).place(0, 0, s);
+      BlockLayouter(doc: d, text: text, font: font, ghost: [?ghost], ghostAt: at).rule(max).place(0, 0, s);
       return s;
     }
 

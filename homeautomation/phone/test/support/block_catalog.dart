@@ -1,9 +1,12 @@
 // Wymyślony dom do testów edytora puzli i zrzutów.
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/app.dart';
 import 'package:homeautomation/blocks/block_catalog.dart';
 import 'package:homeautomation/blocks/block_drafts.dart';
@@ -29,6 +32,7 @@ import 'package:homeautomation/data/room_store.dart';
 import 'package:homeautomation/data/scene_store.dart';
 import 'package:homeautomation/models/room.dart';
 import 'package:homeautomation/models/scene.dart';
+import 'package:homeautomation/models/signals.dart';
 import 'package:homeautomation/provisioning/ble_transport.dart';
 import 'package:homeautomation/provisioning/provisioner.dart';
 import 'package:homeautomation/services.dart';
@@ -49,7 +53,9 @@ DataPoint _p(String key, String name, PointKind kind, {String? unit, int? decima
       access: AccessLevel.control,
     );
 
-BlockCatalog testCatalog() => BlockCatalog(
+BlockCatalog testCatalog({List<SignalPanel> Function()? panels, List<Scene> sceneBodies = const []}) => BlockCatalog(
+  panels: panels ?? () => const [],
+  sceneBodies: sceneBodies,
   scenes: const [(id: 'wieczor', name: 'Wieczór'), (id: 'wychodze', name: 'Wychodzę')],
   devices: [
     CatalogDevice(
@@ -224,6 +230,28 @@ class _NoRooms extends RoomStore {
   Future<void> remove(String roomId) async {}
 }
 
+/// Usługi aplikacji bez sieci i Bluetootha.
+Widget testServices({
+  required Widget child,
+  DeviceStore? store,
+  ConnectionManager? manager,
+  CloudAccess? cloud,
+  SceneStore? scenes,
+}) {
+  final devices = store ?? MemoryDeviceStore();
+  return Services(
+    store: devices,
+    discovery: _NoDiscovery(),
+    manager: manager ?? ConnectionManager(store: devices, discovery: _NoDiscovery()),
+    pairing: PairingService(store: devices),
+    cloud: cloud ?? NoCloudAccess(),
+    provisioning: _NoBle(),
+    rooms: _NoRooms(),
+    scenes: scenes,
+    child: child,
+  );
+}
+
 /// Edytor na wymyślonym domu.
 class EditorBench {
   EditorBench({
@@ -233,6 +261,9 @@ class EditorBench {
     this.blocks = const {},
     this.openForm,
     this.draftId,
+    this.start,
+    this.panels = const [],
+    this.sceneBodies = const [],
   }) {
     hub = DeviceHub(store: _store, manager: _manager, cloud: NoCloudAccess(), sceneStore: scenes);
     rules = MemRules(
@@ -253,7 +284,12 @@ class EditorBench {
   final List<Automation> others;
   final Set<String> blocks;
   final String? draftId;
-  final Future<bool?> Function(BuildContext, Automation)? openForm;
+  final Json? start;
+
+  /// Panele i sceny, które mogą wysyłać sygnały.
+  List<SignalPanel> panels;
+  final List<Scene> sceneBodies;
+  final Future<String?> Function(BuildContext, Automation)? openForm;
   final cache = MemCache();
   late final RuleDrafts drafts = RuleDrafts('dom', cache: cache);
   final _store = MemoryDeviceStore();
@@ -276,7 +312,7 @@ class EditorBench {
             scene: scene,
             draftId: draftId,
             info: AutomationsInfo(blocks: blocks, items: others, sunrise: '06:41', sunset: '16:32'),
-            catalog: testCatalog(),
+            catalog: testCatalog(panels: () => panels, sceneBodies: sceneBodies),
             drafts: sceneDrafts,
             saveScene: (s) async {
               if (failSave != null) throw failSave;
@@ -316,14 +352,9 @@ class EditorBench {
   Widget sceneList({bool pick = false}) => _home(ScenePickerScreen(hub: hub, pick: pick, drafts: sceneDrafts));
   late final SceneStore scenes = LocalSceneStore(cache: cache);
 
-  Widget _home(Widget home) => Services(
+  Widget _home(Widget home) => testServices(
     store: _store,
-    discovery: _NoDiscovery(),
     manager: _manager,
-    pairing: PairingService(store: _store),
-    cloud: NoCloudAccess(),
-    provisioning: _NoBle(),
-    rooms: _NoRooms(),
     scenes: scenes,
     child: TermostatApp(home: home),
   );
@@ -339,8 +370,9 @@ class EditorBench {
             initial: initial == null ? stacks.firstOrNull : Automation.fromJson('regula', initial!),
             more: stacks.skip(1).toList(),
             draftId: draftId,
+            start: start,
             info: AutomationsInfo(blocks: blocks, items: [...stacks, ...others], sunrise: '06:41', sunset: '16:32'),
-            catalog: testCatalog(),
+            catalog: testCatalog(panels: () => panels, sceneBodies: sceneBodies),
             drafts: drafts,
             openForm: openForm,
             now: DateTime(2026, 1, 5, 19, 30),
@@ -352,6 +384,28 @@ class EditorBench {
 }
 
 /// Prawdziwe kroje do zrzutów (z pamięci podręcznej Fluttera).
+/// Obszar zrzutu.
+const shotKey = Key('zrzut');
+
+/// Zapisuje [shotKey] do `SHOTS/<name>.png`; bez SHOTS nic nie robi.
+Future<void> saveShot(WidgetTester tester, String name) async {
+  const dir = String.fromEnvironment('SHOTS');
+  if (dir.isEmpty) return;
+  // Cienie jak w aplikacji (testy rysują je domyślnie jako czarne ramki).
+  debugDisableShadows = false;
+  for (final e in find.byWidgetPredicate((w) => w is RenderObjectWidget).evaluate()) {
+    e.renderObject?.markNeedsPaint();
+  }
+  await tester.pump();
+  final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(shotKey));
+  await tester.runAsync(() async {
+    final image = await box.toImage(pixelRatio: 2);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    await File('$dir/$name.png').writeAsBytes(png!.buffer.asUint8List());
+  });
+  debugDisableShadows = true;
+}
+
 Future<void> loadShotFonts() async {
   final dir = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
   // Zależnie od systemu pliki nazywają się `roboto-regular.ttf` albo `Roboto-Regular.ttf`, a Linux to rozróżnia.

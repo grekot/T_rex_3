@@ -69,7 +69,7 @@ void main() {
       });
     }
 
-    // Kopia wspólnego pliku huba i aplikacji: docs/automatyzacje-przyklady.json z repo firmware, commit 0a730aa.
+    // Kopia wspólnego pliku huba i aplikacji: docs/automatyzacje-przyklady.json z repo firmware, hub 0.3.64.
     final shared = jsonDecode(File('test/support/automatyzacje-przyklady.json').readAsStringSync()) as Map;
     for (final v in (shared['valid'] as List).cast<Map>()) {
       if (v['rule'] is! Map) continue;

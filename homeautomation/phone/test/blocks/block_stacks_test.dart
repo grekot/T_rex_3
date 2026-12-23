@@ -1,5 +1,7 @@
 // Kilka stosów w jednej automatyce i timer: zapis jako grupa reguł, przeciąganie, lista.
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_automation.dart';
@@ -19,6 +21,45 @@ EventBlock _sunset() => EventBlock({'sun': 'sunset'});
 LeafStep _log(String t) => LeafStep({'log': t});
 
 void main() {
+  test('bloki na boku: zapis i odczyt, także z pustymi miejscami i nieznane; reguła o nich nie wie', () {
+    LeafCond night() => LeafCond({'sun': 'night'});
+    final doc = AutomationDoc.of(_rules(twoStacks));
+    final rules = jsonEncode([for (final a in doc.toAutomations(newId: 'x')) a.toJson()]);
+    final pieces = <Block>[
+      NotCond(null),
+      JoinCond(null, null),
+      JoinCond(night(), null, any: true),
+      JoinCond(null, night()),
+      CmpCond(null, 'lt', 20),
+      ValueBlock('ble-salon', 'temp'),
+    ];
+    for (final p in pieces) {
+      doc.putAside(piece: p, x: 400, y: 20);
+    }
+    doc.putAside(
+      steps: [
+        IfStep(null, []),
+        RepeatStep(3, []),
+        ...StepBlock.fromList([
+          {'cosNowego': 1, 'pole': 'zostaje'},
+        ]),
+      ],
+    );
+    final saved = jsonEncode(doc.asideJson());
+    expect(saved, contains('"pole":"zostaje"'));
+    expect(doc.changed, isFalse);
+    expect(doc.problems(), isEmpty);
+    expect('${doc.toDraft()}', isNot(contains('cosNowego')));
+    expect(jsonEncode([for (final a in doc.toAutomations(newId: 'x')) a.toJson()]), rules);
+
+    final again = AutomationDoc.of(_rules(twoStacks))..loadAside(jsonDecode(saved));
+    expect(jsonEncode(again.asideJson()), saved);
+    expect([for (final g in again.aside) g.doc.piece?.runtimeType], [for (final p in pieces) p.runtimeType, null]);
+    expect({for (final g in again.aside) g.doc.hat}, hasLength(pieces.length + 1));
+    again.loadAside(['zepsute', <String, Object>{}, 5]);
+    expect(again.aside, isEmpty);
+  });
+
   group('model', () {
     test('bez zmian każdy stos zapisuje się tak samo; sam `group` bez reszty grupy też zostaje', () {
       for (final set in [twoStacks, timerStacks, twoStacks.sublist(0, 1)]) {

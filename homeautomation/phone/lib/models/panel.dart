@@ -73,13 +73,18 @@ enum PanelMode {
   final String label;
 }
 
-/// Akcja klawisza: scena albo Set do urządzenia (jedno pole - tak zapisuje edytor; więcej pól przyjmujemy z Config).
+/// Akcja klawisza: scena, sygnał dla automatyk (hub 0.3.64, panel z `event` w `keyActions`) albo Set do urządzenia
+/// (jedno pole - tak zapisuje edytor; więcej pól przyjmujemy z Config).
 class PanelAction {
-  const PanelAction.scene(String this.scene) : device = null, set = null, _source = null;
-  const PanelAction.device(String this.device, Json this.set) : scene = null, _source = null;
-  const PanelAction._read(this._source, {this.scene, this.device, this.set});
+  const PanelAction.scene(String this.scene) : event = null, device = null, set = null, _source = null;
+  const PanelAction.event(String this.event) : scene = null, device = null, set = null, _source = null;
+  const PanelAction.device(String this.device, Json this.set) : scene = null, event = null, _source = null;
+  const PanelAction._read(this._source, {this.scene, this.device, this.set}) : event = null;
 
   final String? scene;
+
+  /// Nazwa sygnału.
+  final String? event;
   final String? device;
   final Json? set;
 
@@ -87,9 +92,10 @@ class PanelAction {
   final Object? _source;
 
   bool get isScene => scene != null;
+  bool get isEvent => event != null;
 
   /// Akcja z nowszej wersji aplikacji: można ją zachować, zmienić na inną albo usunąć.
-  bool get isUnknown => scene == null && device == null;
+  bool get isUnknown => scene == null && event == null && device == null;
 
   /// Pierwsze pole Set (punkt akcji) i jego wartość.
   String? get key => set == null || set!.isEmpty ? null : set!.keys.first;
@@ -141,6 +147,9 @@ class PanelAction {
     if (v is! Map) return v == null ? null : PanelAction._read(v);
     final s = v['scene'];
     if (s is String && s.isNotEmpty) return PanelAction._read(v.length > 1 ? v : null, scene: s);
+    // Sygnał jest sam: z innym polem to już nieznana akcja.
+    final e = v['event'];
+    if (e is String && e.isNotEmpty && v.length == 1) return PanelAction.event(e);
     final d = v['device'], set = v['set'];
     if (d is String && d.isNotEmpty && set is Map && set.isNotEmpty) {
       return PanelAction._read(v.length > 2 ? v : null, device: d, set: set.cast<String, dynamic>());
@@ -149,7 +158,8 @@ class PanelAction {
     return v.keys.every(const {'scene', 'device', 'set'}.contains) ? null : PanelAction._read(v);
   }
 
-  Object toJson() => _source ?? (isScene ? {'scene': scene} : {'device': device, 'set': set});
+  Object toJson() =>
+      _source ?? (isScene ? {'scene': scene} : (isEvent ? {'event': event} : {'device': device, 'set': set}));
 
   @override
   bool operator ==(Object other) => other is PanelAction && jsonEncode(other.toJson()) == jsonEncode(toJson());
@@ -198,11 +208,11 @@ class PanelButton {
 
   bool get isEmpty => press == null && hold == null;
 
-  /// Punkt stanu kafla: `show`, a bez niego z akcji głównej (scena - bez stanu).
+  /// Punkt stanu kafla: `show`, a bez niego z akcji głównej (scena i sygnał - bez stanu).
   PanelPoint? get statePoint {
     if (show != null) return show;
     final a = press ?? hold;
-    if (a == null || a.isScene) return null;
+    if (a == null || a.device == null) return null;
     final p = a.statePoint;
     return p == null ? null : PanelPoint(a.device!, p);
   }
@@ -352,6 +362,7 @@ class PanelConfig {
     this.nightDim = 10,
     this.offAfterMin = 2,
     this.wakeOnly = true,
+    this.look,
   });
 
   final List<PanelPage> pages;
@@ -365,6 +376,9 @@ class PanelConfig {
   final int nightDim;
   final int offAfterMin;
   final bool wakeOnly;
+
+  /// Wygląd kafli (`keys`, `oled`); null = panel go nie ma.
+  final String? look;
 
   /// Strona główna: `home`, a bez niej (albo nieznana) pierwsza.
   int get homeIndex {
@@ -392,6 +406,7 @@ class PanelConfig {
       nightDim: i(n['dim'], 10),
       offAfterMin: i(n['offAfterMin'], 2),
       wakeOnly: j['wakeOnly'] is bool ? j['wakeOnly'] as bool : true,
+      look: j['look'] is String ? j['look'] as String : null,
     );
   }
 
@@ -399,7 +414,7 @@ class PanelConfig {
 
   Json nightJson() => {'on': nightOn, 'from': nightFrom, 'to': nightTo, 'dim': nightDim, 'offAfterMin': offAfterMin};
 
-  /// Cały Config w kolejności pól przykładu (pages, home, homeAfterS, header, brightness, night, wakeOnly).
+  /// Cały Config w kolejności pól przykładu (pages, home, homeAfterS, header, brightness, night, wakeOnly) i wygląd.
   Json toJson() => {
     'pages': pagesJson(),
     'home': home,
@@ -408,6 +423,7 @@ class PanelConfig {
     'brightness': brightness,
     'night': nightJson(),
     'wakeOnly': wakeOnly,
+    'look': ?look,
   };
 
   PanelConfig copyWith({
@@ -423,6 +439,7 @@ class PanelConfig {
     int? nightDim,
     int? offAfterMin,
     bool? wakeOnly,
+    String? look,
   }) => PanelConfig(
     pages: pages ?? this.pages,
     home: home ?? this.home,
@@ -435,6 +452,7 @@ class PanelConfig {
     nightDim: nightDim ?? this.nightDim,
     offAfterMin: offAfterMin ?? this.offAfterMin,
     wakeOnly: wakeOnly ?? this.wakeOnly,
+    look: look ?? this.look,
   );
 }
 

@@ -20,10 +20,55 @@ List<List<Automation>> groupRules(List<Automation> rules) {
   return out.values.toList();
 }
 
-class AutomationDoc {
-  AutomationDoc._(this.stacks, this._loadedIds);
+/// Bloki odłożone na bok i ich miejsce na płótnie; bez miejsca układa je edytor.
+class AsideGroup {
+  AsideGroup(this.doc, {this.x, this.y});
 
-  factory AutomationDoc.empty({String name = ''}) => AutomationDoc._([RuleDoc.empty(name: name)], const ['']);
+  final RuleDoc doc;
+  final double? x, y;
+
+  AsideGroup clone() => AsideGroup(doc.clone(), x: x, y: y);
+
+  Json toJson() => {
+    if (x != null && y != null) ...{'x': x!.roundToDouble(), 'y': y!.roundToDouble()},
+    ...switch (doc.piece) {
+      final CondBlock c => {'if': CondBlock.toList(c)},
+      final ValueBlock v => {'device': v.device, 'point': v.point},
+      _ => {
+        'then': [for (final s in doc.then) s.toJson()],
+      },
+    },
+  };
+
+  /// null = zapis uszkodzony albo pusty.
+  static AsideGroup? fromJson(Object? j, int hat) {
+    if (j is! Map) return null;
+    List<Json> list(Object? v) => [
+      for (final x in (v is List ? v : const []))
+        if (x is Map) x.cast<String, dynamic>(),
+    ];
+    final x = j['x'], y = j['y'], device = j['device'], point = j['point'], conds = list(j['if']);
+    final doc = RuleDoc.aside(
+      hat,
+      steps: StepBlock.fromList(list(j['then'])),
+      piece: conds.isNotEmpty
+          ? CondBlock.fromList(conds)
+          : (device is String && point is String ? ValueBlock(device, point) : null),
+    );
+    return doc.isEmpty ? null : AsideGroup(doc, x: x is num ? x.toDouble() : null, y: y is num ? y.toDouble() : null);
+  }
+}
+
+class AutomationDoc {
+  AutomationDoc._(this.stacks, this._loadedIds, [List<AsideGroup>? aside]) : aside = aside ?? [];
+
+  /// Nowa automatyka; [when] - gotowe „Kiedy”, które nie liczy się jako zmiana.
+  factory AutomationDoc.empty({String name = '', Json? when}) => AutomationDoc._(
+    [
+      RuleDoc.of(Automation(id: '', name: name, when: [?when])),
+    ],
+    const [''],
+  );
 
   /// Scena: jeden stos bez „Kiedy”; [scene] - jej nazwa i kroki (`then`), null = nowa.
   factory AutomationDoc.scene(Automation? scene, {String name = ''}) =>
@@ -54,6 +99,43 @@ class AutomationDoc {
   final List<RuleDoc> stacks;
   final List<String> _loadedIds;
 
+  /// Bloki odłożone na bok. Nie należą do reguły: nie ma ich w [changed], [toDraft], [problems] ani w zapisie.
+  final List<AsideGroup> aside;
+
+  /// Id „Kiedy” grup na boku (bez bloku na ekranie), z dala od stosów.
+  static const _asideHat = hatId - 1000000;
+
+  Iterable<RuleDoc> get _docs => [...stacks, for (final g in aside) g.doc];
+
+  List<Json> asideJson() => [for (final g in aside) g.toJson()];
+
+  void loadAside(Object? saved) {
+    aside.clear();
+    for (final j in (saved is List ? saved : const [])) {
+      final g = AsideGroup.fromJson(j, _nextAside);
+      if (g != null) aside.add(g);
+    }
+  }
+
+  int get _nextAside => aside.fold(_asideHat, (m, g) => g.doc.hat < m ? g.doc.hat : m) - 1;
+
+  /// Grupa na boku, w której jest blok [id].
+  AsideGroup? asideOf(int? id) =>
+      id == null ? null : aside.where((g) => g.doc.hat == id || g.doc.find(id) != null).firstOrNull;
+
+  AsideGroup putAside({List<StepBlock> steps = const [], Block? piece, double? x, double? y}) {
+    final g = AsideGroup(
+      RuleDoc.aside(_nextAside, steps: steps, piece: piece),
+      x: x,
+      y: y,
+    );
+    aside.add(g);
+    return g;
+  }
+
+  /// Znikają grupy, z których wszystko zabrano.
+  void tidy() => aside.removeWhere((g) => g.doc.isEmpty);
+
   bool get isScene => stacks.first.scene;
 
   String get name => stacks.first.name;
@@ -80,7 +162,8 @@ class AutomationDoc {
   /// Formularz pokazuje jedną regułę i nie zna wszystkich bloków.
   bool get fitsForm => stacks.length == 1 && _loadedIds.length == 1 && !stacks.single.beyondForm;
 
-  AutomationDoc clone() => AutomationDoc._([for (final s in stacks) s.clone()], _loadedIds);
+  AutomationDoc clone() =>
+      AutomationDoc._([for (final s in stacks) s.clone()], _loadedIds, [for (final g in aside) g.clone()]);
 
   Json toDraft() => {
     'name': name,
@@ -113,8 +196,8 @@ class AutomationDoc {
 
   // ---- stosy
 
-  /// Stos, w którym jest blok albo „Kiedy” [id].
-  RuleDoc? stackOf(int? id) => id == null ? null : stacks.where((s) => s.hat == id || s.find(id) != null).firstOrNull;
+  /// Stos (albo grupa na boku), w którym jest blok albo „Kiedy” [id].
+  RuleDoc? stackOf(int? id) => id == null ? null : _docs.where((s) => s.hat == id || s.find(id) != null).firstOrNull;
 
   /// Nowy stos na końcu.
   RuleDoc addStack([EventBlock? event]) {
@@ -151,8 +234,9 @@ class AutomationDoc {
   List<StepBlock> listOf(ListRef ref) => _of(ref.owner).listOf(ref);
 
   GapRef? place(int id) => stackOf(id)?.place(id);
+  List<StepBlock> from(int id) => stackOf(id)?.from(id) ?? const [];
 
-  Iterable<SlotRef> get slots => stacks.expand((s) => s.slots);
+  Iterable<SlotRef> get slots => _docs.expand((s) => s.slots);
 
   Block? slotValue(SlotRef s) => stackOf(s.owner)?.slotValue(s);
 
@@ -166,7 +250,8 @@ class AutomationDoc {
 
   bool putCond(SlotRef s, CondBlock node) => _of(s.owner).putCond(s, node);
 
-  bool canInsert(GapRef gap, StepBlock s) => stackOf(gap.list.owner)?.canInsert(gap, s) ?? false;
+  bool canInsert(GapRef gap, StepBlock s, {List<StepBlock> more = const []}) =>
+      stackOf(gap.list.owner)?.canInsert(gap, s, more: more) ?? false;
 
   Block? remove(int id) => stackOf(id)?.remove(id);
 

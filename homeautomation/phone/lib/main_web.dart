@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:wspolne/wspolne.dart';
 
 import 'data/cloud_access.dart';
+import 'data/cloud_store.dart';
 import 'firebase_options.dart';
 import 'web/web_app.dart';
+import 'web/web_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,7 +23,7 @@ class _FirebaseAccount implements WebAccount {
   Stream<String?> get user => FirebaseAuth.instance.authStateChanges().map((u) => u?.uid);
 
   @override
-  CloudAccess access() => FirebaseCloudAccess(firebaseOptions);
+  CloudAccess access() => _WebCloudAccess();
 
   @override
   Future<void> signOut() => FirebaseAuth.instance.signOut();
@@ -32,4 +34,11 @@ class _FirebaseAccount implements WebAccount {
     icon: Icons.home_outlined,
     description: 'Sterowanie domem i cała konfiguracja z komputera.',
   );
+}
+
+class _WebCloudAccess extends FirebaseCloudAccess {
+  _WebCloudAccess() : super(firebaseOptions);
+
+  @override
+  late final CloudStore store = SealedStore(super.store);
 }

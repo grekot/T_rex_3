@@ -1,6 +1,7 @@
 // Ekran edytora puzli: dotykanie, przeciąganie palcem i myszą, cofanie, próba, szkic, zapis.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -343,7 +344,7 @@ void main() {
     final e = await _open(
       t,
       bench: () {
-        final b = EditorBench(initial: ruleExamples['wszystko'], openForm: (_, _) async => false);
+        final b = EditorBench(initial: ruleExamples['wszystko'], openForm: (_, _) async => null);
         addTearDown(b.hub.dispose);
         return b;
       }(),
@@ -709,7 +710,7 @@ void main() {
         expect(visible('blockActions'), isTrue);
         await t.tap(find.byKey(const Key('blockActions')));
         await t.pumpAndSettle();
-        expect(menu(t), ['copy', 'skip', 'delete']);
+        expect(menu(t), ['copy', 'skip', 'aside', 'delete']);
         expect(visible('blockDo-delete'), isTrue);
         await t.tap(find.byKey(const Key('blockDo-delete')));
         await t.pumpAndSettle();
@@ -766,6 +767,257 @@ void main() {
       expect(e.s.doc.changed, isFalse, reason: 'to samo „Kiedy”: kolejność zostaje');
       await e.drag(from, e.at(e.s.scene.addStack!.center), kind: PointerDeviceKind.mouse);
       expect([for (final s in e.s.doc.stacks) s.when.length], [1, 1]);
+    });
+  });
+
+  group('bloki odłożone na bok', () {
+    const window = Size(990, 690), phone = Size(390, 844);
+    final hol = ruleExamples['hol']!;
+
+    List<StepBlock> inside(_Ed e) => (e.doc.then.single as IfStep).then;
+
+    /// Puste miejsce na prawo od stosów.
+    Offset empty(_Ed e, [double y = 300]) => e.at(Offset(e.s.scene.bodies.first.rect.right + 90, y));
+
+    Future<void> mouse(_Ed e, Offset from, Offset to) => e.drag(from, to, kind: PointerDeviceKind.mouse);
+
+    Future<void> menu(_Ed e, Block b, String id) async {
+      await e.t.tapAt(e.grab(b), buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+      await e.t.pumpAndSettle();
+      await e.t.tap(find.byKey(Key('blockDo-$id')));
+      await e.t.pumpAndSettle();
+    }
+
+    Future<void> quiet(WidgetTester t) => t.pump(const Duration(seconds: 6));
+
+    /// Prostokąty wszystkiego, co leży na płótnie najwyżej (stosy i grupy), nie zachodzą na siebie.
+    void apart(_Ed e) {
+      final groups = [
+        for (final d in [...e.s.doc.stacks, for (final g in e.s.doc.aside) g.doc])
+          [
+            for (final b in e.s.scene.bodies)
+              if (b.id == d.hat || d.find(b.id) != null) b.rect,
+          ].reduce((a, b) => a.expandToInclude(b)),
+      ];
+      for (final (i, a) in groups.indexed) {
+        for (final b in groups.skip(i + 1)) {
+          expect(a.overlaps(b), isFalse, reason: '$a i $b');
+        }
+      }
+    }
+
+    testWidgets('okno: krok upuszczony na tle zostaje na boku; reguła bez niego; cofnij i ponów', (t) async {
+      final e = await _open(t, rule: hol, size: window);
+      final step = inside(e)[1], to = empty(e) - const Offset(40, 0);
+      await mouse(e, e.grab(step), to);
+      expect(inside(e), hasLength(2));
+      expect(e.s.doc.asideOf(step.id)?.doc.then.single.id, step.id);
+      expect(find.textContaining('nie wykonują'), findsOneWidget);
+      final rect = e.s.scene.bodies.firstWhere((b) => b.id == step.id).rect;
+      expect((e.at(rect.topLeft) + const Offset(9, 26) - to).distance, lessThan(3), reason: 'tam, gdzie upuszczono');
+      apart(e);
+      expect(e.json['then'], [(hol['then']! as List)[0], (hol['then']! as List)[2]]);
+      await e.tap('block-undo');
+      expect(e.s.doc.aside, isEmpty);
+      expect(e.json, hol);
+      await e.tap('block-redo');
+      expect(e.s.doc.aside, hasLength(1));
+      await e.tap('block-undo');
+      await quiet(t);
+    });
+
+    testWidgets('okno: Shift bierze wszystko poniżej, pierwszy klocek niesie grupę, wraca w całości', (t) async {
+      final e = await _open(t, rule: hol, size: window);
+      final ids = [for (final s in inside(e)) s.id];
+      await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await mouse(e, e.grab(inside(e)[1]), empty(e));
+      await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      List<int> aside() => [for (final s in e.s.doc.aside.single.doc.then) s.id];
+      expect([for (final s in inside(e)) s.id], ids.take(1));
+      expect(aside(), ids.skip(1));
+      // Cała grupa w inne miejsce, potem z powrotem do „jeżeli”.
+      await mouse(e, e.grab(e.s.doc.find(ids[1])!), empty(e, 450));
+      expect(aside(), ids.skip(1));
+      final branch = e.doc.then.single;
+      await mouse(e, e.grab(e.s.doc.find(ids[1])!), e.gap((list: (owner: branch.id, key: 'then'), index: 1)));
+      expect(e.s.doc.aside, isEmpty);
+      expect(e.json, hol);
+      await quiet(t);
+    });
+
+    testWidgets('okno: luźne grupy przyczepiają się do siebie, nowe nie nachodzą', (t) async {
+      final e = await _open(t, rule: hol, size: window);
+      final [a, b, c] = inside(e);
+      await menu(e, a, 'aside');
+      await menu(e, b, 'aside');
+      await menu(e, c, 'aside');
+      expect(e.s.doc.aside, hasLength(3));
+      apart(e);
+      expect(inside(e), isEmpty);
+      final to = e.s.doc.asideOf(a.id)!.doc;
+      await mouse(e, e.grab(e.s.doc.find(b.id)!), e.gap((list: to.mainRef, index: 1)));
+      expect([for (final s in e.s.doc.asideOf(a.id)!.doc.then) s.id], [a.id, b.id]);
+      expect(e.s.doc.aside, hasLength(2));
+      apart(e);
+      await quiet(t);
+    });
+
+    testWidgets('okno: warunek i pomiar na boku, warunek objęty operatorem i wraca na puste miejsce', (t) async {
+      final e = await _open(t, rule: hol, size: window, blocks: const {'not', 'any', 'cmpPoint'});
+      final branch = e.doc.then.single as IfStep, night = branch.cond!;
+      await mouse(e, e.grab(night), empty(e));
+      expect((e.doc.then.single as IfStep).cond, isNull);
+      expect(e.s.doc.aside.single.doc.piece?.id, night.id);
+      await menu(e, night, 'not');
+      expect(e.s.doc.aside.single.doc.piece, isA<NotCond>());
+      await menu(e, night, 'aside');
+      expect(e.s.doc.aside, hasLength(2), reason: 'warunek wyjęty z „nie”');
+      apart(e);
+      await mouse(e, e.grab(night), e.slot((owner: branch.id, key: 'if')));
+      expect(e.json, hol, reason: 'puste „nie” zostało na boku i niczemu nie wadzi');
+      expect(e.s.doc.aside, hasLength(1));
+      await e.group(BlockColor.cond);
+      await mouse(e, t.getTopLeft(find.byKey(const Key('shelf-4'))) + const Offset(9, 14), empty(e, 520));
+      expect(e.s.doc.aside, hasLength(2));
+      expect(e.s.doc.aside.last.doc.piece, isA<ValueBlock>());
+      expect(e.json, hol);
+      await quiet(t);
+    });
+
+    testWidgets('telefon: z menu na bok pod stosy, przeciągnięcie na „upuść tutaj”, kosz', (t) async {
+      final e = await _open(t, rule: hol, size: phone);
+      final [a, b, c] = inside(e);
+      await e.tapAt(e.grab(b));
+      await e.tap('blockActions');
+      await e.tap('blockDo-asideAll');
+      expect([for (final s in e.s.doc.aside.single.doc.then) s.id], [b.id, c.id]);
+      apart(e);
+      final canvas = t.getRect(find.byKey(const Key('blockCanvas')));
+      final under = e.s.scene.bodies.firstWhere((x) => x.id == b.id).rect;
+      expect(under.top, greaterThan(e.s.scene.bodies.firstWhere((x) => x.id == a.id).rect.bottom));
+      expect(under.right, lessThan(canvas.width));
+      await quiet(t);
+      // Pojedynczy klocek puszczony pod wszystkim zostaje osobno.
+      await t.drag(find.byKey(const Key('blockCanvas')), const Offset(0, 600));
+      await t.pumpAndSettle();
+      final g = await t.startGesture(e.grab(a));
+      await t.pump(blockLiftDelay + const Duration(milliseconds: 20));
+      await g.moveTo(Offset(200, canvas.bottom - 60));
+      await t.pump();
+      // Przy dolnej krawędzi płótno przewija się samo, aż do „upuść tutaj”.
+      final edge = t.getRect(find.byKey(const Key('blockCanvas'))).bottom - 15;
+      for (var i = 0; i < 60; i++) {
+        await g.moveTo(Offset(200, edge - i % 2));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      expect(find.byKey(const Key('blockAsideHint')), findsOneWidget);
+      await g.up();
+      await t.pumpAndSettle();
+      expect(e.s.doc.aside, hasLength(2));
+      apart(e);
+      await quiet(t);
+    });
+
+    testWidgets('kosz usuwa grupę z boku; Usuń z menu jeden blok', (t) async {
+      final e = await _open(t, rule: hol, size: window);
+      final [a, b, _] = inside(e);
+      await menu(e, a, 'asideAll');
+      expect(e.s.doc.aside.single.doc.then, hasLength(3));
+      await menu(e, b, 'delete');
+      expect(e.s.doc.aside.single.doc.then, hasLength(2));
+      await mouse(e, e.grab(a), const Offset(200, 400));
+      expect(e.s.doc.aside, isEmpty);
+      await quiet(t);
+    });
+
+    testWidgets('zapis: hub dostaje dokładnie to samo, a bloki na boku wracają po ponownym otwarciu', (t) async {
+      final bench = EditorBench(initial: hol);
+      addTearDown(bench.hub.dispose);
+      final e = await _open(t, bench: bench, size: window);
+      await e.group(BlockColor.logic);
+      await mouse(e, t.getTopLeft(find.byKey(const Key('shelf-0'))) + const Offset(9, 26), empty(e));
+      expect(e.s.doc.aside, hasLength(1), reason: 'puste „jeżeli” na boku');
+      expect(e.s.doc.changed, isFalse);
+      expect(await bench.drafts.load(), isEmpty, reason: 'to nie są niezapisane zmiany');
+      expect(e.json, hol);
+      await e.tap('blockSave');
+      expect(jsonEncode(bench.rules.saved.single.toJson()), jsonEncode(Automation.fromJson('regula', hol).toJson()));
+      await t.tap(find.text('otwórz'));
+      await t.pumpAndSettle();
+      final again = _Ed(t, bench);
+      expect(again.s.doc.aside.single.doc.then.single, isA<IfStep>());
+      expect(find.byKey(const Key('blockDraftNote')), findsNothing);
+      await again.keys(LogicalKeyboardKey.escape);
+      expect(find.byType(BlockEditorScreen), findsNothing, reason: 'wychodzi bez pytania');
+      await quiet(t);
+    });
+
+    testWidgets('nowa automatyka: bloki na boku idą za nią pod nowe id, odrzucenie je usuwa', (t) async {
+      final bench = EditorBench();
+      addTearDown(bench.hub.dispose);
+      var e = await _open(t, bench: bench, size: window);
+      Future<void> put(double y) async {
+        await e.group(BlockColor.device);
+        await mouse(e, t.getTopLeft(find.byKey(const Key('shelf-0'))) + const Offset(9, 26), empty(e, y));
+      }
+
+      await put(300);
+      expect(await bench.drafts.load(), hasLength(1), reason: 'nowa automatyka nie ginie');
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
+      await e.tap('blockDiscard');
+      expect(await bench.drafts.load(), isEmpty);
+      expect(await bench.drafts.aside(), isEmpty);
+
+      await t.tap(find.text('otwórz'));
+      await t.pumpAndSettle();
+      e = _Ed(t, bench);
+      await put(300);
+      await e.group(BlockColor.event);
+      await e.tap('shelf-0');
+      await e.tapAt(e.at(e.s.scene.bodies.firstWhere((b) => b.id == hatId).rect.topLeft + const Offset(9, 26)));
+      await e.group(BlockColor.device);
+      await e.tap('shelf-0');
+      expect(e.doc.then, hasLength(1));
+      await e.tap('blockSave');
+      await t.enterText(find.byKey(const Key('blockName')), 'Hol');
+      await t.pump();
+      await e.pick('OK');
+      expect((await bench.drafts.aside()).keys, [bench.rules.saved.single.id]);
+      expect(await bench.drafts.load(), isEmpty);
+      await quiet(t);
+    });
+
+    testWidgets('formularz: jego zapis nie rusza bloków na boku ani nie dostaje ich', (t) async {
+      final given = <Automation>[];
+      final bench = EditorBench(
+        initial: ruleExamples['przycisk'],
+        openForm: (_, a) async {
+          given.add(a);
+          return a.id;
+        },
+      );
+      addTearDown(bench.hub.dispose);
+      final e = await _open(t, bench: bench, size: window);
+      final before = e.json;
+      await e.group(BlockColor.logic);
+      await mouse(e, t.getTopLeft(find.byKey(const Key('shelf-0'))) + const Offset(9, 26), empty(e));
+      await e.tap('blockMenu');
+      await e.pick('Edytuj w formularzu');
+      expect(given.single.toJson(), before);
+      expect((await bench.drafts.aside()).keys, ['regula']);
+      await quiet(t);
+    });
+
+    testWidgets('niekompletne i nieznane bloki na boku nie blokują zapisu ani próby', (t) async {
+      final e = await _open(t, rule: hol, size: window);
+      await e.group(BlockColor.logic);
+      await mouse(e, t.getTopLeft(find.byKey(const Key('shelf-0'))) + const Offset(9, 26), empty(e));
+      expect(e.s.doc.problems(), isEmpty);
+      await e.tap('block-trial');
+      await e.tap('block-trial');
+      expect(find.byKey(const Key('blockHubProblem')), findsNothing);
+      await quiet(t);
     });
   });
 }

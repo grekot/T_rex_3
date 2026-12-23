@@ -31,6 +31,9 @@ enum FieldKind {
   /// Nazwa timera.
   timer,
 
+  /// Nazwa sygnału.
+  signal,
+
   /// Najdłużej w „czekaj, aż”.
   timeout,
 
@@ -94,6 +97,13 @@ class UnknownToken extends Token {
   final String text;
 }
 
+/// Mały dopisek w osobnym wierszu, bez wpływu na regułę (kto wysyła sygnał).
+class NoteToken extends Token {
+  const NoteToken(this.text);
+
+  final String text;
+}
+
 /// Nowy wiersz.
 class BreakToken extends Token {
   const BreakToken();
@@ -112,9 +122,12 @@ String _sunOffset(int o) {
 }
 
 class BlockText {
-  const BlockText(this.catalog, {this.scene = false});
+  const BlockText(this.catalog, {this.scene = false, this.senders});
 
   final BlockCatalog catalog;
+
+  /// Kto wysyła sygnał [name], na który czeka zdarzenie [block]; null = nie wiadomo.
+  final String? Function(String name, int block)? senders;
 
   /// Kroki są w scenie, nie w regule.
   final bool scene;
@@ -164,6 +177,9 @@ class BlockText {
   FieldToken _timer(int id, Object? name) =>
       FieldToken(name == '' ? 'nazwij…' : '$name', (block: id, kind: FieldKind.timer), unset: name == '');
 
+  FieldToken _signal(int id, Object? name) =>
+      FieldToken(name == '' ? 'wybierz…' : '$name', (block: id, kind: FieldKind.signal), unset: name == '');
+
   /// Jedno zdarzenie „Kiedy”.
   List<Token> event(EventBlock w) {
     final j = w.json, id = w.id;
@@ -201,6 +217,9 @@ class BlockText {
         return [const WordToken('ruszy scena'), _scene(id, j['scene'])];
       case EventKind.timer:
         return [const WordToken('timer'), _timer(id, j['timer']), const WordToken('skończy odliczać')];
+      case EventKind.signal:
+        final by = senders?.call('${j['event']}', id);
+        return [const WordToken('przyjdzie sygnał'), _signal(id, j['event']), if (by != null) NoteToken(by)];
       case EventKind.unknown:
         return const [UnknownToken('nieznane zdarzenie')];
     }
@@ -360,6 +379,8 @@ class BlockText {
         return [const WordToken('zatrzymaj timer'), _timer(id, j['timer'])];
       case StepKind.scene:
         return [const WordToken('uruchom scenę'), _scene(id, j['scene'])];
+      case StepKind.signal:
+        return [const WordToken('wyślij sygnał'), _signal(id, j['event'])];
       case StepKind.notify:
         return [
           const WordToken('wyślij'),
@@ -388,6 +409,7 @@ class BlockText {
               null => number?.text ?? 'puste miejsce',
               final v => sentence(doc, v),
             },
+            NoteToken(:final text) => '($text)',
             BreakToken() => '',
           },
         )

@@ -120,6 +120,50 @@ void main() {
     await close(t);
   });
 
+  testWidgets('samo oglądanie niczego nie przełącza: wszystkie działy i ekrany urządzeń', (t) async {
+    final h = await open(t);
+    h.store.set('homes/dom/devices/hub-demo/config/calls/sensitive', true);
+    final before = '${h.store.get('homes/dom/devices/${DemoHouse.lights}/state')}';
+    for (final s in SiteSection.values) {
+      final item = find.byKey(Key(s == SiteSection.hub ? 'site-hub-hub-demo' : 'site-${s.name}'));
+      await tap(t, item);
+      expect(t.takeException(), isNull, reason: s.name);
+    }
+    await tap(t, find.byKey(const Key('hubDevices')));
+    await until(t, find.byKey(const Key('hubDiscover')));
+    await tap(t, find.byKey(const Key('site-devices')));
+    for (final name in [
+      'Zegar w salonie',
+      'Radio w kuchni',
+      'Ogrzewanie',
+      'Panel w przedpokoju',
+      'Hol',
+      'Czujnik w sypialni',
+      'Bramka Bluetooth',
+    ]) {
+      await tap(t, find.text(name));
+      for (var i = 0; i < 6; i++) {
+        await t.drag(find.byType(Scrollable).last, const Offset(0, -500), warnIfMissed: false);
+        await settle(t, 1);
+      }
+      expect(t.takeException(), isNull, reason: name);
+    }
+    await tap(t, find.byIcon(Icons.tune));
+
+    final switching = RegExp(r'^(on\d?|toggle\d?|level|runScene|target|mode|power)$');
+    Iterable<String> sent() => [
+      for (final c in h.commands) ...((c as Map)['values'] as Map? ?? const {}).keys.map((k) => '$k'),
+    ].where(switching.hasMatch);
+    expect(sent(), isEmpty);
+    expect(calls(h).where((c) => c.startsWith('POST') && (c.endsWith('/set') || c.endsWith('/run'))), isEmpty);
+    expect('${h.store.get('homes/dom/devices/${DemoHouse.lights}/state')}', before);
+
+    // Kontrola: kliknięty przełącznik ten test zauważa.
+    await tap(t, find.byType(Switch));
+    expect(sent(), isNotEmpty);
+    await close(t);
+  });
+
   testWidgets('wąskie okno: menu jest wysuwane', (t) async {
     await open(t, size: const Size(420, 900));
     expect(find.byKey(const Key('site-devices')), findsNothing);

@@ -4,13 +4,15 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../controllers/device_controller.dart';
 import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
 import '../data/errors.dart';
@@ -18,11 +20,14 @@ import '../data/hub_api.dart';
 import '../models/clock.dart';
 import '../models/dashboard.dart' show newLocalId;
 import '../models/describe.dart';
+import '../models/device_type.dart';
 import '../models/hub.dart';
 import '../models/json_utils.dart';
 import '../models/output_schedule.dart';
 import '../models/scene.dart';
+import '../models/signals.dart';
 import '../ui/clock_bubble.dart' show showBubbleDialog;
+import '../ui/signal_dialog.dart';
 import '../ui/widgets.dart' show showTextInputDialog;
 import 'block_automation.dart';
 import 'block_catalog.dart';
@@ -52,9 +57,19 @@ const _padX = 12.0, _padTop = 14.0, _padBottom = 80.0;
 enum _DragKind { step, cond, value, event }
 
 class _DragState {
-  _DragState({required this.block, required this.kind, required this.grab, required this.at, this.before});
+  _DragState({
+    required this.block,
+    required this.kind,
+    required this.grab,
+    required this.at,
+    this.more = const [],
+    this.before,
+  });
 
   final Block block;
+
+  /// Kroki pod [block], które idą razem z nim.
+  final List<StepBlock> more;
   final _DragKind kind;
 
   /// Punkt chwycenia względem rogu klocka (piksele ekranu).
@@ -69,6 +84,9 @@ class _DragState {
   /// Miejsca liczone raz, na regule bez podniesionego klocka.
   List<PlacedGap> gaps = const [];
   List<PlacedSlot> slots = const [];
+
+  /// Stosy i grupy na boku; krok wchodzi do nich tylko z bliska.
+  List<Rect> areas = const [];
   GapRef? gap;
   SlotRef? slot;
 
@@ -78,6 +96,9 @@ class _DragState {
   /// Zdarzenie zacznie osobny stos.
   bool overNew = false;
   bool overBin = false;
+
+  /// Zostanie na boku, poza regułą.
+  bool aside = false;
 
   bool get fresh => before == null;
 }
@@ -93,6 +114,7 @@ class BlockEditorScreen extends StatefulWidget {
     this.initial,
     this.more = const [],
     this.draftId,
+    this.start,
     this.info = const AutomationsInfo(),
     this.catalog,
     this.drafts,
@@ -121,6 +143,7 @@ class BlockEditorScreen extends StatefulWidget {
     this.trialStep = const Duration(milliseconds: 1100),
     this.now,
   }) : initial = null,
+       start = null,
        more = const [],
        openForm = null;
 
@@ -148,6 +171,9 @@ class BlockEditorScreen extends StatefulWidget {
   /// Szkic nowej reguły do otwarcia.
   final String? draftId;
 
+  /// Gotowe „Kiedy” nowej reguły.
+  final Json? start;
+
   /// Lista z huba: `blocks`, wschód i zachód, pozostałe reguły (podpowiedzi id dymków).
   final AutomationsInfo info;
 
@@ -155,8 +181,8 @@ class BlockEditorScreen extends StatefulWidget {
   final BlockCatalog? catalog;
   final RuleDrafts? drafts;
 
-  /// „Edytuj w formularzu”; zwraca true, gdy formularz zapisał regułę.
-  final Future<bool?> Function(BuildContext context, Automation rule)? openForm;
+  /// „Edytuj w formularzu”; zwraca id zapisanej reguły, null = nie zapisano.
+  final Future<String?> Function(BuildContext context, Automation rule)? openForm;
 
   final Duration trialStep;
   final DateTime? now;
@@ -184,7 +210,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   AutomationDoc _fromHub() => _isScene
       ? AutomationDoc.scene(_sources.firstOrNull)
       : _sources.isEmpty
-      ? AutomationDoc.empty(name: _newRuleName)
+      ? AutomationDoc.empty(name: _newRuleName, when: widget.start)
       : AutomationDoc.of(_sources);
 
   late AutomationsInfo _info = widget.info;
@@ -201,12 +227,63 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   static String _body(Automation a) => jsonEncode(a.toJson()..remove('updatedAt'));
 
   late BlockCatalog _catalog = widget.catalog ?? BlockCatalog.now(widget.hub);
-  late BlockText _text = BlockText(_catalog, scene: _isScene);
+  late BlockText _text = _newText();
+  BlockText _newText() => BlockText(
+    _catalog,
+    scene: _isScene,
+    senders: (name, block) => _signals.caption(name, exceptRule: doc.stackOf(block)?.source.id),
+  );
+
+  @visibleForTesting
+  BlockText get textForTest => _text;
+
+  /// Sygnały domu razem z tym, co jest teraz na płótnie; liczone raz na odświeżenie ekranu.
+  SignalBook get _signals => _signalBook ??= _catalog.signals(
+    _infoKnown
+        ? [
+            if (!_isScene)
+              for (final s in doc.stacks)
+                Automation(
+                  id: s.source.id,
+                  name: doc.name,
+                  enabled: s.enabled,
+                  when: [for (final w in s.when) w.json],
+                  then: [for (final x in s.then) x.toJson()],
+                  extra: const {'group': ' '},
+                ),
+            for (final a in _info.items)
+              if (_sources.every((s) => s.id != a.id) || _isScene) a,
+          ]
+        : null,
+    exceptScene: widget.scene?.id,
+  );
+  SignalBook? _signalBook;
+
+  /// Reguły huba są już znane: scena wczytuje je po otwarciu, a lista automatyk mogła się jeszcze nie wczytać.
+  late bool _infoKnown = widget.loadInfo == null && !identical(widget.info, const AutomationsInfo());
+
+  final _panels = <DeviceController<Object?, Object?>>{};
+  List<Object?> _panelConfigs = const [];
+
+  /// Config panelu może przyjść dopiero po otwarciu edytora, a mówi, który klawisz wysyła sygnał.
+  void _watchPanels() {
+    for (final d in widget.hub.devices) {
+      final c = d.type == DeviceType.panel ? widget.hub.controller(d.id) : null;
+      if (c != null && _panels.add(c)) c.addListener(_panelChanged);
+    }
+    _panelConfigs = [for (final c in _panels) c.config];
+  }
+
+  void _panelChanged() {
+    final now = [for (final c in _panels) c.config];
+    if (mounted && !listEquals(now, _panelConfigs)) setState(() => _panelConfigs = now);
+  }
+
   List<ShelfGroup>? _groups;
   String _groupsTimer = '';
 
   /// Pusta reguła zaczyna od „Kiedy”, inna od urządzeń.
-  late int _group = widget.initial == null || _isScene ? 0 : 1;
+  late int _group = widget.initial == null && widget.start == null || _isScene ? 0 : 1;
 
   int? _sel;
   SlotRef? _slot;
@@ -246,6 +323,12 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   @visibleForTesting
   BlockScene scene = BlockScene();
   double _width = 360;
+
+  /// Szerokość płótna w jednostkach układu i prawa krawędź stosów.
+  double _view = 360, _stacksRight = 0;
+
+  /// „Upuść tutaj” w czasie przeciągania na wąskim ekranie; bliskość bloków nad nim się nie liczy.
+  Rect? _asideDrop;
   double _scale = 1;
   TextStyle _font = const TextStyle();
 
@@ -263,6 +346,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     unawaited(_openDraft());
     if (widget.catalog == null) unawaited(_loadCatalog());
     if (widget.loadInfo != null) unawaited(_loadInfo());
+    _watchPanels();
   }
 
   Future<void> _loadInfo() async {
@@ -271,6 +355,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       if (!mounted) return;
       setState(() {
         _info = i;
+        _infoKnown = true;
         _groups = null;
       });
     } on Object {
@@ -286,19 +371,43 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   void _useCatalog(BlockCatalog c) {
     _catalog = c;
-    _text = BlockText(c, scene: _isScene);
+    _text = _newText();
     _groups = null;
+    _watchPanels();
   }
 
   Future<void> _openDraft() async {
-    final j = (await _drafts.load())[_draftId];
-    if (j == null || !mounted || _undo.isNotEmpty) return;
-    final d = AutomationDoc.fromDraft(j, _sources, scene: _isScene);
-    if (!d.changed) return;
+    final j = (await _drafts.load())[_draftId], aside = (await _drafts.aside())[_draftId];
+    if (!mounted) return;
+    // Ktoś zdążył już coś zmienić: szkic przepada jak dotąd, ale bloki na boku dochodzą.
+    if (_undo.isNotEmpty) {
+      if (aside == null || doc.aside.isNotEmpty) return;
+      setState(() => doc.loadAside(aside));
+      return unawaited(_drafts.putAside(_draftId, doc.asideJson()));
+    }
+    final d = j == null ? null : AutomationDoc.fromDraft(j, _sources, scene: _isScene);
     setState(() {
-      doc = d;
-      _fromDraft = true;
+      if (d != null && d.changed) {
+        doc = d;
+        _fromDraft = true;
+      }
+      doc.loadAside(aside);
+      _asideBefore = doc.asideJson();
     });
+  }
+
+  /// Bloki na boku z chwili otwarcia: wracają po „Odrzuć zmiany”.
+  List<Json> _asideBefore = const [];
+
+  /// Jest coś do zapisania. Nowa automatyka ma szkic także wtedy, gdy wszystko leży na boku.
+  bool get _unsaved => doc.changed || (_isNew && doc.aside.isNotEmpty);
+
+  /// Zapisane jako [id]: szkic znika, bloki na boku zostają.
+  Future<void> _saved(String id) async {
+    await _drafts.put(_draftId, null);
+    if (id == _draftId) return;
+    await _drafts.putAside(_draftId, const []);
+    await _drafts.putAside(id, doc.asideJson());
   }
 
   @override
@@ -308,6 +417,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _trialTimer?.cancel();
     _scrollTimer?.cancel();
     _fly?.remove();
+    for (final c in _panels) {
+      c.removeListener(_panelChanged);
+    }
     _focus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -326,6 +438,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   /// Po zmianie: historia, szkic; oznaczone kłopoty już nieaktualne.
   void _commit(AutomationDoc before) {
+    doc.tidy();
     if (_same(before, doc)) return;
     _undo.add(before);
     if (_undo.length > 100) _undo.removeAt(0);
@@ -333,14 +446,16 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _changed();
   }
 
-  static bool _same(AutomationDoc a, AutomationDoc b) => '${a.toDraft()}' == '${b.toDraft()}';
+  static bool _same(AutomationDoc a, AutomationDoc b) =>
+      '${a.toDraft()} ${a.asideJson()}' == '${b.toDraft()} ${b.asideJson()}';
 
   void _changed() {
     _marked = const {};
     _hubProblems = const [];
     if (doc.stackOf(_sel) == null) _sel = null;
     if (_slot != null && (doc.find(_slot!.owner) == null || !doc.isHole(_slot!))) _slot = null;
-    unawaited(_drafts.put(_draftId, doc.changed ? doc.toDraft() : null));
+    unawaited(_drafts.put(_draftId, _unsaved ? doc.toDraft() : null));
+    unawaited(_drafts.putAside(_draftId, doc.asideJson()));
   }
 
   /// Zmiana układu, po której reguła mogłaby wejść głębiej, niż pozwala hub: wtedy zostaje po staremu.
@@ -410,11 +525,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   /// Nazwy timerów: najpierw z tej automatyki, potem z pozostałych.
   Set<String> _timers() => {
     for (final s in doc.stacks) ...timerNames(s.toDraft()),
+    ...timerNames(doc.asideJson()),
     for (final a in _info.items) ...timerNames([a.when, a.then]),
   };
 
   /// Stos, na którym teraz pracuje użytkownik: z zaznaczeniem, a bez niego ostatni.
-  RuleDoc get _stack => doc.stackOf(_sel) ?? doc.stackOf(_slot?.owner) ?? doc.stacks.last;
+  RuleDoc get _stack =>
+      [doc.stackOf(_sel), doc.stackOf(_slot?.owner)].where(doc.stacks.contains).firstOrNull ?? doc.stacks.last;
 
   String _sentence(Block b) => _text.sentence(doc.stackOf(b.id) ?? doc.stacks.first, b);
 
@@ -542,7 +659,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       final own = doc.slotOf(sel.id);
       if (own != null) return own;
     }
-    return slots.where(doc.isHole).firstOrNull;
+    // Puste miejsca na boku tylko, gdy użytkownik właśnie tam pracuje.
+    return slots.where((s) => doc.isHole(s) && (doc.asideOf(s.owner) == null || doc.asideOf(_sel) != null)).firstOrNull;
   }
 
   /// Gniazdo przyjmuje bloki: pomiar po prawej stronie porównania dopiero, gdy hub to umie.
@@ -594,6 +712,14 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       _sel = b is EventBlock ? stack.hat : null;
     });
     final delete = a('delete', 'Usuń', Icons.delete_outline, remove, delete: true);
+    final side = doc.asideOf(b?.id)?.doc, below = b is StepBlock ? doc.from(b.id).length : 0;
+    final aside = [
+      // Leży już sam na boku: nie ma czego odkładać.
+      if (b != null && b.id != side?.piece?.id && !(side?.then.length == 1 && side!.then.single.id == b.id))
+        a('aside', 'Odłóż na bok', Icons.move_down, () => _putAside(b)),
+      if (b != null && below > 1 && side?.then.first.id != b.id)
+        a('asideAll', 'Odłóż na bok z blokami poniżej', Icons.low_priority, () => _putAside(b, below: true)),
+    ];
     switch (b) {
       case null:
         return const [];
@@ -628,10 +754,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               b.skipped ? Icons.visibility_outlined : Icons.visibility_off_outlined,
               () => _guarded(b.id, () => (doc.find(b.id)! as StepBlock).skipped = !b.skipped),
             ),
+          ...aside,
           delete,
         ];
       case ValueBlock():
-        return [delete];
+        return [...aside, delete];
       case CondBlock():
         void wrap(CondBlock op) => _putCond(doc.slotOf(b.id)!, op);
         void replace(CondBlock? c) => _guarded(b.id, () {
@@ -652,9 +779,36 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           else if (b is CmpCond && _features.contains('cmpPoint'))
             a('other', 'Porównaj z pomiarem', Icons.compare_arrows, () => unawaited(_pickOther(b))),
           if (b is CmpCond || (b is LeafCond && b.kind == LeafKind.state)) ?_heldAction(b, condFor(b)),
+          ...aside,
           delete,
         ];
     }
+  }
+
+  static const _asideText = 'Na boku: te bloki się nie wykonują, dopóki ich nie wstawisz do stosu.';
+
+  /// Zabiera blok z reguły ([below] - razem z krokami pod nim) i kładzie obok stosów, a na telefonie pod nimi.
+  void _putAside(Block b, {bool below = false}) {
+    final top = scene.bodies.where((x) => x.id == b.id).firstOrNull?.rect.top, free = !_asideBelow && top != null;
+    _mutate(() {
+      final steps = [
+        if (b is StepBlock) ...below ? doc.from(b.id) : [b],
+      ];
+      doc.remove(b.id);
+      for (final s in steps) {
+        doc.remove(s.id);
+      }
+      doc.putAside(
+        steps: steps,
+        piece: b is StepBlock ? null : b,
+        x: free ? _stacksRight + 24 : null,
+        y: free ? math.max(_padTop, top - asideLabel) : null,
+      );
+      _sel = b.id;
+      _slot = null;
+    });
+    _reveal(b.id);
+    _say(_asideText);
   }
 
   void _setOther(CmpCond b, ValueBlock? v) => _mutate(() => (doc.find(b.id)! as CmpCond).other = v);
@@ -1135,6 +1289,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
             error: (t) => utf8.encode(t).length > 32 ? 'Za długa nazwa, polskie litery liczą się podwójnie' : null,
           ),
         );
+      case FieldKind.signal:
+        return put('event', _pickSignal('${j['event']}', waits: b is EventBlock));
       case FieldKind.level:
         return put(
           'level',
@@ -1171,6 +1327,37 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           FieldKind.timeout:
         return null;
     }
+  }
+
+  /// Sygnał z listy albo nowy; [waits] - blok na niego czeka, więc przy nazwie widać, kto wysyła, a nie kto słucha.
+  Future<String?> _pickSignal(String now, {required bool waits}) async {
+    final book = _signals;
+    final names = {
+      for (final s in doc.stacks) ...signalNames(s.toDraft()),
+      ...signalNames(doc.asideJson()),
+      ...book.names,
+    }.sorted();
+    String? note(String n) {
+      if (!waits) return book.listening(n)?.text;
+      final by = book.senders(n, exceptRule: doc.stackOf(_sel)?.source.id);
+      return by.isEmpty ? book.caption(n) : by.map((s) => s.text).join(' · ');
+    }
+
+    // Bez żadnej nazwy lista miałaby samo „Nowy sygnał…”.
+    final v = names.isEmpty
+        ? ''
+        : await pickOption<String>(context, 'Sygnał', [
+            for (final n in names) (value: n, label: n, note: note(n)),
+            (value: '', label: 'Nowy sygnał…', note: null),
+          ], selected: now.isEmpty ? null : now);
+    if (v != '' || !mounted) return v;
+    return askNewSignal(
+      context,
+      names,
+      hint: waits
+          ? 'Tę samą nazwę wybierzesz przy klawiszu panelu albo w bloku „wyślij sygnał”.'
+          : 'Tę samą nazwę wybierzesz w bloku „kiedy przyjdzie sygnał”.',
+    );
   }
 
   /// Wartość do ustawienia: opcja, liczba w zakresie albo tekst.
@@ -1234,8 +1421,16 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     if (b == null) return null;
     final before = doc.clone();
     final rect = scene.bodies.lastWhere((x) => x.id == id).rect;
-    doc.remove(b.id);
-    return _lift(b, (p - rect.topLeft) * _scale, global, before);
+    // Z Shiftem idzie też wszystko poniżej; pierwszy klocek grupy na boku niesie całą grupę.
+    final group =
+        b is StepBlock &&
+        (HardwareKeyboard.instance.isShiftPressed || doc.asideOf(b.id)?.doc.then.firstOrNull?.id == b.id);
+    final more = group ? doc.from(b.id).skip(1).toList() : const <StepBlock>[];
+    for (final x in [b, ...more]) {
+      doc.remove(x.id);
+    }
+    doc.tidy();
+    return _lift(b, (p - rect.topLeft) * _scale, global, before, more: more);
   }
 
   /// Zdarzenie pod palcem: gdy „Kiedy” ma ich kilka, to, którego pole się chwyta.
@@ -1247,7 +1442,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   Drag? _liftFromShelf(ShelfItem item, Offset global, Offset local) =>
       _drag != null ? null : _lift(item.create(), local, global, null);
 
-  Drag _lift(Block b, Offset grab, Offset global, AutomationDoc? before) {
+  Drag _lift(Block b, Offset grab, Offset global, AutomationDoc? before, {List<StepBlock> more = const []}) {
     final d = _DragState(
       block: b,
       kind: switch (b) {
@@ -1258,15 +1453,17 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       },
       grab: Offset(grab.dx.clamp(0, 60 * _scale), grab.dy.clamp(0, 34 * _scale)),
       at: global,
+      more: more,
       before: before,
     );
     // Miejsca liczone na regule bez podniesionego klocka i bez podglądu.
-    final still = _layout(null, null).$1;
+    final (still, _, areas) = _layout(const [], null);
     d
+      ..areas = areas
       ..gaps = [
         if (b is StepBlock)
           for (final g in still.gaps)
-            if (doc.canInsert(g.ref, b)) g,
+            if (doc.canInsert(g.ref, b, more: more)) g,
       ]
       ..slots = [
         for (final s in still.slots)
@@ -1298,7 +1495,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final overlay = Overlay.of(this.context).context.findRenderObject()! as RenderBox;
     final at = overlay.globalToLocal(d.at - d.grab);
     final painter = BlockPiecePainter(
-      layoutPiece(d.block, _text, _font, 340),
+      layoutPiece(d.block, _text, _font, _pieceWidth, more: d.more),
       colors: BlockPalette.of(this.context),
       scale: _scale,
       lifted: true,
@@ -1307,14 +1504,35 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       left: at.dx - 2 * _scale,
       top: at.dy - 2 * _scale,
       child: IgnorePointer(
-        child: Transform.rotate(
-          angle: -0.026,
-          alignment: Alignment.topLeft,
-          child: CustomPaint(size: painter.size, painter: painter),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Transform.rotate(
+              angle: -0.026,
+              alignment: Alignment.topLeft,
+              child: CustomPaint(size: painter.size, painter: painter),
+            ),
+            if (d.aside)
+              Material(
+                key: const Key('blockAsideHint'),
+                color: Theme.of(this.context).colorScheme.inverseSurface,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  child: Text(
+                    'zostanie na boku',
+                    style: TextStyle(color: Theme.of(this.context).colorScheme.onInverseSurface),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
   }
+
+  /// Największa szerokość klocka pod palcem i na boku.
+  static const _pieceWidth = 340.0;
 
   void _autoScroll() {
     final d = _drag, view = _rectOf(_viewport);
@@ -1334,14 +1552,16 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final bin = !inside && !d.fresh && (_rectOf(_bin)?.contains(d.at) ?? false);
     GapRef? gap;
     SlotRef? slot;
-    if (inside) {
+    final onDrop = _asideDrop != null && _toCanvas(d.at).dy >= _asideDrop!.top - 6;
+    if (inside && !onDrop) {
       switch (d.kind) {
         case _DragKind.event:
           break;
         case _DragKind.step:
           final p = _toCanvas(d.at - d.grab);
           var best = double.infinity;
-          for (final g in d.gaps) {
+          final near = d.areas.any((r) => Rect.fromLTRB(r.left - 24, r.top - 30, r.right, r.bottom + 60).contains(p));
+          for (final g in near ? d.gaps : const <PlacedGap>[]) {
             final dist = (g.at.dy - p.dy).abs() + (g.at.dx - p.dx).abs() * 0.8;
             if (dist < best) {
               best = dist;
@@ -1366,7 +1586,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     }
     final hat = inside && d.kind == _DragKind.event ? _hatFor(d) : null;
     final fresh = inside && d.kind == _DragKind.event && hat == null;
-    if (gap != d.gap || slot != d.slot || bin != d.overBin || hat != d.overHat || fresh != d.overNew) {
+    final aside = view.contains(d.at) && d.kind != _DragKind.event && gap == null && slot == null;
+    if (gap != d.gap ||
+        slot != d.slot ||
+        bin != d.overBin ||
+        hat != d.overHat ||
+        fresh != d.overNew ||
+        aside != d.aside) {
       if (gap != null || slot != null || hat != null || fresh) HapticFeedback.selectionClick();
       setState(() {
         d
@@ -1374,7 +1600,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           ..slot = slot
           ..overBin = bin
           ..overHat = hat
-          ..overNew = fresh;
+          ..overNew = fresh
+          ..aside = aside;
       });
     }
     _fly?.markNeedsBuild();
@@ -1409,7 +1636,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       if (!cancel) {
         switch (b) {
           case StepBlock() when d.gap != null:
-            doc.listOf(d.gap!.list).insert(d.gap!.index, b);
+            doc.listOf(d.gap!.list).insertAll(d.gap!.index, [b, ...d.more]);
             _sel = b.id;
           case CondBlock() when d.slot != null:
             joined = doc.putCond(d.slot!, b);
@@ -1427,6 +1654,15 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           case EventBlock() when d.overNew:
             doc.addStack(b);
             _sel = b.id;
+          case _ when d.aside:
+            final p = _toCanvas(d.at - d.grab);
+            doc.putAside(
+              steps: b is StepBlock ? [b, ...d.more] : const [],
+              piece: b is StepBlock ? null : b,
+              x: _asideBelow ? null : math.max(_padX, p.dx),
+              y: _asideBelow ? null : math.max(_padTop, p.dy - asideLabel),
+            );
+            _sel = b.id;
           default:
             placed = d.overBin;
         }
@@ -1439,6 +1675,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       }
     });
     if (joined) _say(_joinedText);
+    if (d.aside && !cancel) {
+      _say(_asideText);
+      if (_asideBelow) _reveal(d.block.id);
+    }
   }
 
   // ---------------------------------------------------------------------------------------------- próba
@@ -1609,7 +1849,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         _onHub.remove(id);
         _wrote = true;
       }
-      await _drafts.put(_draftId, null);
+      await _saved(rules.first.id);
       navigator.pop(true);
     } on HubInvalidException catch (e) {
       if (!mounted) return;
@@ -1644,7 +1884,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     });
     try {
       await widget.saveScene!(scene);
-      await _drafts.put(_draftId, null);
+      await _saved(scene.id);
       navigator.pop(scene);
     } on ThermostatException catch (e) {
       if (mounted) setState(() => _hubProblems = [e.message]);
@@ -1678,7 +1918,12 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       ),
     );
     if (v == null) return;
-    await _drafts.put(_draftId, v == 'keep' ? doc.toDraft() : null);
+    if (v == 'keep') {
+      await _drafts.put(_draftId, doc.toDraft());
+    } else {
+      await _drafts.put(_draftId, null);
+      await _drafts.putAside(_draftId, _isNew ? const [] : _asideBefore);
+    }
     // Lista ma się odświeżyć, gdy część stosów trafiła już do huba.
     navigator.pop(_isScene ? null : _wrote);
   }
@@ -1690,7 +1935,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       case 'enabled':
         _mutate(() => doc.enabled = !doc.enabled);
       case 'mode':
-        final s = await (doc.stackOf(_sel) == null ? _pickStack('Którego stosu to dotyczy?') : Future.value(_stack));
+        final known = doc.stacks.contains(doc.stackOf(_sel));
+        final s = await (known ? Future.value(_stack) : _pickStack('Którego stosu to dotyczy?'));
         if (s != null && mounted) await _pickMode(s.hat);
       case 'form':
         // Formularz nie zna pustych miejsc.
@@ -1702,15 +1948,15 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           final navigator = Navigator.of(context);
           final saved = await widget.openSceneForm!(context, _scene());
           if (saved == null) return;
-          await _drafts.put(_draftId, null);
+          await _saved(saved.id);
           return navigator.pop(saved);
         }
         // Nowa reguła dostanie id od nazwy wpisanej w formularzu.
         final rule = doc.toAutomations().single;
         final navigator = Navigator.of(context);
         final saved = await widget.openForm!(context, doc.name == _newRuleName ? rule.copyWith(name: '') : rule);
-        if (saved != true) return;
-        await _drafts.put(_draftId, null);
+        if (saved == null) return;
+        await _saved(saved);
         navigator.pop(true);
       case 'run' when _isScene:
         final ok = await _confirm(
@@ -1746,13 +1992,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   // ---------------------------------------------------------------------------------------------- wygląd
 
-  (BlockScene, Size) _layout(StepBlock? ghost, GapRef? at) {
-    final layers = [
-      for (final s in doc.stacks) BlockLayouter(doc: s, text: _text, font: _font, ghost: ghost, ghostAt: at),
-    ];
-    final lay = stackLays([
-      for (final l in layers) l.rule(_width),
-    ], doc.stacks.any((s) => s.scene || s.when.isEmpty) ? null : layers.last.nextStack(hot: _drag?.overNew ?? false));
+  /// Na wąskim ekranie bloki odłożone na bok leżą pod stosami; w szerokim oknie tam, gdzie je upuszczono.
+  bool get _asideBelow => _view < 480;
+
+  /// Stosy jeden pod drugim, miejsce na kolejny i bloki na boku; na końcu prostokąty stosów i grup.
+  (BlockScene, Size, List<Rect>) _layout(List<StepBlock> ghost, GapRef? at) {
+    BlockLayouter layer(RuleDoc s) => BlockLayouter(doc: s, text: _text, font: _font, ghost: ghost, ghostAt: at);
+    final d = _drag, layers = [for (final s in doc.stacks) layer(s)];
     final s = BlockScene(
       colors: BlockPalette.of(context),
       marks: BlockMarks(
@@ -1763,16 +2009,54 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         problems: _marked,
       ),
     );
-    lay.place(_padX, _padTop, s);
-    return (s, Size(lay.w + _padX * 2, lay.h + _padTop + _padBottom));
+    _asideDrop = null;
+    final all = <Rect>[], areas = <Rect>[];
+    var y = _padTop;
+    Rect put(Lay l, [Offset? at]) {
+      final r = (at ?? Offset(_padX, y)) & Size(l.w, l.h);
+      l.place(r.left, r.top, s);
+      all.add(r);
+      if (at == null) y = r.bottom + stackGap;
+      return r;
+    }
+
+    for (final l in layers) {
+      areas.add(put(l.rule(_width)));
+    }
+    _stacksRight = areas.fold(0, (m, r) => math.max(m, r.right));
+    if (doc.stacks.every((s) => !s.scene && s.when.isNotEmpty)) {
+      put(layers.last.nextStack(hot: d?.overNew ?? false));
+    }
+    final groups = [
+      for (final g in doc.aside)
+        if (!g.doc.isEmpty) g,
+    ];
+    if (_asideBelow && groups.isNotEmpty) y = put(layers.last.asideHead(drop: false)).bottom + 8;
+    final right = _view - _padX;
+    for (final g in groups) {
+      if (_asideBelow) {
+        areas.add(put(layer(g.doc).aside(_width)));
+        continue;
+      }
+      final l = layer(g.doc).aside(_pieceWidth, label: 'na boku, nie działa');
+      final x = math.min(g.x ?? _stacksRight + 24, math.max(_padX, right - l.w));
+      areas.add(put(l, freeSpot(Offset(x, g.y ?? _padTop) & Size(l.w, l.h), all, right: right).topLeft));
+    }
+    if (_asideBelow && d != null && d.kind != _DragKind.event) {
+      _asideDrop = put(layers.last.asideHead(drop: true, hot: d.aside));
+    }
+    final w = all.fold(0.0, (m, r) => math.max(m, r.right)), h = all.fold(0.0, (m, r) => math.max(m, r.bottom));
+    return (s, Size(w + _padX, h + _padBottom), areas);
   }
 
   Widget _canvasView(BoxConstraints box) {
     // Na szerokim oknie wiersze nie ciągną się przez cały ekran.
-    _width = (box.maxWidth / _scale - _padX * 2).clamp(240.0, 620.0);
+    _view = box.maxWidth / _scale;
+    _width = (_view - _padX * 2).clamp(240.0, 620.0);
     final d = _drag;
-    final step = d?.gap == null ? null : d!.block as StepBlock;
-    final (s, size) = _layout(step, d?.gap);
+    final (s, size, _) = _layout([
+      if (d?.gap != null) ...[d!.block as StepBlock, ...d.more],
+    ], d?.gap);
     scene = s;
     final colors = BlockPalette.of(context);
     final w = size.width * _scale, h = size.height * _scale;
@@ -1843,7 +2127,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       for (final b in s.bodies)
         node(
           b.rect,
-          isHat(b.id) ? '${_isScene ? 'Scena' : 'Kiedy'}: ${_hatText(doc.stackOf(b.id)!)}' : _sentence(doc.find(b.id)!),
+          isHat(b.id)
+              ? '${_isScene ? 'Scena' : 'Kiedy'}: ${_hatText(doc.stackOf(b.id)!)}'
+              : '${doc.asideOf(b.id) == null ? '' : 'Na boku: '}${_sentence(doc.find(b.id)!)}',
           () => _select(b.id),
           selected: _sel == b.id,
         ),
@@ -1909,7 +2195,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               ? null
               : TextButton(
                   onPressed: () {
-                    _mutate(() => doc = _fromHub());
+                    _mutate(() => doc = _fromHub()..loadAside(doc.asideJson()));
                     setState(() => _fromDraft = false);
                   },
                   child: const Text('Wersja z huba'),
@@ -2082,7 +2368,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         key: Key('blockGroup-${g.color.name}'),
         onTap: () => setState(() => _group = i),
         child: Container(
-          constraints: BoxConstraints(minWidth: rail ? 84 : 66),
+          constraints: BoxConstraints(minWidth: rail ? 84 : 66, maxWidth: rail ? 84 * _scale : double.infinity),
           padding: const EdgeInsets.fromLTRB(4, 7, 4, 5),
           decoration: BoxDecoration(
             border: rail
@@ -2099,7 +2385,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
                 child: Icon(BlockPalette.icons[g.color], size: 20, color: BlockPalette.onFill(g.color)),
               ),
               const SizedBox(height: 2),
-              Text(g.name, style: TextStyle(fontSize: 12, color: on ? cs.onSurface : cs.onSurfaceVariant)),
+              Text(
+                g.name,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: on ? cs.onSurface : cs.onSurfaceVariant),
+              ),
             ],
           ),
         ),
@@ -2239,7 +2529,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               'Nowe bloki przeciągnij z lewej albo kliknij.',
             )
           else if (b != null)
-            Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_sentence(b))),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(doc.asideOf(b.id) == null ? _sentence(b) : '${_sentence(b)}\n\n$_asideText'),
+            ),
           _toolbar(column: true),
           const Divider(height: 28),
           Text('Przebieg próby', style: theme.textTheme.titleSmall),
@@ -2271,8 +2564,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final size = MediaQuery.sizeOf(context);
     _scale = (MediaQuery.textScalerOf(context).scale(15) / 15).clamp(1.0, 1.6);
     _font = Theme.of(context).textTheme.bodyMedium!;
+    _signalBook = null;
     return PopScope(
-      canPop: (!doc.changed && !_wrote) || _saving,
+      canPop: (!_unsaved && !_wrote) || _saving,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) unawaited(_leave());
       },

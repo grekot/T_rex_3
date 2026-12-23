@@ -9,6 +9,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:homeautomation/blocks/block_editor_screen.dart';
+import 'package:homeautomation/blocks/block_model.dart' show LeafStep;
+import 'package:homeautomation/blocks/block_shelf.dart' show ShelfItem;
 import 'package:homeautomation/controllers/device_hub.dart';
 import 'package:homeautomation/data/cloud_access.dart';
 import 'package:homeautomation/data/connection_manager.dart';
@@ -25,8 +28,15 @@ import 'package:homeautomation/ui/app_icons.dart';
 import 'package:homeautomation/ui/panel_pages.dart';
 import 'package:homeautomation/ui/panel_tile.dart';
 
+import 'support/block_catalog.dart' show loadShotFonts, saveShot, shotKey, testServices;
+import 'support/memory_cloud_store.dart';
+
 final _example = File('test/fixtures/panel-config-przyklad.json').readAsStringSync();
 Json get _exampleJson => (jsonDecode(_example) as Map).cast<String, dynamic>();
+
+/// docs/panel-config-sygnaly-przyklad.json z repozytorium firmware (hub 0.3.64, panel 0.3).
+final _signals = File('test/fixtures/panel-config-sygnaly-przyklad.json').readAsStringSync();
+Json get _signalsJson => (jsonDecode(_signals) as Map).cast<String, dynamic>();
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -43,7 +53,14 @@ class _Conn implements DeviceConnection<Json, Json> {
   Json configJson;
   final Json? describe;
   final Map<String, String> Function(Json values)? apply;
+
+  /// Błędy, którymi odpowie na każdy Set.
+  Map<String, String>? refuse;
   final sent = <Json>[];
+  final _states = StreamController<Json>.broadcast();
+
+  /// Nowe pola State.
+  void push(Json values) => _states.add(stateJson = {...stateJson, ...values});
   final _configs = StreamController<Json>.broadcast();
 
   @override
@@ -57,7 +74,7 @@ class _Conn implements DeviceConnection<Json, Json> {
   @override
   LinkStatus get status => LinkStatus.online;
   @override
-  Stream<Json> get states => const Stream.empty();
+  Stream<Json> get states => _states.stream;
   @override
   Stream<Json> get configs => _configs.stream;
   @override
@@ -69,7 +86,7 @@ class _Conn implements DeviceConnection<Json, Json> {
   @override
   Future<SetResult> sendSet(Json values) async {
     sent.add(values);
-    final errors = apply?.call(values) ?? const {};
+    final errors = refuse ?? apply?.call(values) ?? const {};
     if (errors.isEmpty) {
       configJson = {...configJson, ...values};
       _configs.add(configJson);
@@ -108,7 +125,14 @@ class _Scenes implements SceneStore {
 }
 
 /// Dom: hub, panel i urządzenia z przykładu pod hubem, termostat poza hubem (nie do wyboru).
-Future<(DeviceHub, Map<String, _Conn>)> _home({Json? panelConfig, Map<String, String> Function(Json)? apply}) async {
+/// [signals] - panel 0.3: sygnały i wybór wyglądu; [hubSignals] - hub 0.3.64.
+Future<(DeviceHub, Map<String, _Conn>)> _home({
+  Json? panelConfig,
+  Map<String, String> Function(Json)? apply,
+  bool signals = false,
+  bool hubSignals = true,
+  String? look,
+}) async {
   final store = MemoryDeviceStore();
   await store.saveDevice(const PairedDevice(id: 'hub1', name: 'Hub', type: DeviceType.hub));
   await store.saveDevice(
@@ -125,12 +149,33 @@ Future<(DeviceHub, Map<String, _Conn>)> _home({Json? panelConfig, Map<String, St
   );
   await store.saveDevice(const PairedDevice(id: 'termostat-5e6f70', name: 'Termostat', type: DeviceType.thermostat));
   final conns = <String, _Conn>{
-    'hub1': _Conn('hub1', {'id': 'hub1'}, {'name': 'Hub'}),
+    'hub1': _Conn(
+      'hub1',
+      {
+        'id': 'hub1',
+        if (hubSignals) 'blocks': ['skip', 'event'],
+      },
+      {'name': 'Hub'},
+    ),
     'panel-a1b2c3': _Conn(
       'panel-a1b2c3',
-      {'id': 'panel-a1b2c3', 'page': 'salon'},
+      {'id': 'panel-a1b2c3', 'page': 'salon', 'look': ?look},
       {'name': 'Panel przedpokój', ...?panelConfig},
       apply: apply,
+      describe: {
+        'type': 'panel',
+        if (signals) 'keyActions': ['set', 'scene', 'event'],
+        'points': [
+          if (signals)
+            {
+              'key': 'look',
+              'name': 'Wygląd',
+              'kind': 'select',
+              'options': ['keys', 'oled', 'neon'],
+              'access': 'control',
+            },
+        ],
+      },
     ),
     'sonoff-a1b2c3': _Conn(
       'sonoff-a1b2c3',
@@ -267,14 +312,14 @@ void main() {
     Json newer() {
       final j = _exampleJson, page = (j['pages'] as List).first as Json;
       final buttons = (page['buttons'] as List).cast<Json>();
-      buttons[0]['press'] = {'event': 'kino'};
+      buttons[0]['press'] = {'nowa': 'kino'};
       buttons[0]['kolor'] = 'zielony';
       buttons[1]['hold'] = {'event': 'cisza', 'raz': true};
       buttons[2]['press'] = 'nowy-zapis';
       buttons[3]['press'] = {'scene': 'film', 'opoznienie': 3};
       buttons.add({
         'key': 'P1',
-        'press': {'event': 'gora'},
+        'press': {'nowa': 'gora'},
       });
       page['tlo'] = {'obraz': 'las'};
       return j;
@@ -322,7 +367,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('panelKeySave')));
       await tester.pumpAndSettle();
-      expect([l1()['label'], l1()['press'], l1()['kolor']], ['Kino', {'event': 'kino'}, 'zielony']);
+      expect(
+        [l1()['label'], l1()['press'], l1()['kolor']],
+        [
+          'Kino',
+          {'nowa': 'kino'},
+          'zielony',
+        ],
+      );
 
       await open();
       await tester.tap(find.byKey(const Key('panelPress')));
@@ -649,5 +701,361 @@ void main() {
     expect(panelTileState(null, hub).look, PanelTileLook.empty);
     expect(panelTileState(cfg.pages.first.button('R4'), hub).look, PanelTileLook.offline);
     expect(find.text('Sufit'), findsOneWidget);
+  });
+
+  group('klawisz „Automatyka” (hub 0.3.64, panel z `event` w `keyActions`)', () {
+    const listening = <String, Json>{
+      'film': {
+        'name': 'Film',
+        'enabled': true,
+        'when': [
+          {'event': 'kino'},
+          {'time': '20:00'},
+        ],
+        'if': <Object>[],
+        'then': [
+          {'log': 'film'},
+        ],
+      },
+      'rano': {
+        'name': 'Rano',
+        'enabled': true,
+        'when': [
+          {'time': '07:00'},
+        ],
+        'if': <Object>[],
+        'then': [
+          {'event': 'rolety'},
+        ],
+      },
+    };
+
+    /// Ekran klawisza [key] w domu z chmurą, w której są reguły [rules].
+    Future<(MemoryCloudStore, Map<String, _Conn>)> open(
+      WidgetTester tester,
+      String key, {
+      Json? config,
+      Map<String, Json> rules = listening,
+      bool panel = true,
+      bool inHub = true,
+    }) async {
+      _tall(tester);
+      final store = MemoryCloudStore()..set('homes/h1/automations', rules);
+      final (hub, conns) = await _home(panelConfig: config ?? _signalsJson, signals: panel, hubSignals: inHub);
+      await tester.pumpWidget(
+        testServices(
+          cloud: TestCloudAccess(store),
+          child: _app(PanelPageScreen(controller: hub.controller('panel-a1b2c3')!, hub: hub, pageId: 'salon')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('panelKey-$key')));
+      await tester.pumpAndSettle();
+      return (store, conns);
+    }
+
+    Future<void> tap(WidgetTester tester, String key) async {
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    Json saved(Map<String, _Conn> conns, String key) =>
+        ((conns['panel-a1b2c3']!.sent.last['pages'] as List).first['buttons'] as List).cast<Json>().firstWhere(
+          (b) => b['key'] == key,
+        );
+
+    test('wspólny przykład z sygnałami: odczyt i zapis bez zmian, także `holdRepeat` przy sygnale', () {
+      final cfg = PanelConfig.fromJson(_signalsJson), page = cfg.pages.single;
+      expect(jsonEncode(cfg.pagesJson()), jsonEncode(_signalsJson['pages']));
+      expect(page.button('L1')!.press!.event, 'kino');
+      expect(page.button('L1')!.press!.isUnknown, isFalse);
+      expect(page.button('L2')!.hold!.event, 'światło w holu');
+      expect(page.button('L2')!.holdRepeat, isTrue);
+      expect(panelButtonSummary(page.button('L2')!, null), 'przełącz · przytrzymanie: automatyka: światło w holu');
+      expect(page.button('L1')!.statePoint, isNull);
+      expect(page.button('R1')!.statePoint?.point, 'on2', reason: 'kolor według wskazanego punktu');
+      final odd = PanelAction.fromJson({'event': 'kino', 'nowe': 1})!;
+      expect(odd.isUnknown, isTrue);
+      expect(odd.toJson(), {'event': 'kino', 'nowe': 1});
+      expect(PanelAction.fromJson({'event': ''})!.isUnknown, isTrue);
+    });
+
+    testWidgets('kafel: „automatyka” bez stanu, z punktem stanu jak urządzenie', (tester) async {
+      final (hub, _) = await _home(panelConfig: _signalsJson);
+      await tester.pumpAndSettle();
+      final page = PanelConfig.fromJson(_signalsJson).pages.single;
+      expect(panelTileState(page.button('L1'), hub), (look: PanelTileLook.signal, sub: 'automatyka'));
+      expect(panelTileState(page.button('R1'), hub), (look: PanelTileLook.off, sub: 'wył.'));
+    });
+
+    testWidgets('bez `event` w panelu albo w hubie nie ma do wyboru „Automatyka”', (tester) async {
+      for (final (panel, hub) in const [(true, true), (false, true), (true, false)]) {
+        await open(tester, 'L3', panel: panel, inHub: hub);
+        await tester.tap(find.byKey(const Key('panelPress')));
+        await tester.pumpAndSettle();
+        expect(find.text('Automatyka'), panel && hub ? findsOneWidget : findsNothing, reason: 'panel $panel, hub $hub');
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('ustawiony sygnał: kto słucha, przytrzymanie raz, zapis innego pola go nie rusza', (tester) async {
+      final (_, conns) = await open(tester, 'L2');
+      expect(find.text('Automatyka: światło w holu'), findsOneWidget);
+      expect(find.text('żadna automatyka nie słucha'), findsOneWidget);
+      expect(find.byKey(const Key('panelHoldRepeat')), findsNothing);
+      expect(find.textContaining('działa raz, bez powtarzania'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('panelLabel')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Lampka');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tap(tester, 'panelKeySave');
+      final before = ((_signalsJson['pages'] as List).single['buttons'] as List).cast<Json>()[1];
+      expect(saved(conns, 'L2'), {...before, 'label': 'Lampka'});
+    });
+
+    testWidgets('wybór: lista, kto słucha i kto jeszcze wysyła; ikona i nazwa na kafel', (tester) async {
+      final (_, conns) = await open(tester, 'L3');
+      await tester.tap(find.byKey(const Key('panelPress')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Automatyka'));
+      await tester.pumpAndSettle();
+      for (final s in ['kino', 'kino koniec', 'rolety', 'światło w holu']) {
+        expect(find.byKey(Key('panelSignal-$s')), findsOneWidget, reason: s);
+      }
+      expect(find.text('słucha 1 automatyka'), findsOneWidget);
+      expect(find.text('żadna automatyka nie słucha'), findsNWidgets(3));
+      await tap(tester, 'panelSignal-kino');
+      expect(find.text('Automatyki, które słuchają „kino”'), findsOneWidget);
+      expect(find.text('włączona · rusza też o 20:00'), findsOneWidget);
+      expect(find.text('Ten sygnał wysyłają też'), findsOneWidget);
+      expect(find.text('L1 · krótkie naciśnięcie'), findsOneWidget);
+      await tap(tester, 'panelSignal-rolety');
+      expect(find.byKey(const Key('panelNoRule')), findsOneWidget);
+      expect(find.text('„rolety” jeszcze nic nie uruchamia'), findsOneWidget);
+      expect(find.text('Rano'), findsOneWidget, reason: 'automatyka, która go wysyła');
+      await tap(tester, 'panelSignal-kino');
+      await tap(tester, 'panelActionPick');
+      expect(find.text('Automatyka: kino'), findsOneWidget);
+      expect(find.text('automatyka - bez stanu'), findsOneWidget);
+      await tap(tester, 'panelKeySave');
+      expect(saved(conns, 'L3'), {
+        'key': 'L3',
+        'icon': 'signal',
+        'label': 'Kino',
+        'press': {'event': 'kino'},
+      });
+    });
+
+    testWidgets('własny klawisz nie jest na liście „wysyłają też”, dotknięcie automatyki otwiera puzle', (
+      tester,
+    ) async {
+      await open(tester, 'L1');
+      await tester.tap(find.byKey(const Key('panelPress')));
+      await tester.pumpAndSettle();
+      expect(find.text('Ten sygnał wysyłają też'), findsNothing);
+      await tap(tester, 'panelRule-film');
+      final s = tester.state<BlockEditorScreenState>(find.byType(BlockEditorScreen));
+      expect(s.doc.name, 'Film');
+      expect(s.doc.stacks.single.when, hasLength(2));
+    });
+
+    testWidgets('nowy sygnał i „Ułóż automatykę”: klawisz zapisuje się przed przejściem do puzli', (tester) async {
+      final (store, conns) = await open(tester, 'L3');
+      await tester.tap(find.byKey(const Key('panelPress')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Automatyka'));
+      await tester.pumpAndSettle();
+      await tap(tester, 'panelSignalNew');
+      await tester.enterText(find.byKey(const Key('signalName')), ' goście ');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('signalAdd')));
+      await tester.pumpAndSettle();
+      expect(find.text('nowy · żadna automatyka nie słucha'), findsOneWidget);
+      await tap(tester, 'panelCompose');
+      expect(saved(conns, 'L3')['press'], {'event': 'goście'});
+      final s = tester.state<BlockEditorScreenState>(find.byType(BlockEditorScreen));
+      expect(s.doc.stacks.single.when.single.json, {'event': 'goście'});
+      s.addFromShelf(ShelfItem(LeafStep({'log': 'x'})));
+      await tester.pumpAndSettle();
+      await tap(tester, 'blockSave');
+      await tester.enterText(find.byKey(const Key('blockName')), 'Goście');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      // Wraca na ekran klawisza, który już wie o nowej automatyce.
+      expect(find.text('Klawisz L3'), findsOneWidget);
+      expect(find.text('słucha 1 automatyka'), findsOneWidget);
+      final rules = store.get('homes/h1/automations')! as Map;
+      expect(rules.values.where((r) => (r as Map)['name'] == 'Goście'), hasLength(1));
+    });
+
+    testWidgets('panel odrzuca klawisz: bez przejścia do puzli', (tester) async {
+      final (_, conns) = await open(tester, 'L3');
+      conns['panel-a1b2c3']!.refuse = const {'pages.salon.L3': 'value'};
+      await tester.tap(find.byKey(const Key('panelPress')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Automatyka'));
+      await tester.pumpAndSettle();
+      await tap(tester, 'panelSignal-rolety');
+      await tap(tester, 'panelCompose');
+      expect(find.byType(BlockEditorScreen), findsNothing);
+      expect(find.text('Klawisz L3'), findsOneWidget);
+    });
+  });
+
+  group('wygląd kafli', () {
+    Future<Map<String, _Conn>> section(WidgetTester tester, {bool look = true, String? now}) async {
+      _tall(tester);
+      final (hub, conns) = await _home(panelConfig: {..._exampleJson, 'look': ?now}, signals: look, look: now);
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: SingleChildScrollView(
+              child: PanelSection(controller: hub.controller('panel-a1b2c3')!, hub: hub),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return conns;
+    }
+
+    test('Config: `look` wraca bez zmian, a brak zostaje brakiem', () {
+      expect(PanelConfig.fromJson({'look': 'oled'}).toJson()['look'], 'oled');
+      expect(PanelConfig.fromJson({'look': 'neon'}).toJson()['look'], 'neon');
+      expect(PanelConfig.fromJson(_exampleJson).toJson().containsKey('look'), isFalse);
+      expect(PanelLook.of('neon'), isNull);
+    });
+
+    testWidgets('bez punktu `look` w opisie panelu nie ma tej pozycji', (tester) async {
+      await section(tester, look: false);
+      expect(find.byKey(const Key('panelLook')), findsNothing);
+      expect(find.byKey(const Key('panelBrightnessTile')), findsOneWidget);
+    });
+
+    testWidgets('wybór wysyła samo `look`; nieznany wygląd widać po kluczu', (tester) async {
+      final conns = await section(tester, now: 'keys');
+      expect(find.text('Czarne klawisze'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('panelLook')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('panelLook-neon')), findsOneWidget);
+      expect(find.text('neon'), findsOneWidget);
+      // Każdy znany wygląd ma podgląd włączonego i wyłączonego kafla.
+      final tiles = tester.widgetList<PanelTile>(find.byType(PanelTile));
+      expect(
+        [for (final t in tiles) (t.style, t.sample!.look)],
+        [
+          for (final l in PanelLook.values) ...[(l, PanelTileLook.on), (l, PanelTileLook.off)],
+        ],
+      );
+      await tester.tap(find.byKey(const Key('panelLook-oled')));
+      await tester.pumpAndSettle();
+      expect(conns['panel-a1b2c3']!.sent.last, {'look': 'oled'});
+      expect(find.byKey(const Key('panelLook')), findsOneWidget, reason: 'zostaje po zmianie Config');
+      conns['panel-a1b2c3']!.push({'look': 'oled'});
+      await tester.pumpAndSettle();
+      expect(find.text('Kolorowy OLED'), findsOneWidget);
+    });
+
+    testWidgets('podgląd strony i klawisza rysuje wygląd z panelu', (tester) async {
+      final (hub, conns) = await _home(panelConfig: _exampleJson, signals: true, look: 'oled');
+      await tester.pumpWidget(
+        _app(PanelPageScreen(controller: hub.controller('panel-a1b2c3')!, hub: hub, pageId: 'salon')),
+      );
+      await tester.pumpAndSettle();
+      Iterable<PanelLook> looks() => tester.widgetList<PanelTile>(find.byType(PanelTile)).map((t) => t.style).toSet();
+      expect(looks(), {PanelLook.oled});
+      conns['panel-a1b2c3']!.push({'look': 'keys'});
+      await tester.pumpAndSettle();
+      expect(looks(), {PanelLook.keys});
+    });
+
+    test('kolor włączonego kafla w OLED-zie: fiolet tylko dla automatyki', () {
+      expect(panelHue('radio'), const Color(0xFF48DCA0));
+      expect(panelHue('tv'), const Color(0xFF5CBAFF));
+      expect(panelHue('movie'), const Color(0xFFFFB84D), reason: 'ikona z grupy scen świeci bursztynowo');
+      expect(panelHue(null), const Color(0xFFFFB84D));
+      for (final i in panelIcons) {
+        expect(panelHue(i.key), isNot(const Color(0xFFC9A0FF)), reason: i.key);
+      }
+    });
+  });
+
+  // Na końcu, bo wczytuje prawdziwe kroje pisma.
+  group('ekrany w telefonie (zrzuty: --dart-define=SHOTS=<katalog>)', () {
+    setUpAll(loadShotFonts);
+
+    for (final dark in const [false, true]) {
+      testWidgets(dark ? 'ciemny' : 'jasny', (tester) async {
+        final suffix = dark ? '-ciemny' : '';
+        tester.view.physicalSize = const Size(780, 1900);
+        tester.view.devicePixelRatio = 2;
+        addTearDown(tester.view.reset);
+        final store = MemoryCloudStore()
+          ..set('homes/h1/automations', {
+            'film': {
+              'name': 'Film',
+              'enabled': true,
+              'when': [
+                {'event': 'kino'},
+                {'time': '20:00'},
+              ],
+              'if': <Object>[],
+              'then': [
+                {'log': 'film'},
+              ],
+            },
+          });
+        final (hub, _) = await _home(panelConfig: _signalsJson, signals: true, look: 'oled');
+        final c = hub.controller('panel-a1b2c3')!;
+        Future<void> show(Widget home) async {
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: shotKey,
+              child: testServices(
+                cloud: TestCloudAccess(store),
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
+                  home: home,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> tap(Finder f) async {
+          await tester.ensureVisible(f);
+          await tester.pumpAndSettle();
+          await tester.tap(f);
+          await tester.pumpAndSettle();
+        }
+
+        await show(
+          Scaffold(
+            body: SafeArea(
+              child: SingleChildScrollView(
+                child: PanelSection(controller: c, hub: hub),
+              ),
+            ),
+          ),
+        );
+        await tap(find.byKey(const Key('panelLook')));
+        await saveShot(tester, 'panel-wyglad$suffix');
+        await tester.pumpWidget(const SizedBox());
+
+        await show(PanelPageScreen(controller: c, hub: hub, pageId: 'salon'));
+        await saveShot(tester, 'panel-strona$suffix');
+        await tap(find.byKey(const Key('panelKey-L1')));
+        await saveShot(tester, 'panel-klawisz$suffix');
+        await tap(find.byKey(const Key('panelPress')));
+        await saveShot(tester, 'panel-automatyka$suffix');
+        await tap(find.byKey(const Key('panelSignal-rolety')));
+        await saveShot(tester, 'panel-automatyka-brak$suffix');
+      });
+    }
   });
 }
