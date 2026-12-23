@@ -1,4 +1,4 @@
-// Strona WWW z samym edytorem automatyk (README, „Strona z edytorem automatyk”):
+// Strona WWW: Sonoffy i automatyzacje (README, „Strona WWW”):
 // flutter build web --release -t lib/main_web.dart
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -15,7 +15,7 @@ import 'web/web_store.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (firebaseConfigured) await Firebase.initializeApp(options: firebaseOptions);
-  runApp(AutomationsWebApp(account: firebaseConfigured ? _FirebaseAccount() : null));
+  runApp(HomeWebApp(account: firebaseConfigured ? _FirebaseAccount() : null));
 }
 
 class _FirebaseAccount implements WebAccount {
@@ -30,9 +30,9 @@ class _FirebaseAccount implements WebAccount {
 
   @override
   Widget login() => const LoginScreen(
-    appName: 'Automatyki',
-    icon: Icons.extension_outlined,
-    description: 'Automatyki domu układane z puzli.',
+    appName: 'HomeAutomation',
+    icon: Icons.home_outlined,
+    description: 'Sonoffy i automatyzacje Twojego domu.',
   );
 }
 
@@ -40,5 +40,5 @@ class _WebCloudAccess extends FirebaseCloudAccess {
   _WebCloudAccess() : super(firebaseOptions);
 
   @override
-  late final CloudStore store = AutomationsOnlyStore(super.store);
+  late final CloudStore store = WebPageStore(super.store);
 }

@@ -126,9 +126,9 @@ void main() {
   setUp(() => SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty());
 
   group('osłona bazy', () {
-    test('przepuszcza tylko automatyki i „pobierz reguły”', () async {
+    test('przepuszcza automatyki, Sonoffy i ich polecenia, nic więcej', () async {
       final db = MemoryCloudStore();
-      final CloudStore store = AutomationsOnlyStore(db);
+      final CloudStore store = WebPageStore(db);
       await store.write('homes/dom/automations/a', {'name': 'A'});
       expect(await store.read('homes/dom/automations/a'), {'name': 'A'});
       await store.push('commands/dom/hub', {
@@ -136,8 +136,48 @@ void main() {
         'by': 'ja',
       });
 
+      const sonoff = 'ewelink-1000demo01';
+      await store.update('homes/dom/deviceIndex/$sonoff', {'type': 'switch', 'name': 'S', 'via': 'hub'});
+      await store.write('homes/dom/rooms/r1', {'name': 'Salon', 'order': 0});
+      for (final values in const [
+        {'on2': true},
+        {'on': false},
+        {
+          'name': 'Nowa',
+          'ch1': {'name': 'Okno'},
+        },
+      ]) {
+        await store.push('commands/dom/$sonoff', {'values': values});
+      }
+      await store.push('commands/dom/hub', {
+        'values': {
+          'ewelink': {'v': 1, 'kid': 'k', 'id': 'i', 'ts': 1, 'epk': 'e', 'iv': 'i', 'ct': 'c'},
+        },
+      });
+      await store.write('homes/dom/deviceIndex/$sonoff', null);
+      await store.write('homes/dom/devices/$sonoff', null);
+
       final before = '${db.root}';
       for (final refused in [
+        () => store.write('homes/dom/rooms/r1', null),
+        () => store.write('homes/dom/devices/$sonoff', {'state': 1}),
+        () => store.write('homes/dom/devices/lampa', null),
+        () => store.write('homes/dom/deviceIndex/lampa', null),
+        () => store.write('homes/dom/deviceIndex/$sonoff', {'type': 'hub'}),
+        () => store.push('commands/dom/$sonoff', {
+          'values': {'toggle': true},
+        }),
+        () => store.push('commands/dom/$sonoff', {
+          'values': {
+            'ch1': {'autoOff': 5},
+          },
+        }),
+        // Jawne dane eWeLink nie przejdą, nawet gdyby ktoś je kiedyś dopisał.
+        () => store.push('commands/dom/hub', {
+          'values': {
+            'ewelink': {'op': 'login', 'appSecret': 'x'},
+          },
+        }),
         () => store.write('homes/dom/automations', null),
         () => store.write('homes/dom/automations/a/name', 'B'),
         () => store.write('homes/dom/scenes/a', {'name': 'A'}),
@@ -313,7 +353,13 @@ void main() {
   });
 
   group('ekrany', () {
-    Future<_Account> open(WidgetTester t, {DemoHub hub = DemoHub.ok, bool signedIn = true, String? homeId}) async {
+    Future<_Account> open(
+      WidgetTester t, {
+      DemoHub hub = DemoHub.ok,
+      bool signedIn = true,
+      String? homeId,
+      String? section = 'automations',
+    }) async {
       t.view
         ..physicalSize = const Size(1200, 900)
         ..devicePixelRatio = 1;
@@ -323,9 +369,16 @@ void main() {
         DemoHome(hub: hub, answer: _ms),
         signedIn: signedIn,
       );
-      await t.pumpWidget(AutomationsWebApp(account: account, service: _quick));
+      await t.pumpWidget(HomeWebApp(account: account, service: _quick));
       for (var i = 0; i < 10; i++) {
         await t.pump(const Duration(milliseconds: 50));
+      }
+      final card = find.byKey(Key('webSection-$section'));
+      if (card.evaluate().isNotEmpty) {
+        await t.tap(card);
+        for (var i = 0; i < 20; i++) {
+          await t.pump(const Duration(milliseconds: 50));
+        }
       }
       return account;
     }
@@ -338,7 +391,7 @@ void main() {
     }
 
     testWidgets('bez konfiguracji i bez zalogowania', (t) async {
-      await t.pumpWidget(const AutomationsWebApp(account: null));
+      await t.pumpWidget(const HomeWebApp(account: null));
       expect(find.textContaining('bez konfiguracji Firebase'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       await open(t, signedIn: false);
@@ -347,7 +400,7 @@ void main() {
 
     testWidgets('lista: tylko puzle, bez dziennika, formularza i „Uruchom teraz”', (t) async {
       await open(t);
-      expect(find.text('Automatyki · Dom'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Automatyzacje'), findsOneWidget);
       expect(find.text('Hub jest online'), findsOneWidget);
       expect(find.byKey(const Key('webOldHub')), findsNothing);
       expect(find.byTooltip('Dziennik'), findsNothing);
@@ -396,7 +449,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('webHome-rodzice')));
       await t.pumpAndSettle();
-      expect(find.textContaining('tylko właściciel domu „U rodziców”'), findsOneWidget);
+      expect(find.textContaining('domu „U rodziców” przez internet zmienia tylko jego właściciel'), findsOneWidget);
     });
 
     testWidgets('wylogowanie pyta o szkice i czyści pamięć przeglądarki', (t) async {

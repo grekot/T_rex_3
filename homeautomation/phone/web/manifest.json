@@ -1,11 +1,11 @@
 {
-    "name": "Automatyki - HomeAutomation",
-    "short_name": "Automatyki",
+    "name": "HomeAutomation",
+    "short_name": "HomeAutomation",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#FFF8F6",
     "theme_color": "#E8590C",
-    "description": "Edytor automatyk z puzli",
+    "description": "Sonoffy i automatyzacje domu",
     "prefer_related_applications": false,
     "icons": [
         {

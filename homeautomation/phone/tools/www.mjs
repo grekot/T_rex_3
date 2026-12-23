@@ -1,4 +1,4 @@
-// Strona z edytorem automatyk na tym komputerze: budowa i serwer tylko na localhost (nic nie publikuje).
+// Strona WWW na tym komputerze: budowa i serwer tylko na localhost (nic nie publikuje).
 //   node tools/www.mjs --config <firebase_options.dart>   prawdziwe konto
 //   node tools/www.mjs --demo                             wymyślony dom, bez konta i internetu huba
 //   dodatkowo: --port 8787, --no-build (serwuje ostatnią budowę), --build-only
@@ -32,6 +32,7 @@ function build() {
     const target = demo ? "tool/web_demo/main.dart" : "lib/main_web.dart";
     const r = spawnSync(`flutter build web --release -t ${target} -o "${out}"`, { cwd: APP, stdio: "inherit", shell: true });
     if (r.status !== 0) process.exitCode = r.status ?? 1;
+    else if (demo) copyFileSync(join(APP, "tool", "web_demo", "demo-ewelink.html"), join(out, "demo-ewelink.html"));
     return r.status === 0;
   } finally {
     if (swap) before ? writeFileSync(OPTIONS, before) : rmSync(OPTIONS, { force: true });
