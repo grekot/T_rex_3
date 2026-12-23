@@ -26,6 +26,7 @@ import 'package:homeautomation/services.dart';
 import 'package:homeautomation/ui/devices_tab.dart';
 
 import 'support/memory_cloud_store.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -155,7 +156,7 @@ void main() {
     expect(find.byKey(const Key('removeFromHomeDialog')), findsOneWidget);
     expect(find.byKey(const Key('removeFromHub')), findsNothing, reason: 'poza hubem');
     await tester.tap(find.byKey(const Key('removeFromHomeOk')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
 
     expect(cloud.get('homes/h1/deviceIndex/zegar-3cf5fc'), isNull);
@@ -194,7 +195,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Usunę je też z tego telefonu (token).'), findsOneWidget);
     await tester.tap(find.byKey(const Key('removeFromHomeOk')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     expect(await tester.runAsync(store.devices), isEmpty);
     expect(cloud.get('homes/h1/deviceAccounts'), {'acc-zegar': 'zegar-3cf5fc'});

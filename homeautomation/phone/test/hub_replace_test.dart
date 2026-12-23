@@ -34,6 +34,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'support/memory_cloud_store.dart';
+import 'support/until.dart';
 
 const _old = 'hub-51e96c', _new = 'hub-885188';
 const _secret = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
@@ -352,7 +353,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('hubReplaceOld-$_new')), findsNothing, reason: 'nowy hub nie jest „starym”');
     await tester.tap(find.byKey(const Key('hubReplaceOld-$_old')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     expect(find.textContaining('firmware 0.3.44 · 3 urządzenia'), findsOneWidget);
     expect(find.textContaining('W chmurze do przeniesienia na nowy hub: 4 urządzenia'), findsOneWidget);
@@ -360,7 +361,7 @@ void main() {
     expect(find.textContaining('tajne-haslo'), findsNothing);
 
     await tester.tap(find.byKey(const Key('hubReplaceRun')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     expect(restored.single['devices'], isA<Map>());
     expect(find.textContaining('Nowy hub przyjął 1 urządzenie i ustawienia'), findsOneWidget);
@@ -380,7 +381,7 @@ void main() {
     await tester.tap(find.byKey(const Key('hubReplaceForget')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('hubReplaceForgetOk')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('hubReplaceForgotten')), findsOneWidget);
     expect(cloud.get('homes/h1/deviceIndex/$_old'), isNull);

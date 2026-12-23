@@ -208,11 +208,16 @@ void main() {
 
   /// Chwila na połączenia i rysowanie; na wolnym komputerze dłużej - aż zniknie „Łączenie…” (najwyżej ok. 20 s).
   Future<void> settle() async {
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await turns(const Duration(milliseconds: 30));
     for (var i = 0; i < 1000 && (renders.isEmpty || jsonEncode(renders.last).contains('Łączenie')); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
   }
+
+  /// Czy na pierwszej kratce widżetu 1 pokazał się [text] po [before] rysowaniach. Komunikaty znikają po chwili,
+  /// na zajętym komputerze zanim test spojrzy, więc szukamy wśród wszystkich narysowanych.
+  bool drawn(int before, String text) =>
+      renders.skip(before).any((r) => ((r['1'] as List).first as Map)['subtitle'] == text);
 
   Map<String, dynamic> cell(int id, [int index = 0]) => (renders.last['$id'] as List)[index] as Map<String, dynamic>;
 
@@ -333,11 +338,9 @@ void main() {
     ]);
     await settle();
     node.errors = {'on1': 'forbidden'};
-    // Na zajętym komputerze błąd zdąży zniknąć, zanim test spojrzy, więc szukamy go wśród narysowanych.
-    final before = renders.length, shown = describeErrors(node.errors);
-    bool drawn() => renders.skip(before).any((r) => ((r['1'] as List).first as Map)['subtitle'] == shown);
+    final before = renders.length;
     await runtime.tap(1, 0);
-    await until(drawn, 'błąd na kratce');
+    await until(() => drawn(before, describeErrors(node.errors)), 'błąd na kratce');
     await until(() => cell(1)['subtitle'] == 'Włączone', 'powrót stanu');
   });
 
@@ -348,10 +351,10 @@ void main() {
     ]);
     await settle();
     expect(cell(1)['title'], 'Noc');
+    final before = renders.length;
     await runtime.tap(1, 0);
     expect(hubConn.sent.last, {'runScene': 'noc'});
-    await settle();
-    expect(cell(1)['subtitle'], 'Uruchomiona');
+    await until(() => drawn(before, 'Uruchomiona'), 'wynik na kratce');
   });
 
   test('zgaszony ekran zamyka połączenia, dotknięcie i zapalenie otwierają je znowu', () async {
@@ -400,7 +403,7 @@ void main() {
         home: HomeWidgetConfigScreen(hub: hub, multi: true, onSave: (items) async => saved = items),
       ),
     );
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('widget-item-parter-on1')));
     await tester.tap(find.byKey(const Key('widget-item-parter-on1')));
@@ -561,7 +564,7 @@ void main() {
         home: HomeWidgetConfigScreen(hub: hub, multi: true, dashboards: [dash], onSave: (items) async => saved = items),
       ),
     );
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     const sensorKey = 'ble-b8f862d84911-';
     await tester.ensureVisible(find.byKey(const Key('widget-item-$sensorKey')));
@@ -570,7 +573,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('widget-look-$sensorKey')));
     await tester.pumpAndSettle();
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('look-preview')), findsOneWidget);
     await tester.enterText(find.byKey(const Key('look-label')), 'Salon');
@@ -687,7 +690,7 @@ void main() {
         home: HomeWidgetConfigScreen(hub: hub, multi: false, onSave: (items) async => saved = items),
       ),
     );
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pumpAndSettle();
     const key = 'termostat-ab12cd-chart:temp';
     await tester.scrollUntilVisible(find.byKey(const Key('widget-item-$key')), 200);

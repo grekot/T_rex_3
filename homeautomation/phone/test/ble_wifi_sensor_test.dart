@@ -22,6 +22,7 @@ import 'package:homeautomation/services.dart';
 import 'package:homeautomation/ui/ble_wifi_sensor_screen.dart';
 
 import 'support/fake_prov_device.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -146,7 +147,7 @@ Future<void> _pump(WidgetTester tester, HubApi api, ProvisioningBackend ble) asy
 /// cały czas, więc bez `pumpAndSettle`.
 Future<void> _waitFor(WidgetTester tester, Finder f) async {
   for (var i = 0; i < 200 && f.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.runAsync(turns);
     await tester.pump(const Duration(milliseconds: 50));
   }
   expect(f, findsWidgets);

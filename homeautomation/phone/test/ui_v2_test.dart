@@ -44,6 +44,7 @@ import 'package:homeautomation/ui/generic_device_screen.dart';
 
 import 'models_test.dart' show configJson, stateJson;
 import 'support/fake_prov_device.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -191,7 +192,7 @@ Widget _app({
 
 Future<void> _pumpUntil(WidgetTester tester, Finder f, {int seconds = 30}) async {
   for (var i = 0; i < seconds * 4 && f.evaluate().isEmpty; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.runAsync(turns);
     await tester.pump(const Duration(milliseconds: 250));
   }
   expect(f, findsWidgets);
