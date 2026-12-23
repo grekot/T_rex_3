@@ -36,18 +36,23 @@ class _NoDiscovery extends ThermostatDiscovery {
 
 const _ms = Duration(milliseconds: 1);
 
-WebAutomations _quick(DeviceController<Object?, Object?> hub, CloudAccess cloud) => WebAutomations(
+/// Hub ma dużo czasu na odpowiedź; [settle] skracają testy, w których ona nie przychodzi.
+WebAutomations _quick(
+  DeviceController<Object?, Object?> hub,
+  CloudAccess cloud, [
+  Duration settle = const Duration(seconds: 20),
+]) => WebAutomations(
   hub: hub,
   store: cloud.store,
   homeId: 'dom',
-  storeTimeout: const Duration(seconds: 1),
+  storeTimeout: const Duration(seconds: 20),
   gather: _ms * 5,
-  settleTime: _ms * 60,
+  settleTime: settle,
   step: _ms,
 );
 
 /// Wymyślony dom i połączony hub, bez ekranu.
-Future<(DemoHome, WebAutomations)> _open(DemoHub kind) async {
+Future<(DemoHome, WebAutomations)> _open(DemoHub kind, {Duration settle = const Duration(seconds: 20)}) async {
   final home = DemoHome(hub: kind, answer: _ms);
   final cloud = DemoAccess(home)..homeId = 'dom';
   final store = MemoryDeviceStore();
@@ -57,7 +62,7 @@ Future<(DemoHome, WebAutomations)> _open(DemoHub kind) async {
     codec: rawCodec,
   );
   await hub.connect();
-  final service = _quick(hub, cloud);
+  final service = _quick(hub, cloud, settle);
   addTearDown(() {
     service.dispose();
     hub.dispose();
@@ -164,7 +169,7 @@ void main() {
     });
 
     test('zmiana istniejącej: strona nie twierdzi, że hub ją przyjął', () async {
-      final (_, s) = await _open(DemoHub.ok);
+      final (_, s) = await _open(DemoHub.ok, settle: _ms * 60);
       final a = (await s.load()).items.first;
       await s.save(a.copyWith(name: 'Inaczej'));
       expect(await _after(s), SyncKind.unconfirmed);
@@ -172,7 +177,7 @@ void main() {
     });
 
     test('hub pominął regułę', () async {
-      final (_, s) = await _open(DemoHub.picky);
+      final (_, s) = await _open(DemoHub.picky, settle: _ms * 60);
       await s.load();
       await s.save(_rule('zla', 'Zła reguła'));
       expect(await _after(s), SyncKind.rejected);
@@ -181,7 +186,7 @@ void main() {
     });
 
     test('hub wpisał do dziennika, że reguły nie odczytał', () async {
-      final (home, s) = await _open(DemoHub.ok);
+      final (home, s) = await _open(DemoHub.ok, settle: _ms * 60);
       final a = (await s.load()).items.first;
       home.store.set('homes/dom/automationLog/1', {
         'ts': DateTime.now().millisecondsSinceEpoch,
@@ -218,7 +223,7 @@ void main() {
     });
 
     test('nowsza wersja z huba wraca do bazy', () async {
-      final (home, s) = await _open(DemoHub.ok);
+      final (home, s) = await _open(DemoHub.ok, settle: _ms * 60);
       final a = (await s.load()).items.first;
       await s.save(a.copyWith(name: 'Moja'));
       home.store.set('homes/dom/automations/${a.id}', a.copyWith(name: 'Z huba').toJson(updatedAt: 9999999999999));
@@ -256,7 +261,7 @@ void main() {
     });
 
     test('spóźniona odpowiedź: najpierw „jeszcze nie potwierdził”, potem wynik', () async {
-      final (home, s) = await _open(DemoHub.late);
+      final (home, s) = await _open(DemoHub.late, settle: _ms * 60);
       final a = (await s.load()).items.first;
       await s.save(a.copyWith(name: 'Inaczej'));
       expect(await _after(s), SyncKind.unconfirmed);

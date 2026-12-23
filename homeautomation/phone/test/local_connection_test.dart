@@ -20,6 +20,7 @@ import 'package:homeautomation/models/thermostat_state.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../tool/fake/fake_thermostat_server.dart';
+import 'support/until.dart';
 
 class ListDiscovery extends ThermostatDiscovery {
   ListDiscovery([this.items = const []]);
@@ -207,7 +208,7 @@ void main() {
       final r = await conn.set(const SetValues(target: 22.5));
       expect(r.ok, isTrue);
       expect(r.errors, isEmpty);
-      expect(await next.timeout(const Duration(seconds: 2)), (ThermostatMode.manual, 22.5));
+      expect(await next.timeout(patient), (ThermostatMode.manual, 22.5));
       expect(fake.manualTarget, 22.5);
     });
 
@@ -222,7 +223,7 @@ void main() {
       );
       expect(r.ok, isFalse);
       expect(r.errors, {'schedule.weekday': 'format', 'target': 'range'});
-      expect((await config.timeout(const Duration(seconds: 2))).name, 'Kuchnia');
+      expect((await config.timeout(patient)).name, 'Kuchnia');
       expect(fake.config.schedule.weekday, '06:00-08:00,15:00-22:00');
     });
 
@@ -230,13 +231,13 @@ void main() {
       final before = conn.state!.target;
       final next = conn.states.firstWhere((s) => s.target == before + 0.5);
       fake.knob(0.5);
-      expect((await next.timeout(const Duration(seconds: 2))).override, isTrue);
+      expect((await next.timeout(patient)).override, isTrue);
     });
 
     test('awaria czujnika: temp null i flaga', () async {
       final next = conn.states.firstWhere((s) => s.sensorFault);
       fake.toggleFault();
-      final s = await next.timeout(const Duration(seconds: 2));
+      final s = await next.timeout(patient);
       expect(s.temp, isNull);
       expect(s.heating, isFalse);
     });
@@ -335,13 +336,13 @@ void main() {
     final status = await conn.cloudStatus();
     expect((status.status, status.deviceUid, status.connected), ('linked', fake.deviceUid, true));
     expect(fake.cloudHomeId, 'h1');
-    await linked.timeout(const Duration(seconds: 2));
+    await linked.timeout(patient);
 
     final unlinked = conn.states.firstWhere((s) => !s.cloud);
     await conn.unlinkCloud();
     expect(fake.cloudHomeId, isNull);
     expect((await conn.cloudStatus()).status, 'none');
-    await unlinked.timeout(const Duration(seconds: 2));
+    await unlinked.timeout(patient);
     await conn.close();
   });
 
@@ -375,7 +376,7 @@ void main() {
     test('wgranie obrazu: postęp, 200 restartIn, po restarcie nowa wersja fw', () async {
       fake
         ..otaDelay = Duration.zero
-        ..otaRestart = const Duration(milliseconds: 200);
+        ..otaRestart = const Duration(seconds: 2);
       final api = LocalApi(endpoint, token: fake.token);
       final before = (await api.info()).fw;
       var lastSent = 0;
@@ -383,7 +384,7 @@ void main() {
       expect(restartIn, 2);
       expect(lastSent, 200 * 1024);
       expect((await api.otaStatus()).state, 'done');
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await until(() => fake.fw != before, 'restart z nową wersją');
       expect((await api.info()).fw, isNot(before));
       expect((await api.otaStatus()).state, 'idle');
       api.close();

@@ -19,6 +19,7 @@ import 'package:homeautomation/models/device_type.dart';
 import 'package:homeautomation/models/json_utils.dart';
 
 import '../tool/fake/fake_thermostat_server.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -57,9 +58,7 @@ void main() {
         codec: rawCodec,
       );
       await c.connect();
-      for (var i = 0; i < 50 && c.device.type != DeviceType.btnode; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await until(() => c.device.type == DeviceType.btnode, 'typ z /api/info');
       expect((c.phase, c.error, c.kind), (ConnectPhase.connected, null, ConnectionKind.local));
       expect(c.device.type, DeviceType.btnode);
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -99,9 +98,7 @@ void main() {
     );
     addTearDown(hub.dispose);
     await hub.load();
-    for (var i = 0; i < 100 && hub.device('ble-a4c138123456') == null; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await until(() => hub.device('ble-a4c138123456') != null, 'urządzenia huba');
     final d = hub.device('ble-a4c138123456');
     expect((d?.via, d?.type, d?.name), (hubFake.id, DeviceType.sensor, 'Czujnik BT'));
   });

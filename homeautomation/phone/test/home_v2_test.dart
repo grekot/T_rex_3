@@ -17,6 +17,7 @@ import 'package:homeautomation/models/room.dart';
 
 import '../tool/fake/fake_thermostat_server.dart';
 import 'support/memory_cloud_store.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -98,7 +99,7 @@ void main() {
       ).connectWith(PairedDevice(id: fake.id, name: 'x', type: DeviceType.dimmer, lastEndpoint: endpoint), lightCodec);
       final next = conn.states.firstWhere((s) => s.on);
       fake.press();
-      expect((await next.timeout(const Duration(seconds: 2))).level, 80);
+      expect((await next.timeout(patient)).level, 80);
       await conn.close();
     });
 
@@ -110,7 +111,7 @@ void main() {
       final dropped = conn.statuses.firstWhere((s) => s == LinkStatus.reconnecting);
       await LocalApi(endpoint, token: fake.token).wifiReset();
       expect(fake.wifiResets, 1);
-      await dropped.timeout(const Duration(seconds: 3));
+      await dropped.timeout(patient);
       await conn.close();
     });
   });

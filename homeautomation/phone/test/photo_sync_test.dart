@@ -17,6 +17,7 @@ import 'package:homeautomation/ui/clock_photos.dart';
 
 import '../tool/fake/fake_photo_bridge.dart';
 import '../tool/fake/fake_thermostat_server.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -447,9 +448,7 @@ void main() {
       await ui.run();
       expect(clock.photos.keys, ['a']);
       expect(ui.status!.count, 1);
-      for (var i = 0; i < 50 && c.stateJson?['photos'] != 1; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await until(() => c.stateJson?['photos'] == 1, 'stan zegara');
       expect(ui.text, startsWith('1 zdjęcie na zegarze · ostatnio '));
 
       // Zaraz potem z minInterval - pominięty (bez żądań do zegara).

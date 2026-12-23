@@ -168,11 +168,13 @@ void main() {
 
   group('ostatni zapis', () {
     const path = 'homes/dom/devices/hub';
-    (MemoryCloudStore, RuleAcks) open({Duration settle = const Duration(milliseconds: 40)}) {
+    // Zegar stoi; czas mija tylko tam, gdzie test go przesunie.
+    var now = DateTime(2026);
+    (MemoryCloudStore, RuleAcks) open() {
       final db = MemoryCloudStore();
       db.set('$path/info/fw', '1');
       db.set('$path/rules', {'fw': '1'});
-      final acks = RuleAcks(store: db, homeId: 'dom', hubId: 'hub', settleTime: settle)..addListener(() {});
+      final acks = RuleAcks(store: db, homeId: 'dom', hubId: 'hub', clock: () => now)..addListener(() {});
       addTearDown(acks.dispose);
       return (db, acks);
     }
@@ -184,10 +186,26 @@ void main() {
       acks.track('a', (name: 'A', at: 5, deleted: false));
       expect(acks.note()!.kind, SyncKind.waiting);
       expect(acks.note(live: false)!.kind, SyncKind.offline);
-      await until(() => acks.note()!.kind == SyncKind.unconfirmed, 'koniec czekania');
+      now = now.add(acks.settleTime);
+      expect(acks.note()!.kind, SyncKind.unconfirmed);
       expect(acks.note()!.text, contains('jeszcze nie potwierdził'));
       db.set('$path/rules/automations', {'a': 5});
       await until(() => acks.note()!.kind == SyncKind.confirmed, 'odpowiedź');
+    });
+
+    testWidgets('po czasie ekran sam się odświeża', (t) async {
+      final db = MemoryCloudStore();
+      final acks = RuleAcks(store: db, homeId: 'dom', hubId: 'hub', clock: t.binding.clock.now);
+      var seen = 0;
+      acks
+        ..addListener(() => seen++)
+        ..track('a', (name: 'A', at: 5, deleted: false));
+      await t.pump(acks.settleTime - const Duration(seconds: 1));
+      final before = seen;
+      await t.pump(const Duration(seconds: 1));
+      expect(seen, before + 1);
+      acks.dispose();
+      await t.runAsync(() => Future<void>.delayed(Duration.zero));
     });
 
     test('kilka stosów naraz: zły wygrywa, a nazwa mówi, który', () async {
@@ -205,7 +223,7 @@ void main() {
       // Stosy zapisują się po kolei, więc świeży powód nie znika przy następnym; dawny już tak.
       acks.track('c', (name: 'C', at: 7, deleted: false));
       expect(acks.note()!.text, contains('„B”'));
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      now = now.add(acks.settleTime);
       acks.track('d', (name: 'D', at: 8, deleted: false));
       expect(acks.note()!.kind, SyncKind.waiting);
     });

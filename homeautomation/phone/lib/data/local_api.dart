@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../models/describe.dart';
@@ -137,6 +138,10 @@ class LocalApi {
     }
   }
 
+  /// Ile razy dłużej czekać na odpowiedź. Tylko dla testów: na zajętym komputerze atrapy odpowiadają później.
+  @visibleForTesting
+  static int patience = 1;
+
   final LocalEndpoint endpoint;
   final String? token;
   final Duration timeout;
@@ -244,8 +249,8 @@ class LocalApi {
     final http.Response res;
     try {
       res = await http.Response.fromStream(
-        await _client.send(req).timeout(timeout ?? this.timeout),
-      ).timeout(timeout ?? this.timeout);
+        await _client.send(req).timeout((timeout ?? this.timeout) * patience),
+      ).timeout((timeout ?? this.timeout) * patience);
     } on TimeoutException {
       throw UnreachableException('Urządzenie ${endpoint.display} nie odpowiada.');
     } on http.ClientException catch (e) {
@@ -453,8 +458,8 @@ class LocalApi {
     final http.Response res;
     try {
       res = await http.Response.fromStream(
-        await _client.send(req).timeout(timeout ?? this.timeout),
-      ).timeout(timeout ?? this.timeout);
+        await _client.send(req).timeout((timeout ?? this.timeout) * patience),
+      ).timeout((timeout ?? this.timeout) * patience);
     } on TimeoutException {
       throw UnreachableException('Urządzenie ${endpoint.display} nie odpowiada.');
     } on http.ClientException catch (e) {

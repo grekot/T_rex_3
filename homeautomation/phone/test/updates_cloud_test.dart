@@ -23,6 +23,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'support/memory_cloud_store.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -110,9 +111,7 @@ void main() {
       home: const Home(id: 'h1', name: 'Dom', ownerUid: 'u1'),
     );
     await hub.load();
-    for (var i = 0; i < 50 && hub.controller('hub1')?.state == null; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await until(() => hub.controller('hub1')?.state != null, 'stan huba');
     final manifest = {
       'v': 1,
       'fw': {

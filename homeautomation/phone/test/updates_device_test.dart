@@ -49,7 +49,7 @@ void main() {
 
   setUp(() async {
     thermo = FakeThermostat(simulate: false)
-      ..otaDelay = const Duration(milliseconds: 10)
+      ..otaDelay = const Duration(milliseconds: 100)
       ..otaRestart = const Duration(milliseconds: 100);
     light = FakeLight(id: 'swiatlo-1', name: 'Lampa');
     hubFake = FakeHub();
@@ -114,6 +114,14 @@ void main() {
     expect(status('termostat-ab12cd'), UpdateStatus.available);
     expect(status('swiatlo-1'), UpdateStatus.needsIntermediate, reason: 'atrapa ma 2.1.0, minVersion 3.0.0');
     expect(status('hub-51e96c'), UpdateStatus.upToDate);
+  });
+
+  test('szybki restart: „gotowe” mignęło między pytaniami', () async {
+    final m = await updates.manifest();
+    final t = (await updates.targets()).firstWhere((t) => t.id == 'termostat-ab12cd');
+    thermo.otaRestart = Duration.zero;
+    final last = await updates.update(t, m.releases['thermostat-n16r8']!).last;
+    expect(last.phase, UpdatePhase.done, reason: last.label);
   });
 
   test('aktualizacja termostatu: Set firmwareUrl + sha256, postęp, restart z nową wersją; zła suma', () async {

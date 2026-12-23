@@ -44,7 +44,8 @@ class RuleAcks extends ChangeNotifier {
     required this.hubId,
     this.scenes = false,
     this.settleTime = const Duration(seconds: 25),
-  });
+    DateTime Function()? clock,
+  }) : clock = clock ?? DateTime.now;
 
   final CloudStore store;
   final String homeId;
@@ -55,6 +56,7 @@ class RuleAcks extends ChangeNotifier {
 
   /// Po tym czasie mówimy, że hub jeszcze nie potwierdził. Nasłuch zostaje: odpowiedź może przyjść później.
   final Duration settleTime;
+  final DateTime Function() clock;
 
   /// Ostatnie zapisy, o których mówi [note]: id → co zapisano.
   final _saved = <String, ({SavedDoc doc, DateTime when})>{};
@@ -99,7 +101,7 @@ class RuleAcks extends ChangeNotifier {
   /// świeże zostają, bo stosy jednej automatyki zapisują się po kolei.
   void track(String id, SavedDoc doc) {
     if (_disposed) return;
-    final now = _savedAt = DateTime.now();
+    final now = _savedAt = clock();
     _saved
       ..removeWhere((id, s) => now.difference(s.when) >= settleTime && _of(id, s.doc).ack != RuleAck.waiting)
       ..[id] = (doc: doc, when: now);
@@ -115,7 +117,7 @@ class RuleAcks extends ChangeNotifier {
     return s.ack == RuleAck.unsupported || (s.ack == RuleAck.runs && !s.hasRemarks) ? null : s;
   }
 
-  Duration get _left => _savedAt == null ? Duration.zero : settleTime - DateTime.now().difference(_savedAt!);
+  Duration get _left => _savedAt == null ? Duration.zero : settleTime - clock().difference(_savedAt!);
 
   void _wait() {
     _late?.cancel();

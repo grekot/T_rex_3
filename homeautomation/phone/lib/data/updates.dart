@@ -203,7 +203,8 @@ class DeviceHubUpdates implements UpdateBackend {
   }
 
   Stream<UpdateProgress> _local(LocalApi api, FirmwareRelease r, DateTime deadline) async* {
-    // Pobieranie: GET /api/ota aż do done / error.
+    // Pobieranie: GET /api/ota aż do done / error. „idle” po pobieraniu = już po restarcie.
+    var running = false;
     while (true) {
       if (DateTime.now().isAfter(deadline)) {
         yield const UpdateProgress(UpdatePhase.failed, message: 'Pobieranie trwa za długo - sprawdź urządzenie.');
@@ -220,7 +221,8 @@ class DeviceHubUpdates implements UpdateBackend {
         yield UpdateProgress(UpdatePhase.failed, message: describeOtaError(s.error));
         return;
       }
-      if (s.state == 'done') break;
+      if (s.state == 'done' || (running && s.state == 'idle')) break;
+      running |= s.state == 'running';
       yield UpdateProgress(UpdatePhase.downloading, percent: s.progress);
     }
     // Restart: /api/info z nową wersją.
