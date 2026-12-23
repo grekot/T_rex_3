@@ -269,6 +269,10 @@ class _PairingScreenState extends State<PairingScreen> {
           _popCode
               ? 'Urządzenie „${_info!.name}” (${_info!.id}) nie ma ekranu - wpisz 8 znaków kodu z jego naklejki '
                     '(ten sam co przy dodawaniu).'
+              : _info!.type == DeviceType.hub
+              ? 'Hub „${_info!.name}” (${_info!.id}) nie ma ekranu. Kod jest w jego dzienniku: na telefonie, który '
+                    'jest już połączony z hubem, otwórz hub → Diagnostyka → Dziennik i na samym dole znajdź '
+                    '„KOD PAROWANIA” i 6 cyfr.'
               : 'Na ekranie urządzenia „${_info!.name}” (${_info!.id}) widać napis PAROWANIE i 6 cyfr.',
           style: t.bodyMedium,
           textAlign: TextAlign.center,

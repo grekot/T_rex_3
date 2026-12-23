@@ -36,6 +36,7 @@ import 'package:homeautomation/ui/thermostat_screen.dart';
 import 'package:homeautomation/ui/dashboard_tiles.dart' show packGrid4;
 import 'package:homeautomation/ui/app_icons.dart';
 import 'package:homeautomation/ui/device_tiles.dart';
+import 'package:homeautomation/ui/devices_tab.dart' show deviceListWidth;
 import 'package:homeautomation/controllers/device_hub.dart';
 import 'package:homeautomation/ui/generic_device_screen.dart' show GenericDeviceScreen;
 import 'package:homeautomation/controllers/light_controller.dart';
@@ -513,12 +514,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('devicesSplit')), findsOneWidget);
     expect(find.text('Wybierz urządzenie z listy.'), findsOneWidget);
+    // Przycisk listy nie wchodzi na panel szczegółów (zasłaniał tam „Szukaj w sieci” huba).
+    expect(tester.getRect(find.byKey(const Key('addDevice'))).right, lessThanOrEqualTo(deviceListWidth));
 
     await tester.tap(find.byKey(const Key('tile-termostat-ab12cd')));
     await tester.pumpAndSettle();
     expect(find.text('Wybierz urządzenie z listy.'), findsNothing);
     expect(find.byKey(const Key('tile-swiatlo-1')), findsOneWidget, reason: 'lista zostaje obok szczegółów');
     expect(find.byType(ThermostatScreen), findsOneWidget);
+
+    // Sparowanie urządzenia otwartego w panelu: panel przechodzi na nowe połączenie, nie zostaje przy starym.
+    final before = tester.widget<ThermostatScreen>(find.byType(ThermostatScreen)).controller;
+    await tester.tap(find.byKey(const Key('addDevice')));
+    await tester.pumpAndSettle();
+    Navigator.of(
+      tester.element(find.byType(AddDeviceScreen)),
+    ).pop(const PairedDevice(id: 'termostat-ab12cd', name: 'Salon'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ThermostatScreen>(find.byType(ThermostatScreen)).controller, isNot(same(before)));
 
     // Inne urządzenie zastępuje szczegóły (bez stosu ekranów w panelu).
     await tester.tap(
