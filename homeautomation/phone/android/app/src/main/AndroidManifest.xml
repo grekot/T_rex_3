@@ -91,6 +91,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Live device state on home screen widgets"/>
         </service>
+        <!-- Logowanie do eWeLink w przeglądarce: aplikacja nie może zasnąć przed odebraniem kodu (ważny 30 s). -->
+        <service
+            android:name=".EwelinkLoginService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Waiting for the browser sign-in redirect"/>
+        </service>
         <!-- Kafelki szybkich ustawień „Dom 1-4” (QuickTiles.kt): pozycję ustawia aplikacja, stan - usługa widżetów. -->
         <service
             android:name=".QsTile1"
