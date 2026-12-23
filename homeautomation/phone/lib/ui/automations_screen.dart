@@ -65,6 +65,10 @@ String _stateText(DeviceHub hub, Json j) {
   final forS = j['for'] is num ? ' przez ${j['for']} s' : '';
   final v = j[op];
   // Kanał (`on` / `onN`): „wł.” / „wył.” zamiast „tak” / „nie”.
+  if (v is Map) {
+    return '${_deviceName(hub, j['device'])}: ${_pointName(hub, j['device'], j['point'] as String?)} ${_ops[op]} '
+        '${_deviceName(hub, v['device'])}: ${_pointName(hub, v['device'], v['point'] as String?)}$forS';
+  }
   final value = v is bool && RegExp(r'^on\d*$').hasMatch('${j['point']}') ? (v ? 'wł.' : 'wył.') : _value(v);
   return '${_deviceName(hub, j['device'])}: ${_pointName(hub, j['device'], j['point'] as String?)} '
       '${_ops[op]} $value$forS';
@@ -122,12 +126,21 @@ String describeTrigger(DeviceHub hub, Json j) {
 
 /// Opis warunku po polsku.
 String describeCondition(DeviceHub hub, Json j) {
+  for (final (key, word) in const [('any', 'lub'), ('all', 'i')]) {
+    if (j[key] is List) return '(${_describeConditions(hub, j[key] as List, word)})';
+  }
+  if (j['not'] is Map) return 'nie: ${describeCondition(hub, (j['not'] as Map).cast<String, dynamic>())}';
   if (j['time'] is String) return 'pora ${j['time']}${_days(j['days'])}';
   if (j['sun'] is String) return j['sun'] == 'night' ? 'po zmroku' : 'za dnia';
   if (j['device'] != null) return _stateText(hub, j);
   if (j['days'] is List) return 'dni${_days(j['days'])}';
   return '$j';
 }
+
+String _describeConditions(DeviceHub hub, List<Object?> list, [String word = 'i']) => [
+  for (final c in list)
+    if (c is Map) describeCondition(hub, c.cast<String, dynamic>()),
+].join(' $word ');
 
 /// „1 akcja”, „3 akcje”, „5 akcji”.
 String _actionsCount(Object? list) {
@@ -139,11 +152,15 @@ String _actionsCount(Object? list) {
 
 /// Opis akcji po polsku.
 String describeAction(DeviceHub hub, Json j) {
+  if (j['skip'] is Map) return 'pominięte: ${describeAction(hub, (j['skip'] as Map).cast<String, dynamic>())}';
+  if (j['wait'] is List) {
+    final held = j['for'] is num && j['for'] != 0 ? ' przez ${j['for']} s' : '';
+    return 'czekaj, aż ${_describeConditions(hub, j['wait'] as List)}$held, najdłużej ${j['timeout']} s';
+  }
+  if (j['repeat'] is num) return 'powtórz ${j['repeat']} razy → ${_actionsCount(j['do'])}';
+  if (j['stop'] == true && !j.containsKey('timer')) return 'zakończ regułę';
   if (j['if'] is List) {
-    final conds = [
-      for (final c in j['if'] as List)
-        if (c is Map) describeCondition(hub, c.cast<String, dynamic>()),
-    ].join(' i ');
+    final conds = _describeConditions(hub, j['if'] as List);
     final otherwise = j['else'] is List && (j['else'] as List).isNotEmpty
         ? ', inaczej → ${_actionsCount(j['else'])}'
         : '';

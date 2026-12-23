@@ -692,8 +692,9 @@ Set<String> clockBubbleIds(Iterable<Map> actions, String clockId) => {
   for (final a in actions) ...[
     if (a['device'] == clockId && a['set'] is Map && (a['set'] as Map)['bubble'] is Map)
       '${((a['set'] as Map)['bubble'] as Map)['id'] ?? 'msg'}',
-    for (final key in ['then', 'else'])
+    for (final key in ['then', 'else', 'do'])
       if (a[key] is List) ...clockBubbleIds((a[key] as List).whereType<Map>(), clockId),
+    if (a['skip'] is Map) ...clockBubbleIds([a['skip'] as Map], clockId),
   ],
 };
 

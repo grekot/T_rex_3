@@ -175,6 +175,20 @@ class MemRules extends HubAutomations {
 
   @override
   Future<void> run(String id) async => ran.add(id);
+
+  /// Próba: treść wysłana do huba i jego odpowiedź; null = hub nie odpowiada.
+  final tested = <Json>[];
+  RuleTest? answer;
+
+  /// Odpowiedź przychodzi dopiero po zakończeniu tego.
+  Future<void>? delay;
+
+  @override
+  Future<RuleTest> test(Json rule) async {
+    tested.add(rule);
+    await delay;
+    return answer ?? (throw const ThermostatException('Hub nie odpowiada.'));
+  }
 }
 
 class _NoDiscovery extends ThermostatDiscovery {

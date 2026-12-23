@@ -86,12 +86,14 @@ class BlockPalette {
 }
 
 BlockColor stepColor(StepBlock s) => switch (s) {
-  IfStep() => BlockColor.logic,
+  IfStep() || RepeatStep() => BlockColor.logic,
+  WaitStep() => BlockColor.time,
   LeafStep() => switch (s.kind) {
     StepKind.set || StepKind.bubble => BlockColor.device,
     StepKind.delay || StepKind.timerStart || StepKind.timerReset || StepKind.timerStop => BlockColor.time,
     StepKind.scene => BlockColor.scene,
     StepKind.notify || StepKind.log => BlockColor.note,
+    StepKind.stop => BlockColor.logic,
     StepKind.unknown => BlockColor.unknown,
   },
 };
@@ -121,8 +123,8 @@ void _socket(Path p, double x, double y) => p
   ..relativeLineTo(5, -8);
 
 /// Obrys bloku w punkcie (0, 0). [rows]: `[wysokość]` albo na przemian nagłówek, wnętrze, belka, wnętrze, stopka.
-/// [hat] - początek reguły (okrągła góra bez gniazda).
-Path blockPath(double w, List<double> rows, {bool hat = false}) {
+/// [hat] - początek reguły (okrągła góra bez gniazda), [end] - koniec (bez ząbka na dole).
+Path blockPath(double w, List<double> rows, {bool hat = false, bool end = false}) {
   const r = 8.0;
   final top = hat ? 22.0 : r;
   final p = Path()
@@ -139,7 +141,7 @@ Path blockPath(double w, List<double> rows, {bool hat = false}) {
       ..lineTo(w, y - r)
       ..relativeQuadraticBezierTo(0, r, -r, r);
     if (i == rows.length - 1) {
-      _tab(p, _knobX, y);
+      if (!end) _tab(p, _knobX, y);
       p
         ..lineTo(r, y)
         ..relativeQuadraticBezierTo(-r, 0, -r, -r)
@@ -381,7 +383,7 @@ class BlockLayouter {
           final f = _field(t, max);
           put(f.w, (x, top, lineH, s) => f.place(x, top + (lineH - f.h) / 2, s), h: f.h > 26 ? f.h : null);
         case SlotToken():
-          final f = _slot(t.ref, max, depth);
+          final f = _slot(t.ref, max, depth, t.number);
           put(f.w, (x, top, lineH, s) => f.place(x, top + (lineH - f.h) / 2, s), h: f.h);
         case HintToken() || UnknownToken():
           final hint = t is HintToken;
@@ -450,11 +452,12 @@ class BlockLayouter {
   }
 
   /// Gniazdo: włożony blok albo puste miejsce w kształcie tego, co tu pasuje.
-  Lay _slot(SlotRef ref, double max, int depth) {
+  Lay _slot(SlotRef ref, double max, int depth, FieldToken? number) {
     final v = doc.slotValue(ref) ?? _ghostDoc?.slotValue(ref), value = RuleDoc.isValueSlot(ref);
     final Lay inner = switch (v) {
       final CondBlock c => cond(c, max, depth: depth),
       final ValueBlock o => _value(o, max),
+      _ when number != null => _field(number, max),
       _ => _Box(value ? 50 : 64, 32, (x, y, s) {
         final hot = s.marks.hotSlot == ref, sel = s.marks.selectedSlot == ref;
         s._path(
@@ -468,7 +471,7 @@ class BlockLayouter {
     return _Box(inner.w, inner.h, (x, y, s) {
       inner.place(x, y, s);
       s.slots.add((ref: ref, rect: Rect.fromLTWH(x, y, inner.w, inner.h)));
-      if (v != null && s.marks.hotSlot == ref) {
+      if ((v != null || number != null) && s.marks.hotSlot == ref) {
         s._path(
           (value ? ovalPath(inner.w, inner.h) : hexPath(inner.w, inner.h)).shift(Offset(x, y)),
           stroke: s.colors.selection,
@@ -501,7 +504,7 @@ class BlockLayouter {
       text.cond(c),
       math.max(max, op ? 190 : 140) - pad * 2,
       ink: unknown ? Colors.white : BlockPalette.darkInk,
-      depth: c is AndCond ? depth + 1 : depth,
+      depth: c is JoinCond || c is NotCond ? depth + 1 : depth,
     );
     final w = f.w + pad * 2, h = f.h + 3;
     return _shape(
@@ -527,28 +530,25 @@ class BlockLayouter {
     final color = stepColor(b), icon = _icon(BlockPalette.icons[color]!);
     final f = _flow(text.step(b), max - _side, ink: Colors.white);
     final head = math.max(_head, f.h + 13);
-    final inner = b is IfStep
-        ? [
-            _list(b.then, (owner: b.id, key: 'then'), max - _bar),
-            if (b.otherwise != null) _list(b.otherwise!, (owner: b.id, key: 'else'), max - _bar),
-          ]
-        : const <Lay>[];
+    final inner = [for (final l in b.lists) _list(l.steps, (owner: b.id, key: l.key), max - _bar)];
     final rows = [
       head,
       for (final (i, l) in inner.indexed) ...[l.h, i < inner.length - 1 ? _mid : _foot],
     ];
-    final own = math.max(f.w + _side, b is IfStep ? 190.0 : 128.0);
+    final own = math.max(f.w + _side, inner.isNotEmpty ? 190.0 : 128.0);
     final w = inner.fold(own, (m, l) => math.max(m, l.w + _bar)), h = rows.fold(0.0, (a, x) => a + x);
-    final path = blockPath(own, rows);
+    final path = blockPath(own, rows, end: b is LeafStep && b.kind == StepKind.stop);
     return _Box(w, h, (x, y, s) {
       final before = s._alpha;
-      if (preview) s._alpha = 0.4;
+      // Pominięty: blady i z przerywanym brzegiem, razem ze środkiem.
+      if (preview || b.skipped) s._alpha = 0.42;
       final at = path.shift(Offset(x, y)), mark = preview ? null : s._outline(b.id);
       s._path(
         at,
         fill: BlockPalette.fill(color),
         stroke: mark ?? BlockPalette.stroke(color),
-        width: mark == null ? 1.2 : 3,
+        width: mark == null ? (b.skipped ? 1.6 : 1.2) : 3,
+        dashed: b.skipped,
       );
       if (!preview) s.bodies.add((id: b.id, path: at, rect: Rect.fromLTWH(x, y, own, h)));
       s._text(icon, x + 12, y + 35);

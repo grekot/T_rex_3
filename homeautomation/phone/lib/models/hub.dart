@@ -382,6 +382,31 @@ class Automation {
   };
 }
 
+/// Wynik jednego warunku z próby w hubie: [path] np. `then[0].if[1].any[0]`, null = brak danych; [now] - przy warunku
+/// z `for`: wynik bez patrzenia, jak długo trwa.
+typedef RuleTestCondition = ({String path, bool? result, bool? now});
+
+/// Odpowiedź `POST /api/automations/test`: hub sprawdza regułę i warunki, niczym nie steruje.
+class RuleTest {
+  const RuleTest({this.problems = const [], this.conditions = const []});
+
+  /// Dlaczego hub nie przyjąłby reguły.
+  final List<String> problems;
+  final List<RuleTestCondition> conditions;
+
+  factory RuleTest.fromJson(Json j) {
+    bool? flag(Object? v) => v is bool ? v : null;
+    return RuleTest(
+      problems: [for (final p in (j['problems'] is List ? j['problems'] as List : const [])) '$p'],
+      conditions: [
+        for (final c in (j['conditions'] is List ? j['conditions'] as List : const []))
+          if (c is Map && c['path'] is String)
+            (path: c['path'] as String, result: flag(c['result']), now: flag(c['now'])),
+      ],
+    );
+  }
+}
+
 /// Lista `blocks` z `GET /api/automations` albo ze State huba (poza domem).
 Set<String> hubBlocks(Json? j) => {
   for (final b in (j?['blocks'] is List ? j!['blocks'] as List : const []))

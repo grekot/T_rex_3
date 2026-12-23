@@ -53,6 +53,16 @@ class FakeHub extends FakeDevice {
   int _discoverLeft = -1;
 
   final automations = <String, Map<String, dynamic>>{};
+
+  /// `blocks` (pkt 11 „Bloki automatyzacji”); puste = starszy hub, bez próby.
+  List<String> blocks = const [];
+
+  /// Odpowiedź próby: `conditions` i `problems`.
+  List<Map<String, dynamic>> testConditions = const [];
+  List<String> testProblems = const [];
+
+  /// Reguły wysłane do próby.
+  final tested = <Map<String, dynamic>>[];
   final scenes = <String, Map<String, dynamic>>{};
   final logEntries = <Map<String, dynamic>>[];
 
@@ -285,6 +295,7 @@ class FakeHub extends FakeDevice {
       ..delete('/api/remotes/<id>', _auth(_remoteDelete, 'control'))
       ..get('/api/automations', _auth(_automationsGet))
       ..get('/api/automations/log', _auth((req) => _json(logEntries.where((e) => e['kind'] != 'scene').toList())))
+      ..post('/api/automations/test', _auth(_automationTest, 'config'))
       ..get('/api/automations/<id>', _auth((req) => _doc(automations, req)))
       ..put('/api/automations/<id>', _auth((req) => _put(automations, req, 'when'), 'config'))
       ..delete('/api/automations/<id>', _auth((req) => _del(automations, req), 'config'))
@@ -588,8 +599,17 @@ class FakeHub extends FakeDevice {
     return _json({'scanning': scanning, 'age': scanning ? null : 0, 'found': scanning ? const [] : discoverable});
   }
 
+  Future<Response> _automationTest(Request req) async {
+    final b = await _body(req);
+    if (blocks.isEmpty) return _json({'ok': false, 'error': 'method'}, status: 405);
+    if (b == null) return _json({'ok': false, 'error': 'json'}, status: 400);
+    tested.add(b);
+    return _json({'ok': testProblems.isEmpty, 'problems': testProblems, 'if': null, 'conditions': testConditions});
+  }
+
   Response _automationsGet(Request req) => _json({
     'items': automations,
+    if (blocks.isNotEmpty) 'blocks': blocks,
     'pendingSync': 0,
     'count': automations.length,
     'enabled': automations.values.where((a) => a['enabled'] != false).length,

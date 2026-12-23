@@ -150,6 +150,74 @@ void main() {
     await save(tester, 'telefon-timer');
   });
 
+  const all = {'any', 'all', 'not', 'wait', 'repeat', 'stop', 'skip', 'condFor', 'cmpPoint', 'timer'};
+  const stage2 = {
+    'name': 'Światło w holu, dokładniej',
+    'enabled': true,
+    'when': [
+      {'device': 'switch4-hol', 'input': 'in3', 'press': 'down'},
+    ],
+    'if': [
+      {
+        'any': [
+          {'sun': 'night'},
+          {
+            'not': {
+              'device': 'hub-dom',
+              'point': 'weather.temp',
+              'gt': {'device': 'ble-salon', 'point': 'temp'},
+            },
+          },
+        ],
+      },
+    ],
+    'then': [
+      {
+        'device': 'switch4-hol',
+        'set': {'on1': true},
+      },
+      {
+        'wait': [
+          {'device': 'switch4-hol', 'point': 'in3', 'eq': false},
+        ],
+        'for': 120,
+        'timeout': 1800,
+      },
+      {
+        'repeat': 3,
+        'do': [
+          {
+            'device': 'switch4-hol',
+            'set': {'toggle1': true},
+          },
+          {'delay': 1},
+        ],
+      },
+      {
+        'skip': {'notify': 'Światło zgasło', 'level': 'info'},
+      },
+      {'stop': true},
+    ],
+  };
+
+  testWidgets('nowe bloki: lub, nie, dwa pomiary, czekaj aż, powtórz, pomiń, zakończ', (tester) async {
+    final s = await open(tester, stage2, blocks: all, size: const Size(390, 1150));
+    await tester.tap(find.byKey(const Key('blockGroup-logic')));
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-nowe-bloki');
+    s.selectForTest(s.scene.bodies[3].id);
+    await tester.tap(find.byKey(const Key('blockGroup-op')));
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-nowe-operatory');
+  });
+
+  testWidgets('nowe bloki, Windows, ciemny', (tester) async {
+    await open(tester, stage2, blocks: all, size: const Size(1360, 900), dark: true);
+    await tester.tap(find.byKey(const Key('blockGroup-time')));
+    await tester.pumpAndSettle();
+    await save(tester, 'windows-nowe-bloki');
+  });
+
   testWidgets('Windows, dwa stosy', (tester) async {
     await open(
       tester,

@@ -71,9 +71,7 @@ class AutomationDoc {
   bool get changed => _regrouped || stacks.any((s) => s.changed);
 
   /// Formularz pokazuje jedną regułę i nie zna wszystkich bloków.
-  bool get fitsForm => stacks.length == 1 && _loadedIds.length == 1 && !stacks.single.hasUnknown && !usesTimer;
-
-  bool get usesTimer => stacks.any((s) => s.usesTimer);
+  bool get fitsForm => stacks.length == 1 && _loadedIds.length == 1 && !stacks.single.beyondForm;
 
   AutomationDoc clone() => AutomationDoc._([for (final s in stacks) s.clone()], _loadedIds);
 
@@ -153,7 +151,11 @@ class AutomationDoc {
 
   void setSlot(SlotRef s, Block? v) => _of(s.owner).setSlot(s, v);
 
+  bool isHole(SlotRef s) => stackOf(s.owner)?.isHole(s) ?? false;
+
   SlotRef? slotOf(int id) => stackOf(id)?.slotOf(id);
+
+  bool canPut(SlotRef s, CondBlock node) => stackOf(s.owner)?.canPut(s, node) ?? false;
 
   bool putCond(SlotRef s, CondBlock node) => _of(s.owner).putCond(s, node);
 

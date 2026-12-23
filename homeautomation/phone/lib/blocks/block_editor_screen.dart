@@ -163,6 +163,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   int _trialAt = -1;
   Timer? _trialTimer;
 
+  /// Czeka na odpowiedź huba.
+  bool _testing = false;
+
   // przeciąganie
   _DragState? _drag;
   OverlayEntry? _fly;
@@ -256,9 +259,32 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _marked = const {};
     _hubProblems = const [];
     if (doc.stackOf(_sel) == null) _sel = null;
-    if (_slot != null && (doc.find(_slot!.owner) == null || doc.slotValue(_slot!) != null)) _slot = null;
+    if (_slot != null && (doc.find(_slot!.owner) == null || !doc.isHole(_slot!))) _slot = null;
     unawaited(_drafts.put(_draftId, doc.changed ? doc.toDraft() : null));
   }
+
+  /// Zmiana układu, po której reguła mogłaby wejść głębiej, niż pozwala hub: wtedy zostaje po staremu.
+  void _guarded(int id, VoidCallback change) {
+    (int, int) depth() => switch (doc.stackOf(id)) {
+      null => (0, 0),
+      final s => (s.ifDepth, s.condDepth),
+    };
+    final before = doc.clone();
+    final (steps, conds) = depth();
+    String? stop;
+    setState(() {
+      _stopTrial();
+      change();
+      final (s, c) = depth();
+      if (s > maxIfDepth && s > steps) stop = _tooDeep;
+      if (c > maxCondDepth && c > conds) stop = _tooDeepCond;
+      stop == null ? _commit(before) : doc = before;
+    });
+    if (stop != null) _say(stop!);
+  }
+
+  static const _tooDeep = 'Za głęboko: „jeżeli” i „powtórz” mogą być razem na $maxIfDepth poziomach.';
+  static const _tooDeepCond = 'Za głęboko: „i”, „lub” i „nie” mogą być razem na $maxCondDepth poziomach.';
 
   void _step(List<AutomationDoc> from, List<AutomationDoc> to) {
     if (from.isEmpty || _drag != null) return;
@@ -354,7 +380,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         _reveal(s.hat);
       case StepBlock():
         final gap = _gapFor(b);
-        if (gap == null) return _say('Tu ten blok już się nie zmieści: „jeżeli” może być na dwóch poziomach.');
+        if (gap == null) return _say(_tooDeep);
         _mutate(() {
           doc.listOf(gap.list).insert(gap.index, b);
           _sel = b.id;
@@ -363,7 +389,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         _reveal(b.id);
       case CondBlock():
         final slot = _slotFor(value: false);
-        if (slot == null) return _say('Najpierw dodaj albo dotknij blok „jeżeli”.');
+        if (slot == null) {
+          return _say(
+            'Najpierw dodaj albo dotknij blok „jeżeli”${_features.contains('wait') ? ' albo „czekaj, aż”' : ''}.',
+          );
+        }
         _putCond(slot, b);
       case ValueBlock():
         final slot = _slotFor(value: true);
@@ -377,6 +407,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   }
 
   void _putCond(SlotRef slot, CondBlock b) {
+    if (!doc.canPut(slot, b)) return _say(_tooDeepCond);
     var joined = false;
     _mutate(() {
       joined = doc.putCond(slot, b);
@@ -384,16 +415,21 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       _sel = hole == null ? b.id : null;
       _slot = hole == null ? null : (owner: b.id, key: hole);
     });
-    if (joined) _say('Połączone słowem „i”: muszą być spełnione oba warunki.');
+    if (joined) _say(_joinedText);
   }
 
-  /// Za zaznaczonym blokiem; puste „jeżeli” przyjmuje do środka. Bez zaznaczenia - na końcu.
+  String get _joinedText => _features.contains('any')
+      ? 'Połączone słowem „i”. Dotknij go, żeby zmienić na „lub”.'
+      : 'Połączone słowem „i”: muszą być spełnione oba warunki.';
+
+  /// Za zaznaczonym blokiem; puste „jeżeli” i „powtórz” przyjmuje do środka. Bez zaznaczenia - na końcu.
   GapRef? _gapFor(StepBlock b) {
     final sel = doc.find(_sel), stack = _stack;
     final place = sel is StepBlock ? doc.place(sel.id) : null;
     final tries = <GapRef>[
-      if (sel is IfStep && sel.then.isEmpty) (list: (owner: sel.id, key: 'then'), index: 0),
-      if (sel is IfStep && (sel.otherwise?.isEmpty ?? false)) (list: (owner: sel.id, key: 'else'), index: 0),
+      if (sel is StepBlock)
+        for (final l in sel.lists)
+          if (l.steps.isEmpty) (list: (owner: sel.id, key: l.key), index: 0),
       if (place != null) (list: place.list, index: place.index + 1),
       (list: stack.mainRef, index: stack.then.length),
     ];
@@ -401,17 +437,23 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   }
 
   SlotRef? _slotFor({required bool value}) {
-    final slots = doc.slots.where((s) => RuleDoc.isValueSlot(s) == value);
+    final slots = doc.slots.where((s) => RuleDoc.isValueSlot(s) == value && _open(s));
     if (_slot != null && slots.contains(_slot)) return _slot;
     final sel = doc.find(_sel);
-    if (sel is IfStep && !value) return (owner: sel.id, key: 'if');
-    if (sel is CmpCond && value) return (owner: sel.id, key: 'left');
+    if (sel is CondStep && !value) return (owner: sel.id, key: 'if');
+    if (sel is CmpCond && value) {
+      final right = (owner: sel.id, key: 'right');
+      return sel.left != null && _open(right) ? right : (owner: sel.id, key: 'left');
+    }
     if (sel is ValueBlock == value && sel is! StepBlock && sel != null) {
       final own = doc.slotOf(sel.id);
       if (own != null) return own;
     }
-    return slots.where((s) => doc.slotValue(s) == null).firstOrNull;
+    return slots.where(doc.isHole).firstOrNull;
   }
+
+  /// Gniazdo przyjmuje bloki: pomiar po prawej stronie porównania dopiero, gdy hub to umie.
+  bool _open(SlotRef s) => s.key != 'right' || _features.contains('cmpPoint') || doc.slotValue(s) != null;
 
   // ---------------------------------------------------------------------------------------------- pasek czynności
 
@@ -462,6 +504,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         ];
       case StepBlock():
         return [
+          if (b is WaitStep) ?_heldAction(b, b.held),
           if (b is IfStep)
             b.otherwise == null
                 ? a('else', 'Dodaj „w przeciwnym razie”', Icons.alt_route, () => _toggleElse(b))
@@ -477,27 +520,48 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               _reveal(b.id);
             }),
           a('copy', 'Powiel', Icons.copy, () => _duplicate(b)),
+          if (b.skipped || (_features.contains('skip') && !(b is LeafStep && b.kind == StepKind.unknown)))
+            a(
+              'skip',
+              b.skipped ? 'Włącz blok' : 'Pomiń blok',
+              b.skipped ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+              () => _guarded(b.id, () => (doc.find(b.id)! as StepBlock).skipped = !b.skipped),
+            ),
           delete,
         ];
       case ValueBlock():
         return [delete];
       case CondBlock():
+        void wrap(CondBlock op) => _putCond(doc.slotOf(b.id)!, op);
+        void replace(CondBlock? c) => _guarded(b.id, () {
+          doc.setSlot(doc.slotOf(b.id)!, c);
+          _sel = c?.id;
+        });
         return [
-          a('and', '… i …', Icons.add_link, () {
-            final slot = doc.slotOf(b.id)!;
-            _putCond(slot, AndCond(null, null));
-          }),
-          if (b is AndCond)
-            a(
-              'first',
-              'Zostaw pierwszy',
-              Icons.filter_1,
-              () => _mutate(() => doc.setSlot(doc.slotOf(b.id)!, b.a ?? b.b)),
-            ),
-          if (b is! AndCond && !(b is LeafCond && b.kind != LeafKind.state)) ?_heldAction(b, condFor(b)),
+          a('and', '… i …', Icons.add_link, () => wrap(JoinCond(null, null))),
+          if (_features.contains('any'))
+            a('or', '… lub …', Icons.call_split, () => wrap(JoinCond(null, null, any: true))),
+          if (b is NotCond)
+            a('not', 'Bez „nie”', Icons.block, () => replace(b.a))
+          else if (_features.contains('not'))
+            a('not', 'nie …', Icons.block, () => wrap(NotCond(null))),
+          if (b is JoinCond) a('first', 'Zostaw pierwszy', Icons.filter_1, () => replace(b.a ?? b.b)),
+          if (b is CmpCond && b.other != null)
+            a('number', 'Porównaj z liczbą', Icons.pin_outlined, () => _setOther(b, null))
+          else if (b is CmpCond && _features.contains('cmpPoint'))
+            a('other', 'Porównaj z pomiarem', Icons.compare_arrows, () => unawaited(_pickOther(b))),
+          if (b is CmpCond || (b is LeafCond && b.kind == LeafKind.state)) ?_heldAction(b, condFor(b)),
           delete,
         ];
     }
+  }
+
+  void _setOther(CmpCond b, ValueBlock? v) => _mutate(() => (doc.find(b.id)! as CmpCond).other = v);
+
+  /// Drugi pomiar zamiast liczby.
+  Future<void> _pickOther(CmpCond b) async {
+    final p = await pickPlace(context, 'Z czym porównać', _catalog, _catalog.numbers);
+    if (p != null && mounted && doc.find(b.id) != null) _setOther(b, ValueBlock(p.device.id, p.point.key));
   }
 
   ({Key key, String label, VoidCallback run, IconData icon})? _heldAction(Block b, Object? now) {
@@ -517,6 +581,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   }
 
   static void _setHeld(Block b, num seconds) {
+    if (b is WaitStep) return b.setTimes(held: seconds.round());
     final j = switch (b) {
       EventBlock(:final json) || LeafCond(:final json) => json,
       final CmpCond c => c.rest = {...c.rest},
@@ -538,16 +603,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       );
       if (!ok) return;
     }
-    _mutate(() {
+    _guarded(b.id, () {
       final now = doc.find(b.id)! as IfStep;
       now.otherwise = now.otherwise == null ? [] : null;
     });
-    if (doc.stackOf(b.id)!.ifDepth > maxIfDepth) {
-      _step(_undo, _redo);
-      _redo.clear();
-      setState(() {});
-      _say('Za głęboko: w środku są już dwa poziomy „jeżeli”.');
-    }
   }
 
   void _duplicate(StepBlock b) {
@@ -602,7 +661,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final p = _toCanvas(global);
     final field = scene.fieldAt(p);
     if (field != null) return unawaited(editField(field.ref));
-    final hole = scene.slots.reversed.where((s) => s.rect.contains(p) && doc.slotValue(s.ref) == null).firstOrNull;
+    final hole = scene.slots.reversed.where((s) => s.rect.contains(p) && doc.isHole(s.ref)).firstOrNull;
     if (hole != null) return _select(null, slot: hole.ref);
     final body = scene.bodyAt(p);
     if (body == null && (scene.addStack?.contains(p) ?? false)) return _addStack();
@@ -631,7 +690,22 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       case FieldKind.mode:
         return;
       case FieldKind.join:
-        return _say('„i” znaczy: muszą być spełnione oba warunki.');
+        final any = (b as JoinCond).any;
+        if (!any && !_features.contains('any')) return _say('„i” znaczy: muszą być spełnione oba warunki.');
+        _guarded(b.id, () => (doc.find(b.id)! as JoinCond).any = !any);
+      case FieldKind.count:
+        final v = await pickNumber(
+          context,
+          'Ile razy powtórzyć',
+          (b as RepeatStep).count,
+          min: minRepeat.toDouble(),
+          max: maxRepeat.toDouble(),
+          whole: true,
+        );
+        if (v != null) set((x) => (x as RepeatStep).count = v.round());
+      case FieldKind.timeout:
+        final v = await pickDuration(context, 'Najdłużej czekaj', (b as WaitStep).timeout, whole: true);
+        if (v != null) set((x) => (x as WaitStep).setTimes(timeout: v.round()));
       case FieldKind.place:
         final change = await _pickPlace(b);
         if (change != null) set(change);
@@ -639,6 +713,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         final now = switch (b) {
           final EventBlock e => e.json['for'],
           final CondBlock c => condFor(c),
+          final WaitStep w => w.held,
           _ => null,
         };
         final v = await pickDuration(
@@ -661,7 +736,12 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
             final v = await _pickOp(b.op, 1);
             if (v != null) set((x) => (x as CmpCond).op = v);
           } else if (f.kind == FieldKind.number) {
-            final v = await _pickValueNumber(b.left?.device, b.left?.point, b.right);
+            final v = await _pickValueNumber(
+              b.left?.device,
+              b.left?.point,
+              b.right,
+              onOther: _features.contains('cmpPoint') ? () => unawaited(_pickOther(b)) : null,
+            );
             if (v != null) set((x) => (x as CmpCond).right = v);
           }
           return;
@@ -684,7 +764,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       (value: o, label: value is num ? '${opSigns[o]}  ${opNames[o]}' : (o == 'eq' ? 'jest' : 'nie jest'), note: null),
   ], selected: now);
 
-  Future<num?> _pickValueNumber(String? device, String? point, num now, {bool limits = false}) {
+  Future<num?> _pickValueNumber(String? device, String? point, num now, {bool limits = false, VoidCallback? onOther}) {
     final p = device == null || point == null || point.isEmpty ? null : _catalog.point(device, point);
     return pickNumber(
       context,
@@ -694,6 +774,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       min: limits ? p?.min : null,
       max: limits ? p?.max : null,
       step: p?.step ?? (p?.decimals == 1 ? 0.5 : 1),
+      onOther: onOther,
     );
   }
 
@@ -904,7 +985,12 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           ids: _bubbleIds(device),
         );
         return v == null ? null : (x) => x['set'] = {...x['set'] as Map, 'bubble': v};
-      case FieldKind.place || FieldKind.held || FieldKind.mode || FieldKind.join:
+      case FieldKind.place ||
+          FieldKind.held ||
+          FieldKind.mode ||
+          FieldKind.join ||
+          FieldKind.count ||
+          FieldKind.timeout:
         return null;
     }
   }
@@ -998,7 +1084,15 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           for (final g in still.gaps)
             if (doc.canInsert(g.ref, b)) g,
       ]
-      ..slots = still.slots;
+      ..slots = [
+        for (final s in still.slots)
+          if (switch (b) {
+            CondBlock() => !RuleDoc.isValueSlot(s.ref) && doc.canPut(s.ref, b),
+            ValueBlock() => RuleDoc.isValueSlot(s.ref) && _open(s.ref),
+            _ => false,
+          })
+            s,
+      ];
     HapticFeedback.mediumImpact();
     setState(() {
       _stopTrial();
@@ -1074,12 +1168,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           final p = _toCanvas(d.at);
           var best = double.infinity;
           for (final s in d.slots) {
-            if (RuleDoc.isValueSlot(s.ref) != (d.kind == _DragKind.value)) continue;
             final r = s.rect;
             final near = Offset(p.dx.clamp(r.left, r.right), p.dy.clamp(r.top, r.bottom));
             final away = (near - p).distance;
             // Z bliska wygrywa puste i mniejsze (głębsze) gniazdo.
-            final dist = away + (doc.slotValue(s.ref) == null ? 0 : 7) + r.width * r.height / 1e5;
+            final dist = away + (doc.isHole(s.ref) ? 0 : 7) + r.width * r.height / 1e5;
             if (away < 34 && dist < best) {
               best = dist;
               slot = s.ref;
@@ -1160,7 +1253,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         doc = d.before!;
       }
     });
-    if (joined) _say('Połączone słowem „i”: muszą być spełnione oba warunki.');
+    if (joined) _say(_joinedText);
   }
 
   // ---------------------------------------------------------------------------------------------- próba
@@ -1173,14 +1266,42 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   Future<void> _toggleTrial() async {
     if (_trialAt >= 0) return setState(_stopTrial);
+    if (_testing) return;
     final stack = await _pickStack('Który stos sprawdzić?');
     if (stack == null) return;
+    // Hub liczy warunki dokładnie, ze śledzeniem „przez …”; gdy nie odpowie, zostaje liczenie w telefonie.
+    RuleTest? test;
+    final asked = stack.toTest();
+    if (_features.isNotEmpty && widget.service.isLocal) {
+      setState(() => _testing = true);
+      try {
+        test = await widget.service.test(asked).timeout(const Duration(seconds: 5));
+      } on Object {
+        // starszy hub albo brak odpowiedzi
+      }
+      if (!mounted) return;
+      setState(() => _testing = false);
+      // W międzyczasie reguła się zmieniła: odpowiedź jest o czym innym.
+      final now = doc.stackOf(stack.hat);
+      if (!identical(now, stack) || _drag != null || jsonEncode(stack.toTest()) != jsonEncode(asked)) {
+        return _say('Reguła się zmieniła. Uruchom próbę jeszcze raz.');
+      }
+    }
+    final answers = test == null ? null : hubAnswers(stack, test);
+    // Brakujące miejsca wskazuje zapis, po ludzku; tu tylko to, czego sama aplikacja nie zauważyła.
+    final problems = stack.problems(features: _features).isEmpty
+        ? test?.problems ?? const <String>[]
+        : const <String>[];
     _messageTimer?.cancel();
     final env = TrialEnv.live(_catalog, sunrise: widget.info.sunrise, sunset: widget.info.sunset, now: widget.now);
     setState(() {
       _sel = null;
       _slot = null;
-      _trial = runTrial(stack, _text, env);
+      _trial = runTrial(stack, _text, env, hub: answers);
+      if (problems.isNotEmpty) {
+        _hubProblems = [for (final p in problems) 'Hub nie przyjąłby tej reguły: $p'];
+        _marked = {for (final p in problems) ?stack.blockOfHubProblem(p, test: true)};
+      }
     });
     _trialNext();
   }
@@ -1492,7 +1613,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         ),
       for (final f in s.fields) node(f.rect, 'Zmień: ${_fieldLabel(f.ref)}', () => unawaited(editField(f.ref))),
       for (final h in s.slots)
-        if (doc.slotValue(h.ref) == null)
+        if (doc.isHole(h.ref))
           node(
             h.rect,
             RuleDoc.isValueSlot(h.ref) ? 'Puste miejsce na pomiar' : 'Puste miejsce na warunek',
@@ -1515,7 +1636,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         final s => _text.hat(s),
       },
     };
-    return tokens.whereType<FieldToken>().where((t) => t.ref == f).firstOrNull?.text ?? '';
+    final fields = [for (final t in tokens) t is SlotToken ? t.number : t].whereType<FieldToken>();
+    return fields.where((t) => t.ref == f).firstOrNull?.text ?? '';
   }
 
   /// Paski nad płótnem: skąd reguła, ostrzeżenia, błędy z huba.
@@ -1884,7 +2006,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
                     'trial',
                     _trialAt >= 0 ? 'Przerwij próbę' : 'Próba (niczym nie steruje)',
                     _trialAt >= 0 ? Icons.stop : Icons.play_arrow_outlined,
-                    () => unawaited(_toggleTrial()),
+                    _testing ? null : () => unawaited(_toggleTrial()),
                   ),
                 ])
                   IconButton(

@@ -1,5 +1,7 @@
 // Ekran edytora puzli: dotykanie, przeciąganie palcem i myszą, cofanie, próba, szkic, zapis.
 
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'package:homeautomation/blocks/block_editor_screen.dart';
 import 'package:homeautomation/blocks/block_layout.dart';
 import 'package:homeautomation/blocks/block_model.dart';
 import 'package:homeautomation/blocks/block_text.dart';
+import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
 
 import '../support/block_catalog.dart';
@@ -75,11 +78,17 @@ class _Ed {
   }
 }
 
-Future<_Ed> _open(WidgetTester t, {Json? rule, Size size = const Size(400, 860), EditorBench? bench}) async {
+Future<_Ed> _open(
+  WidgetTester t, {
+  Json? rule,
+  Size size = const Size(400, 860),
+  EditorBench? bench,
+  Set<String> blocks = const {},
+}) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
-  final b = bench ?? EditorBench(initial: rule);
+  final b = bench ?? EditorBench(initial: rule, blocks: blocks);
   if (bench == null) addTearDown(b.hub.dispose);
   await t.pumpWidget(b.app());
   await t.tap(find.text('otwórz'));
@@ -198,7 +207,7 @@ void main() {
       t.getTopLeft(find.byKey(const Key('shelf-0'))) + const Offset(9, 20),
       e.slot((owner: branch.id, key: 'if')),
     );
-    expect((e.doc.then.single as IfStep).cond, isA<AndCond>());
+    expect((e.doc.then.single as IfStep).cond, isA<JoinCond>());
     expect(find.textContaining('Połączone słowem „i”'), findsOneWidget);
     expect(e.json['if'], hasLength(2));
     await t.pump(const Duration(seconds: 6));
@@ -330,6 +339,223 @@ void main() {
     expect(find.text('Edytuj w formularzu'), findsNothing);
     await e.pick('Włączona');
     expect(e.json, {...ruleExamples['wszystko']!, 'enabled': true});
+  });
+
+  group('nowe bloki (etap 2b)', () {
+    const all = {'any', 'all', 'not', 'wait', 'repeat', 'stop', 'skip', 'condFor', 'cmpPoint'};
+    const night = {'sun': 'night'};
+
+    testWidgets('„lub” i „nie” dotykaniem, „i” zmienia się na „lub”', (t) async {
+      final e = await _open(t, rule: ruleExamples['hol'], blocks: all);
+      JoinCond join() => (e.doc.then.single as IfStep).cond! as JoinCond;
+      e.s.selectForTest((e.doc.then.single as IfStep).cond!.id);
+      await t.pumpAndSettle();
+      await e.tap('block-or');
+      expect(find.textContaining('Puste miejsce'), findsOneWidget);
+      await e.group(BlockColor.cond);
+      await e.tap('shelf-2');
+      expect(e.json['if'], [
+        {
+          'any': [
+            night,
+            {'time': '22:00-06:00'},
+          ],
+        },
+      ]);
+      await e.tapAt(e.field(join(), FieldKind.join));
+      expect(e.json['if'], [
+        night,
+        {'time': '22:00-06:00'},
+      ]);
+      await e.tapAt(e.field(join(), FieldKind.join));
+      e.s.selectForTest(join().b!.id);
+      await t.pumpAndSettle();
+      await e.tap('block-not');
+      expect(((e.json['if'] as List).single as Map)['any'], [
+        night,
+        {
+          'not': {'time': '22:00-06:00'},
+        },
+      ]);
+      await e.tap('block-not');
+      expect(((e.json['if'] as List).single as Map)['any'], contains(containsPair('time', '22:00-06:00')));
+    });
+
+    testWidgets('starszy hub: bez „lub”, „nie” i „pomiń”', (t) async {
+      final e = await _open(t, rule: ruleExamples['hol']);
+      final root = e.doc.then.single as IfStep;
+      e.s.selectForTest(root.cond!.id);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('block-or')), findsNothing);
+      expect(find.byKey(const Key('block-not')), findsNothing);
+      e.s.selectForTest(root.then.first.id);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('block-skip')), findsNothing);
+    });
+
+    testWidgets('pomiar upuszczony na liczbę robi porównanie dwóch pomiarów, wyjęty oddaje liczbę', (t) async {
+      const rule = {
+        'name': 'Okno',
+        'enabled': true,
+        'when': [
+          {'time': '20:00'},
+        ],
+        'if': [
+          {'device': 'ble-salon', 'point': 'temp', 'gt': 21},
+        ],
+        'then': [
+          {'log': 'x'},
+        ],
+      };
+      for (final hub in [const <String>{}, all]) {
+        final e = await _open(t, rule: rule, blocks: hub, size: const Size(1000, 900));
+        await e.group(BlockColor.cond);
+        final weather = find.byKey(const Key('shelf-5'));
+        await t.ensureVisible(weather);
+        await t.pumpAndSettle();
+        final cmp = (e.doc.then.single as IfStep).cond! as CmpCond;
+        await e.drag(t.getTopLeft(weather) + const Offset(9, 14), e.slot((owner: cmp.id, key: 'right')));
+        final now = ((e.json['if'] as List).single as Map)['gt'];
+        if (hub.isEmpty) {
+          expect(now, 21, reason: 'starszy hub nie umie porównać dwóch pomiarów');
+          await t.pumpWidget(const SizedBox());
+          continue;
+        }
+        expect(now, {'device': 'hub-dom', 'point': 'weather.temp'});
+        e.s.selectForTest(cmp.id);
+        await t.pumpAndSettle();
+        await e.tap('block-number');
+        expect(e.json['if'], rule['if']);
+      }
+    });
+
+    testWidgets('„powtórz” i „czekaj, aż”: do środka, liczba, czasy, pomiń', (t) async {
+      final e = await _open(t, blocks: all, size: const Size(1000, 900));
+      await e.group(BlockColor.logic);
+      await e.tap('shelf-2');
+      final repeat = e.doc.then.single as RepeatStep;
+      await e.group(BlockColor.time);
+      await e.tap('shelf-2');
+      final wait = (e.doc.then.single as RepeatStep).steps.single as WaitStep;
+      await e.tapAt(e.field(repeat, FieldKind.count));
+      await t.tap(find.byKey(const Key('blockMore')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('blockDone')));
+      await t.pumpAndSettle();
+      await e.tapAt(e.field(wait, FieldKind.timeout));
+      await e.pick('10 min');
+      final step = {
+        'repeat': 4,
+        'do': [
+          {
+            'wait': [
+              {'device': 'switch4-hol', 'point': 'in3', 'eq': false},
+            ],
+            'for': 60,
+            'timeout': 600,
+          },
+        ],
+      };
+      expect(e.json['then'], [step]);
+      e.s.selectForTest(repeat.id);
+      await t.pumpAndSettle();
+      await e.tap('block-skip');
+      expect(e.json['then'], [
+        {'skip': step},
+      ]);
+      await e.tap('block-undo');
+      expect(e.json['then'], [step]);
+    });
+
+    testWidgets('pominięcie jedynego „jeżeli” z dwoma poziomami w środku jest za głębokie', (t) async {
+      final e = await _open(
+        t,
+        blocks: all,
+        rule: const {
+          'name': 'x',
+          'when': [
+            {'time': '20:00'},
+          ],
+          'if': [night],
+          'then': [
+            {
+              'if': [night],
+              'then': [
+                {
+                  'repeat': 2,
+                  'do': [
+                    {'log': 'x'},
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      );
+      e.s.selectForTest(e.doc.then.single.id);
+      await t.pumpAndSettle();
+      await e.tap('block-skip');
+      expect(find.textContaining('Za głęboko'), findsOneWidget);
+      expect(e.s.doc.changed, isFalse);
+      expect(t.widget<IconButton>(find.byKey(const Key('block-undo'))).onPressed, isNull);
+      await t.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('próba przez hub: wysyła regułę i pokazuje jego wyniki; bez odpowiedzi liczy telefon', (t) async {
+      final e = await _open(t, rule: ruleExamples['hol'], blocks: all);
+      e.bench.rules.answer = const RuleTest(conditions: [(path: 'if[0]', result: false, now: null)]);
+      await t.tap(find.byKey(const Key('block-trial')));
+      await t.pump();
+      await t.pump();
+      expect(find.textContaining('Warunki sprawdził hub'), findsOneWidget);
+      expect(e.bench.rules.tested.single['if'], [night]);
+      await t.pump(const Duration(milliseconds: 1100));
+      expect(find.textContaining('Nie. Pomijam'), findsOneWidget, reason: 'w telefonie byłoby „Tak”');
+      await t.pump(const Duration(seconds: 2));
+      expect(e.bench.rules.saved, isEmpty);
+      expect(e.bench.rules.ran, isEmpty);
+
+      e.bench.rules.answer = null;
+      await t.pump(const Duration(seconds: 4));
+      await t.tap(find.byKey(const Key('block-trial')));
+      await t.pump();
+      await t.pump();
+      expect(find.textContaining('Warunki sprawdził hub'), findsNothing);
+      await t.pump(const Duration(milliseconds: 1100));
+      expect(find.textContaining('Tak'), findsOneWidget);
+      await t.tap(find.byKey(const Key('block-trial')));
+      await t.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('próba przez hub: reguła zmieniona przed odpowiedzią nie dostaje cudzych wyników', (t) async {
+      final e = await _open(t, rule: ruleExamples['hol'], blocks: all), late = Completer<void>();
+      e.bench.rules
+        ..answer = const RuleTest(conditions: [(path: 'if[0]', result: false, now: null)])
+        ..delay = late.future;
+      await t.tap(find.byKey(const Key('block-trial')));
+      await t.pump();
+      e.s.selectForTest((e.doc.then.single as IfStep).cond!.id);
+      await t.pump();
+      await t.tap(find.byKey(const Key('block-not')));
+      await t.pump();
+      late.complete();
+      await t.pump();
+      await t.pump();
+      expect(find.textContaining('Uruchom próbę jeszcze raz'), findsOneWidget);
+      expect(find.textContaining('Warunki sprawdził hub'), findsNothing);
+      await t.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('próba przez hub: powód, dla którego hub nie przyjąłby reguły', (t) async {
+      final e = await _open(t, rule: ruleExamples['hol'], blocks: all);
+      e.bench.rules.answer = const RuleTest(problems: ['then[1] delay']);
+      await t.tap(find.byKey(const Key('block-trial')));
+      await t.pump();
+      await t.pump();
+      expect(find.textContaining('Hub nie przyjąłby tej reguły: then[1] delay'), findsOneWidget);
+      await t.tap(find.byKey(const Key('block-trial')));
+      await t.pump(const Duration(seconds: 4));
+    });
   });
 
   testWidgets('czytnik ekranu: bloki i pola mają nazwy, dotknięcie zaznacza', (t) async {

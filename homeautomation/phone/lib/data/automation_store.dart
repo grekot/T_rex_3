@@ -1,5 +1,6 @@
 import '../controllers/device_controller.dart';
 import '../models/hub.dart';
+import '../models/json_utils.dart';
 import 'cloud_store.dart';
 import 'errors.dart';
 import 'hub_api.dart';
@@ -66,6 +67,13 @@ class HubAutomations {
     final local = _local;
     if (local == null) throw const ThermostatException('„Uruchom teraz” działa w sieci domowej.');
     await local.runAutomation(id);
+  }
+
+  /// Próba: hub sprawdza regułę i liczy jej warunki na swoich stanach, niczym nie steruje (tylko w domu).
+  Future<RuleTest> test(Json rule) async {
+    final local = _local;
+    if (local == null) throw const ThermostatException('Próba w hubie działa w sieci domowej.');
+    return local.testAutomation(rule);
   }
 
   /// Dziennik: w domu z huba, poza domem `homes/{h}/automationLog` (najnowsze pierwsze).

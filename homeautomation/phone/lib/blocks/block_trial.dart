@@ -2,6 +2,7 @@
 // Warunki liczone jak w hubie (API.md pkt 11 „Bloki automatyzacji”): tak, nie albo brak danych (null);
 // spełnione jest tylko „tak”.
 
+import '../models/hub.dart';
 import 'block_catalog.dart';
 import 'block_model.dart';
 import 'block_text.dart';
@@ -66,20 +67,41 @@ bool? compareValues(Object? a, String op, Object? b) {
 /// Wynik warunku (null = brak danych) i dopisek.
 typedef TrialAnswer = ({bool? ok, String? note});
 
-TrialAnswer evalCond(CondBlock? c, TrialEnv env) {
+/// Wyniki warunków z huba: id bloku → odpowiedź.
+typedef HubAnswers = Map<int, TrialAnswer>;
+
+/// Odpowiedzi [test] przypisane do bloków [doc].
+HubAnswers hubAnswers(RuleDoc doc, RuleTest test) => {
+  for (final c in test.conditions)
+    ?doc.blockAt(c.path): (
+      ok: c.result,
+      note: c.result == null && c.now == true ? 'teraz spełnione, ale hub jeszcze nie śledzi, jak długo to trwa' : null,
+    ),
+};
+
+/// [hub] - wyniki z huba; pierwszeństwo przed liczeniem w telefonie.
+TrialAnswer evalCond(CondBlock? c, TrialEnv env, {HubAnswers hub = const {}}) {
+  if (hub[c?.id] case final TrialAnswer known) return known;
   switch (c) {
     case null:
       return (ok: null, note: 'puste miejsce');
-    case AndCond():
-      // Jedno „nie” wystarcza; bez niego brak danych gdziekolwiek = brak danych.
-      final a = evalCond(c.a, env), b = evalCond(c.b, env);
-      if (a.ok == false || b.ok == false) return a.ok == false ? a : b;
+    case JoinCond():
+      // Jedna odpowiedź „nie” (dla „lub”: „tak”) wystarcza; bez niej brak danych gdziekolwiek = brak danych.
+      final a = evalCond(c.a, env, hub: hub), b = evalCond(c.b, env, hub: hub);
+      if (a.ok == c.any || b.ok == c.any) return a.ok == c.any ? a : b;
       return a.ok == null ? a : (b.ok == null || a.note == null ? b : a);
+    case NotCond():
+      final a = evalCond(c.a, env, hub: hub), ok = a.ok;
+      return (ok: ok == null ? null : !ok, note: a.note);
     case CmpCond():
-      final l = c.left;
-      return l == null
-          ? (ok: null, note: 'puste miejsce')
-          : _compare(env.point(l.device, l.point), c.op, c.right, condFor(c));
+      final l = c.left, o = c.other;
+      if (l == null) return (ok: null, note: 'puste miejsce');
+      final v = env.point(l.device, l.point);
+      if (o == null) return _compare(v, c.op, c.right, condFor(c));
+      final want = env.point(o.device, o.point);
+      // Dwa pomiary porównuje się tylko jako liczby.
+      if (v != null && want != null && (v is! num || want is! num)) return (ok: null, note: 'to nie jest liczba');
+      return _compare(v, c.op, want, condFor(c));
     case LeafCond():
       final j = c.json;
       bool day(Object? days, DateTime d) => days is! List || days.contains(d.weekday);
@@ -108,40 +130,60 @@ TrialAnswer evalCond(CondBlock? c, TrialEnv env) {
 
 TrialAnswer _compare(Object? v, String op, Object? want, num? held) {
   final ok = compareValues(v, op, want);
-  if (ok == null) return (ok: null, note: v == null ? 'urządzenie nic nie podaje' : 'to nie jest liczba');
+  if (ok == null) {
+    return (ok: null, note: v == null || want == null ? 'urządzenie nic nie podaje' : 'to nie jest liczba');
+  }
   return (ok: ok, note: ok && held != null ? 'zakładam, że trwa już ${durationText(held)}' : null);
 }
 
-/// Przebieg reguły po zdarzeniu.
-List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env) {
+/// Przebieg reguły po zdarzeniu; [hub] - wyniki warunków z huba, null = wszystko liczy telefon.
+List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers? hub}) {
   final out = <TrialStep>[
     (
       block: doc.hat,
-      text: doc.when.isEmpty
-          ? 'Brakuje „Kiedy”, zakładam, że reguła rusza.'
-          : 'Zakładam, że zdarzenie właśnie nastąpiło.',
+      text:
+          '${doc.when.isEmpty ? 'Brakuje „Kiedy”, zakładam, że reguła rusza.' : 'Zakładam, że zdarzenie właśnie nastąpiło.'}'
+          '${hub == null ? '' : ' Warunki sprawdził hub.'}',
     ),
   ];
   void add(Block b, String t) => out.add((block: b.id, text: t));
 
-  void walk(List<StepBlock> list) {
+  /// „jest po zmroku? Tak (dopisek)” i czy spełnione.
+  (String, bool) ask(CondStep s) {
+    final r = evalCond(s.cond, env, hub: hub ?? const {});
+    final what = s.cond == null ? 'pusty warunek' : text.sentence(doc, s.cond!);
+    final said = switch (r.ok) {
+      true => 'Tak',
+      false => 'Nie',
+      null => 'Brak danych, czyli niespełnione',
+    };
+    return ('$what? $said${r.note == null ? '' : ' (${r.note})'}', r.ok ?? false);
+  }
+
+  /// false = reguła doszła do „zakończ regułę”.
+  bool walk(List<StepBlock> list) {
     for (final s in list) {
+      if (s.skipped) continue;
       switch (s) {
         case IfStep():
-          final r = evalCond(s.cond, env);
-          final what = s.cond == null ? 'pusty warunek' : text.sentence(doc, s.cond!);
-          final note = r.note == null ? '' : ' (${r.note})';
-          final yes = r.ok ?? false;
+          final (said, yes) = ask(s);
           final next = yes || (s.otherwise?.isNotEmpty ?? false) ? '' : '. Pomijam bloki w środku';
+          add(s, 'Teraz: $said$next.');
+          if (!walk(yes ? s.then : s.otherwise ?? const [])) return false;
+        case WaitStep():
+          final (said, yes) = ask(s);
+          final held = s.held > 0 ? ' przez ${durationText(s.held)}' : '';
           add(
             s,
-            'Teraz: $what? ${switch (r.ok) {
-              true => 'Tak',
-              false => 'Nie',
-              null => 'Brak danych, czyli niespełnione',
-            }}$note$next.',
+            'Tu reguła czeka, aż warunek będzie spełniony$held, najdłużej ${durationText(s.timeout)} '
+            '(w próbie chwilę). Teraz: $said.${yes ? '' : ' Po tym czasie i tak pójdzie dalej.'}',
           );
-          walk(yes ? s.then : s.otherwise ?? const []);
+        case RepeatStep():
+          add(s, 'Reguła powtórzy to, co w środku, ${s.count} razy. Pokazuję raz.');
+          if (!walk(s.steps)) return false;
+        case LeafStep(kind: StepKind.stop):
+          add(s, 'Tu reguła się kończy. Dalszych bloków nie wykona.');
+          return false;
         case LeafStep():
           final said = text.sentence(doc, s);
           add(s, switch (s.kind) {
@@ -154,6 +196,7 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env) {
           });
       }
     }
+    return true;
   }
 
   walk(doc.then);

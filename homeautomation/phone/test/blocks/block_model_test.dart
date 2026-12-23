@@ -77,17 +77,37 @@ void main() {
       test('wspólny przykład: ${v['name']}', () {
         final d = RuleDoc.of(Automation.fromJson('p', rule));
         expect(d.toAutomation().toJson(), rule);
-        expect(d.hasUnknown, v['stage'] != 1 && !(v['blocks'] as List).every((b) => b == 'condFor' || b == 'timer'));
+        expect(d.hasUnknown, isFalse);
         final features = {for (final b in v['blocks'] as List) '$b'};
-        if (!d.hasUnknown) expect(d.problems(features: features), isEmpty);
-        // Zmiana gdzie indziej nie rusza bloków, których ta wersja nie zna.
+        // Operator z jednym warunkiem znika z drzewa, więc „najgłębsza” potrzebuje mniej, niż ma w pliku.
+        final single = v['name'].toString().startsWith('najgłębsza');
+        expect(d.needs.keys, single ? everyElement(isIn(features)) : unorderedEquals(features));
+        expect(d.problems(features: features), isEmpty);
+        // Zmiana gdzie indziej nie rusza pozostałych bloków.
         d.when.add(EventBlock({'scene': 'inna'}));
+        if (single) return;
         final out = d.toAutomation().toJson();
         expect((out['when'] as List).take((rule['when'] as List).length), rule['when']);
         final hasIf = rule['if'] is List && (rule['if'] as List).isNotEmpty;
         if (hasIf) expect([out['if'], out['then']], [rule['if'], rule['then']]);
       });
     }
+
+    // Reguła, której hub by nie przyjął (np. z ręcznie zmienionej kopii), też nie może się po cichu zmienić.
+    test('wspólne błędne przykłady: otwierają się i zostają bez zmian', () {
+      for (final v in (shared['invalid'] as List).cast<Map>()) {
+        if (v['rule'] is! Map) continue;
+        final rule = (v['rule'] as Map).cast<String, dynamic>();
+        final d = RuleDoc.of(Automation.fromJson('p', rule)), same = {'name': 'p', ...rule};
+        expect(d.toAutomation().toJson(), same, reason: '${v['name']}');
+        for (final p in v['problems'] as List) {
+          d
+            ..blockOfHubProblem('$p')
+            ..blockOfHubProblem('$p', test: true);
+        }
+        d.problems();
+      }
+    });
 
     test('reguły z szablonów', () {
       for (final t in AutomationTemplate.values) {
@@ -119,10 +139,47 @@ void main() {
     test('nieznane bloki są szare, znane nie', () {
       expect(
         {for (final id in ruleExamples.keys) id: _open(id).hasUnknown},
-        {'hol': false, 'przycisk': false, 'dokladniej': true, 'wszystko': true, 'krok': false},
+        {'hol': false, 'przycisk': false, 'dokladniej': false, 'wszystko': true, 'krok': false},
       );
-      final d = _open('dokladniej');
-      expect((d.then.single as IfStep).cond, isA<LeafCond>().having((c) => c.kind, 'kind', LeafKind.unknown));
+      LeafCond only(Json c) => (_doc([_log], conditions: [c]).then.single as IfStep).cond! as LeafCond;
+      for (final c in [
+        {'moon': 'full'},
+        {'any': <Json>[]},
+        {
+          'any': [_night],
+          'opis': 1,
+        },
+        {
+          'device': 'a',
+          'point': 'temp',
+          'lt': {'device': 'b'},
+        },
+      ]) {
+        expect(only(c).kind, LeafKind.unknown, reason: '$c');
+      }
+      for (final s in [
+        {'stop': false},
+        {'skip': true},
+        {
+          'skip': {'skip': _log},
+        },
+        {
+          'repeat': 1,
+          'do': const [_log],
+        },
+        {
+          'wait': [_night],
+        },
+        {
+          'wait': [_night],
+          'for': 61,
+          'timeout': 60,
+        },
+      ]) {
+        final step = _doc([_log, s]).then.last;
+        expect(step, isA<LeafStep>().having((x) => x.kind, 'kind', StepKind.unknown), reason: '$s');
+        expect(step.toJson(), s);
+      }
     });
 
     test('lista blocks: z /api/automations i ze State, brak = pusta', () {
@@ -167,9 +224,9 @@ void main() {
         ..clear()
         ..add(
           IfStep(
-            AndCond(
+            JoinCond(
               LeafCond({..._night}),
-              AndCond(CmpCond(ValueBlock('a', 'temp'), 'gt', 20), LeafCond({'sun': 'day'})),
+              JoinCond(CmpCond(ValueBlock('a', 'temp'), 'gt', 20), LeafCond({'sun': 'day'})),
             ),
             [
               LeafStep({..._log}),
@@ -223,8 +280,9 @@ void main() {
         _log,
       ]);
       final inner = (list: (owner: d.then.first.id, key: 'then'), index: 0);
+      // Zła liczba powtórzeń: ta wersja go nie rozkłada, ale poziom liczy.
       StepBlock repeat(Json step) => LeafStep({
-        'repeat': 2,
+        'repeat': 1,
         'do': [step],
       });
       final branch = {
@@ -261,7 +319,7 @@ void main() {
     });
 
     test('operator obejmuje dotychczasowy warunek i zostawia puste gniazdo, którego nie da się zapisać', () {
-      final and = AndCond(null, null);
+      final and = JoinCond(null, null);
       expect(d.putCond(slot, and), isFalse);
       expect(and.a, isNotNull);
       expect(and.b, isNull);
@@ -272,7 +330,7 @@ void main() {
 
     test('usuwanie: warunek zostawia puste gniazdo, pomiar też', () {
       d.putCond(slot, CmpCond(ValueBlock('a', 'temp'), 'gt', 20));
-      final cmp = (s.cond! as AndCond).b! as CmpCond;
+      final cmp = (s.cond! as JoinCond).b! as CmpCond;
       d.remove(cmp.left!.id);
       expect(d.problems().single.slot, (owner: cmp.id, key: 'left'));
       d.remove(s.cond!.id);
@@ -292,6 +350,190 @@ void main() {
       ]);
       expect(step.problems().single.text, contains('przez'));
       expect(step.problems(features: {'condFor'}), isEmpty);
+    });
+  });
+
+  group('nowe bloki (etap 2b)', () {
+    LeafCond day() => LeafCond({'sun': 'day'});
+    LeafCond night() => LeafCond({..._night});
+
+    test('„lub”, „i”, „nie”: jedna lista na operator, „i” na górze to lista warunków reguły', () {
+      final d = _doc([_log], conditions: [_night]);
+      final s = d.then.single as IfStep;
+      s.cond = JoinCond(
+        JoinCond(JoinCond(night(), day(), any: true), day(), any: true),
+        NotCond(JoinCond(night(), day())),
+      );
+      expect(d.toAutomation().conditions, [
+        {
+          'any': [
+            _night,
+            {'sun': 'day'},
+            {'sun': 'day'},
+          ],
+        },
+        {
+          'not': {
+            'all': [
+              _night,
+              {'sun': 'day'},
+            ],
+          },
+        },
+      ]);
+      expect(d.needs.keys, unorderedEquals(['any', 'not', 'all']));
+      expect(CondBlock.depth(s.cond), 2);
+    });
+
+    test('operator obejmuje zajęte miejsce, „nie” też; puste miejsce blokuje zapis', () {
+      final d = _doc([_log], conditions: [_night]);
+      final s = d.then.single as IfStep, slot = (owner: s.id, key: 'if');
+      expect(d.putCond(slot, NotCond(null)), isFalse);
+      expect(CondBlock.toList(s.cond), [
+        {'not': _night},
+      ]);
+      final or = JoinCond(null, null, any: true);
+      d.putCond(slot, or);
+      expect(d.problems(features: {'any', 'not'}).single.slot, (owner: or.id, key: 'b'));
+      // Szkic z pustym miejscem wraca taki sam.
+      final back = RuleDoc.fromDraft(d.toDraft(), d.source);
+      expect(back.toDraft(), d.toDraft());
+      expect(back.problems(features: {'any', 'not'}).single.slot?.key, 'b');
+    });
+
+    test('najwyżej 5 poziomów operatorów; „i” na górze i ten sam operator w środku nie liczą się', () {
+      CondBlock nots(int n, CondBlock c) => n == 0 ? c : NotCond(nots(n - 1, c));
+      final d = _doc([_log], conditions: [_night]);
+      final s = d.then.single as IfStep, slot = (owner: s.id, key: 'if');
+      s.cond = nots(5, night());
+      expect(d.problems(features: {'not'}), isEmpty);
+      expect(d.canPut(slot, NotCond(null)), isFalse);
+      expect(d.canPut(slot, day()), isTrue, reason: '„i” na samej górze to lista');
+      s.cond = nots(6, night());
+      expect(d.problems(features: {'not'}).single.text, contains('5 poziomach'));
+      s.cond = JoinCond(JoinCond(night(), day(), any: true), JoinCond(night(), day(), any: true), any: true);
+      expect(d.condDepth, 1);
+    });
+
+    test('drugi pomiar: wyjęty zostawia liczbę', () {
+      final d = _doc(
+        [_log],
+        conditions: [
+          {'device': 'a', 'point': 'temp', 'lt': 20.5},
+        ],
+      );
+      final c = (d.then.single as IfStep).cond! as CmpCond, right = (owner: c.id, key: 'right');
+      expect(d.isHole(right), isFalse);
+      final other = ValueBlock('b', 'temp');
+      d.setSlot(right, other);
+      expect(c.toJson()['lt'], {'device': 'b', 'point': 'temp'});
+      expect(d.needs.keys, ['cmpPoint']);
+      expect(d.slotOf(other.id), right);
+      d.remove(other.id);
+      expect(c.toJson()['lt'], 20.5);
+      c.other = ValueBlock('', '');
+      expect(d.problems(features: {'cmpPoint'}).single.text, contains('z czym porównać'));
+    });
+
+    test('„powtórz” ma swoją listę i zajmuje poziom razem z „jeżeli”', () {
+      final d = _doc([_log]);
+      final repeat = RepeatStep(3, []);
+      d.then.add(repeat);
+      final ref = (owner: repeat.id, key: 'do');
+      expect(d.problems(features: {'repeat'}).single.text, contains('„powtórz”'));
+      expect(d.canInsert((list: ref, index: 0), IfStep(night(), [])), isTrue);
+      expect(d.canInsert((list: ref, index: 0), IfStep(night(), [RepeatStep(2, [])])), isFalse);
+      d.listOf(ref).add(LeafStep({'delay': 1}));
+      expect(d.toAutomation().then.last, {
+        'repeat': 3,
+        'do': [
+          {'delay': 1},
+        ],
+      });
+      expect(d.canMove(repeat.steps.single.id, up: true), isTrue);
+    });
+
+    test('„czekaj, aż”: „przez” nie dłuższe niż „najdłużej”', () {
+      final w = StepBlock.fromJson({
+        'wait': [_night],
+        'timeout': 60,
+      });
+      expect(w, isA<WaitStep>());
+      (w as WaitStep).setTimes(held: 120);
+      expect(w.toJson(), {
+        'wait': [_night],
+        'for': 120,
+        'timeout': 120,
+      });
+      w.setTimes(timeout: 30);
+      expect((w.held, w.timeout), (30, 30));
+      w.setTimes(held: 0);
+      expect(w.toJson().containsKey('for'), isFalse);
+    });
+
+    test('pominięty blok: zostaje w regule, jedyne „jeżeli” przestaje być warunkiem reguły', () {
+      final d = _doc([_log], conditions: [_night]);
+      final root = d.then.single as IfStep..skipped = true;
+      final a = d.toAutomation();
+      expect(a.conditions, isEmpty);
+      expect(a.then, [
+        {
+          'skip': {
+            'if': [_night],
+            'then': [_log],
+          },
+        },
+      ]);
+      expect(root.clone(fresh: true).skipped, isTrue);
+      expect(RuleDoc.of(a).then.single.skipped, isTrue);
+      expect(d.restartBreaksDelay, isFalse);
+    });
+
+    test('hub bez bloku: nowego nie da się zapisać, ten już zapisany tak', () {
+      final d = _doc([_log]);
+      d.then.add(LeafStep({'stop': true}));
+      expect(d.problems().single.text, contains('„zakończ regułę”'));
+      expect(d.problems(features: {'stop'}), isEmpty);
+      final e = _open('dokladniej');
+      _touch(e);
+      expect(e.problems(), isEmpty, reason: 'bez połączenia lista `blocks` bywa pusta');
+    });
+
+    test('miejsca z odpowiedzi huba', () {
+      final d = _doc([
+        {
+          'skip': {
+            'repeat': 2,
+            'do': [
+              {
+                'wait': [
+                  {
+                    'any': [
+                      _night,
+                      {
+                        'not': {'sun': 'day'},
+                      },
+                    ],
+                  },
+                ],
+                'timeout': 60,
+              },
+            ],
+          },
+        },
+        {'delay': 5},
+      ]);
+      final wait = (d.then.first as RepeatStep).steps.single as WaitStep;
+      final any = wait.cond! as JoinCond, not = any.b! as NotCond;
+      expect(d.blockAt('then[0].skip'), d.then.first.id);
+      expect(d.blockAt('then[0].skip.do[0]'), wait.id);
+      expect(d.blockAt('then[0].skip.do[0].wait[0]'), any.id);
+      expect(d.blockAt('then[0].skip.do[0].wait[0].any[0]'), any.a!.id);
+      expect(d.blockAt('then[0].skip.do[0].wait[0].any[1].not'), not.a!.id);
+      expect(d.blockAt('then[0].skip.do[0].wait[0].all[1]'), isNull);
+      expect(d.blockAt('then[7]'), isNull);
+      expect(d.blockOfHubProblem('then[0].skip.do[0] wait: timeout'), wait.id);
+      expect(d.blockOfHubProblem('taras: then[1] delay'), d.then.last.id);
     });
   });
 
@@ -358,7 +600,7 @@ void main() {
   test('powielony blok ma nowe id, kopia do cofania te same', () {
     final s = _open('przycisk').then.single as IfStep;
     expect(s.clone().id, s.id);
-    final copy = s.clone(fresh: true);
+    final copy = s.clone(fresh: true) as IfStep;
     expect({copy.id, copy.cond!.id, copy.then.single.id}.intersection({s.id, s.cond!.id, s.then.single.id}), isEmpty);
   });
 }

@@ -196,8 +196,7 @@ void main() {
     });
   });
 
-  // Wspólne wyniki warunków huba i aplikacji (support/automatyzacje-przyklady.json). `all` to tu lista warunków reguły;
-  // przypadki z blokami etapu 2 (`any`, `not`, porównanie dwóch pomiarów) poczekają na te bloki.
+  // Wspólne wyniki warunków huba i aplikacji (support/automatyzacje-przyklady.json).
   test('próba liczy warunki tak jak hub: tak, nie, brak danych', () {
     final eval =
         (jsonDecode(File('test/support/automatyzacje-przyklady.json').readAsStringSync()) as Map)['eval'] as Map;
@@ -207,20 +206,144 @@ void main() {
       night: now['night'] as bool,
       point: (device, point) => (states[device] as Map?)?[point],
     );
-    var checked = 0;
     for (final c in (eval['cases'] as List).cast<Map>()) {
       final cond = (c['cond'] as Map).cast<String, dynamic>();
-      final list = [
-        for (final x in cond['all'] as List? ?? [cond]) (x as Map).cast<String, dynamic>(),
-      ];
-      final d = _steps([
-        {'log': 'x'},
-      ], conditions: list);
-      if (d.hasUnknown) continue;
-      expect(evalCond((d.then.single as IfStep).cond, env).ok, c['result'], reason: '$cond');
-      checked++;
+      expect(evalCond(CondBlock.fromJson(cond), env).ok, c['result'], reason: '$cond');
     }
-    expect(checked, greaterThanOrEqualTo(11));
+  });
+
+  group('nowe bloki (etap 2b)', () {
+    final env = TrialEnv.live(catalog, sunrise: '06:41', sunset: '16:32', now: DateTime(2026, 1, 5, 19, 30));
+
+    test('zdania', () {
+      final d = _steps([
+        {
+          'wait': [
+            {
+              'any': [
+                {'sun': 'night'},
+                {
+                  'not': {
+                    'device': 'hub-dom',
+                    'point': 'weather.temp',
+                    'lt': {'device': 'ble-salon', 'point': 'temp'},
+                  },
+                },
+              ],
+            },
+          ],
+          'for': 60,
+          'timeout': 1800,
+        },
+        {
+          'repeat': 3,
+          'do': [
+            {'delay': 1},
+          ],
+        },
+        {'stop': true},
+      ]);
+      final said = [for (final s in d.then) text.sentence(d, s)];
+      expect(said.first, startsWith('czekaj, aż jest po zmroku lub nie '));
+      expect(said.first, endsWith('przez 1 min najdłużej 30 min'));
+      expect(said.skip(1), ['powtórz 3 razy', 'zakończ regułę']);
+    });
+
+    test('na półce tylko to, co hub zna', () {
+      Set<Type> kinds(Set<String> features) => {
+        for (final g in shelfGroups(catalog, features: features))
+          for (final i in g.items) i.block.runtimeType,
+      };
+      expect(kinds(const {}).intersection({WaitStep, RepeatStep, NotCond}), isEmpty);
+      expect(kinds(const {'wait', 'not'}).intersection({WaitStep, RepeatStep, NotCond}), {WaitStep, NotCond});
+      Iterable<JoinCond> joins(Set<String> f) => [
+        for (final g in shelfGroups(catalog, features: f))
+          for (final i in g.items) i.block,
+      ].whereType<JoinCond>();
+      expect(joins(const {}).map((j) => j.any), [false]);
+      expect(joins(const {'any'}).map((j) => j.any), [false, true]);
+    });
+
+    test('próba: pominięte znika, powtórzenie raz, „zakończ” kończy wszystko', () {
+      final d = _steps([
+        {
+          'skip': {'log': 'nie'},
+        },
+        {
+          'repeat': 5,
+          'do': [
+            {'delay': 1},
+            {
+              'if': [
+                {'sun': 'night'},
+              ],
+              'then': [
+                {'stop': true},
+              ],
+            },
+          ],
+        },
+        {'log': 'dalej'},
+      ]);
+      final said = [for (final s in runTrial(d, text, env)) s.text];
+      expect(said, hasLength(5));
+      expect(said[1], contains('5 razy'));
+      expect(said.last, contains('kończy'));
+    });
+
+    test('próba: wyniki z huba mają pierwszeństwo, „i” liczy się z części', () {
+      final d = _steps(
+        [
+          {'log': 'x'},
+        ],
+        conditions: [
+          {'sun': 'night'},
+          {'device': 'ble-okno', 'point': 'window', 'eq': true, 'for': 600},
+        ],
+      );
+      final hub = hubAnswers(
+        d,
+        RuleTest.fromJson({
+          'ok': true,
+          'problems': <Object>[],
+          'if': null,
+          'conditions': [
+            {'path': 'if[0]', 'result': true},
+            {'path': 'if[1]', 'result': null, 'now': true},
+            {'path': 'if[7]', 'result': true},
+          ],
+        }),
+      );
+      expect(hub, hasLength(2));
+      final local = runTrial(d, text, env), remote = runTrial(d, text, env, hub: hub);
+      expect(local.last.text, contains('zapisz w dzienniku'));
+      expect(remote.first.text, endsWith('Warunki sprawdził hub.'));
+      expect(remote.last.text, allOf(contains('Brak danych'), contains('nie śledzi'), contains('Pomijam')));
+    });
+
+    test('każdy nowy klocek ma układ, a jego gniazda i miejsca na bloki działają', () {
+      const all = {'any', 'all', 'not', 'wait', 'repeat', 'stop', 'skip', 'condFor', 'cmpPoint', 'timer'};
+      for (final g in shelfGroups(catalog, features: all)) {
+        for (final item in g.items) {
+          final b = item.create();
+          final d = _steps([]);
+          switch (b) {
+            case StepBlock():
+              d.then.add(b..skipped = true);
+            case CondBlock():
+              d.then.add(IfStep(b, []));
+            default:
+              continue;
+          }
+          final s = BlockScene();
+          BlockLayouter(doc: d, text: text, font: font).rule(320).place(0, 0, s);
+          expect(s.gaps.map((x) => x.ref).toSet(), d.gaps.toSet());
+          expect(s.slots.map((x) => x.ref).toSet(), d.slots.toSet());
+          final round = RuleDoc.of(d.toAutomation());
+          expect(round.hasUnknown, isFalse, reason: text.sentence(d, b));
+        }
+      }
+    });
   });
 
   test('szkice: zapis po kolei, osobno dla domu, usuwanie', () async {

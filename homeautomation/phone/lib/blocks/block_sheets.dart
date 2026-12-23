@@ -174,7 +174,7 @@ num? _parse(String? s) {
   return v != null && v.isFinite ? (v == v.roundToDouble() ? v.round() : v) : null;
 }
 
-/// Liczba: − / + co krok punktu albo wpisana po dotknięciu.
+/// Liczba: − / + co krok punktu albo wpisana po dotknięciu; [onOther] - „wybierz pomiar zamiast liczby”.
 Future<num?> pickNumber(
   BuildContext context,
   String title,
@@ -183,10 +183,12 @@ Future<num?> pickNumber(
   double? min,
   double? max,
   double step = 1,
+  bool whole = false,
+  VoidCallback? onOther,
 }) {
   var v = value;
   num clamp(num x) {
-    final r = snapToStep(x.toDouble(), 0.001).clamp(min ?? -1e9, max ?? 1e9);
+    final r = snapToStep(x.toDouble(), whole ? 1 : 0.001).clamp(min ?? -1e9, max ?? 1e9);
     return r == r.roundToDouble() ? r.round() : r;
   }
 
@@ -210,6 +212,15 @@ Future<num?> pickNumber(
               },
             ),
             const Text('Dotknij liczby, żeby ją wpisać.', textAlign: TextAlign.center),
+            if (onOther != null)
+              TextButton(
+                key: const Key('blockOther'),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  onOther();
+                },
+                child: const Text('Porównaj z innym pomiarem…'),
+              ),
             _done(() => Navigator.pop(ctx, v)),
           ],
         ),

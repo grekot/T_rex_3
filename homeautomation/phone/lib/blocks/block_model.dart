@@ -16,8 +16,14 @@ import '../models/json_utils.dart';
 /// Operatory porównania w kolejności, w jakiej szuka ich hub.
 const blockOps = ['eq', 'ne', 'gt', 'lt', 'gte', 'lte'];
 
-/// Tyle poziomów kroku „jeżeli” wykonuje hub (`ActionRun::MAX_IF_DEPTH`).
+/// Tyle poziomów „jeżeli” i „powtórz” razem wykonuje hub (`ActionRun::MAX_IF_DEPTH`).
 const maxIfDepth = 2;
+
+/// Tyle poziomów „i”, „lub” i „nie” razem przyjmuje hub.
+const maxCondDepth = 5;
+
+/// Tyle razy może się wykonać „powtórz”.
+const minRepeat = 2, maxRepeat = 100;
 
 /// Tyle akcji w jednej liście wykonuje hub (`ActionRun::MAX_ACTIONS`).
 const maxListActions = 50;
@@ -46,6 +52,13 @@ bool _isState(Json j, bool Function(Object?) value) {
 }
 
 bool _textOrBool(Object? v) => v is bool || v is String;
+
+/// Drugi pomiar w porównaniu: samo urządzenie i punkt.
+bool _isPoint(Object? v) => v is Map && v.length == 2 && _isText(v['device']) && _isText(v['point']);
+
+/// Lista map (warunków albo kroków); null = to nie ona.
+List<Json>? _maps(Object? v) =>
+    v is List && v.every((x) => x is Map) ? [for (final x in v) (x as Map).cast<String, dynamic>()] : null;
 
 /// Element drzewa. [id] zostaje przy kopiowaniu do historii (cofnij / ponów), więc zaznaczenie przeżywa cofnięcie.
 sealed class Block {
@@ -116,35 +129,62 @@ sealed class CondBlock extends Block {
   /// Pierwsze puste gniazdo na warunek w tym bloku (nie głębiej) albo null.
   String? get hole => null;
 
+  /// Obejmuje [c] pierwszym pustym gniazdem.
+  void fill(CondBlock c) {}
+
+  /// Bloki siedzące wprost w tym.
+  List<CondBlock?> get parts => const [];
+
   static CondBlock? fromJson(Json j) {
     if (j.isEmpty) return null;
-    if (_isState(j, (v) => v is num)) return CmpCond.fromJson(j);
+    if (_isState(j, (v) => v is num || _isPoint(v))) return CmpCond.fromJson(j);
+    if (j.length == 1) {
+      final key = j.keys.single, v = j[key];
+      if (key == 'not' && v is Map) return NotCond(fromJson(v.cast<String, dynamic>()));
+      // Operator z jednym warunkiem znaczy tyle co sam warunek.
+      if (key == 'any' || key == 'all') {
+        final list = _maps(v);
+        if (list != null && list.isNotEmpty) return fromList(list, any: key == 'any');
+      }
+    }
     return LeafCond(_copy(j));
   }
 
-  /// Lista z reguły (wszystkie muszą być spełnione) → „a i b i c” jako „(a i b) i c”.
-  static CondBlock? fromList(List<Json> list) {
+  /// Lista z reguły (wszystkie muszą być spełnione) albo z operatora → „a i b i c” jako „(a i b) i c”.
+  static CondBlock? fromList(List<Json> list, {bool any = false}) {
     if (list.isEmpty) return null;
     var node = fromJson(list.first);
     for (final j in list.skip(1)) {
-      node = AndCond(node, fromJson(j));
+      node = JoinCond(node, fromJson(j), any: any);
     }
     return node;
   }
 
   /// Odwrotność [fromList]; puste gniazdo = `{}`.
-  static List<Json> toList(CondBlock? c) => switch (c) {
-    null => [{}],
-    AndCond(:final a, :final b) => [...toList(a), ...toList(b)],
-    CmpCond() => [c.toJson()],
-    LeafCond(:final json) => [_copy(json)],
+  static List<Json> toList(CondBlock? c) => [for (final x in flatten(c)) json(x)];
+
+  static Json json(CondBlock? c) => switch (c) {
+    null => {},
+    JoinCond() => {
+      c.any ? 'any' : 'all': [for (final x in c.items) json(x)],
+    },
+    NotCond() => {'not': json(c.a)},
+    CmpCond() => c.toJson(),
+    LeafCond(json: final j) => _copy(j),
   };
 
   /// Warunki w kolejności z [toList] (null = puste gniazdo).
-  static List<CondBlock?> flatten(CondBlock? c) => switch (c) {
-    AndCond(:final a, :final b) => [...flatten(a), ...flatten(b)],
-    _ => [c],
-  };
+  static List<CondBlock?> flatten(CondBlock? c) => c is JoinCond && !c.any ? c.items : [c];
+
+  /// Poziomy „i”, „lub”, „nie” liczone jak w hubie: „i” na samej górze to sama lista, a „a i b i c” to jeden poziom.
+  static int depth(CondBlock? c) {
+    int of(CondBlock? c) => switch (c) {
+      JoinCond() => 1 + c.items.map(of).reduce(math.max),
+      NotCond() => 1 + of(c.a),
+      _ => 0,
+    };
+    return flatten(c).map(of).reduce(math.max);
+  }
 }
 
 enum LeafKind { state, sun, window, days, unknown }
@@ -171,56 +211,104 @@ class LeafCond extends CondBlock {
   LeafCond clone({bool fresh = false}) => LeafCond(_copy(json), id: fresh ? null : id);
 }
 
-/// Porównanie pomiaru z liczbą. Pomiar siedzi w gnieździe [left]; `null` = puste.
+/// Porównanie pomiaru z liczbą albo z drugim pomiarem. Pomiar siedzi w gnieździe [left]; `null` = puste.
 class CmpCond extends CondBlock {
-  CmpCond(this.left, this.op, this.right, {this.rest = const {}, int? id}) : super(id);
+  CmpCond(this.left, this.op, this.right, {this.other, this.rest = const {}, int? id}) : super(id);
 
   factory CmpCond.fromJson(Json j) {
     final op = opOf(j)!;
-    final device = j['device'] as String, point = j['point'] as String;
+    final device = j['device'] as String, point = j['point'] as String, right = j[op];
     return CmpCond(
       device.isEmpty || point.isEmpty ? null : ValueBlock(device, point),
       op,
-      j[op] as num,
+      right is num ? right : 20,
+      other: right is Map ? ValueBlock(right['device'] as String, right['point'] as String) : null,
       rest: _copy(j)..removeWhere((k, _) => k == 'device' || k == 'point' || k == op),
     );
   }
 
   ValueBlock? left;
   String op;
+
+  /// Liczba; czeka też pod drugim pomiarem i wraca po jego wyjęciu.
   num right;
+
+  /// Drugi pomiar zamiast liczby.
+  ValueBlock? other;
 
   /// Pozostałe pola, np. `for`.
   Json rest;
 
-  Json toJson() => {'device': left?.device ?? '', 'point': left?.point ?? '', op: right, ...rest};
+  Json toJson() => {
+    'device': left?.device ?? '',
+    'point': left?.point ?? '',
+    op: switch (other) {
+      null => right,
+      final o => {'device': o.device, 'point': o.point},
+    },
+    ...rest,
+  };
 
   @override
   CmpCond clone({bool fresh = false}) => CmpCond(
     left?.clone(fresh: fresh),
     op,
     right,
+    other: other?.clone(fresh: fresh),
     rest: _copy(rest),
     id: fresh ? null : id,
   );
 }
 
-/// „i” z dwoma gniazdami.
-class AndCond extends CondBlock {
-  AndCond(this.a, this.b, {int? id}) : super(id);
+/// „i” albo „lub” ([any]) z dwoma gniazdami.
+class JoinCond extends CondBlock {
+  JoinCond(this.a, this.b, {this.any = false, int? id}) : super(id);
 
   CondBlock? a;
   CondBlock? b;
+  bool any;
+
+  @override
+  List<CondBlock?> get parts => [a, b];
+
+  /// „a i b i c”: wszystkie części tego samego operatora po kolei, jak w zapisie.
+  List<CondBlock?> get items => [
+    for (final x in parts)
+      if (x is JoinCond && x.any == any) ...x.items else x,
+  ];
 
   @override
   String? get hole => a == null ? 'a' : (b == null ? 'b' : null);
 
   @override
-  AndCond clone({bool fresh = false}) => AndCond(
+  void fill(CondBlock c) => a == null ? a = c : b = c;
+
+  @override
+  JoinCond clone({bool fresh = false}) => JoinCond(
     a?.clone(fresh: fresh),
     b?.clone(fresh: fresh),
+    any: any,
     id: fresh ? null : id,
   );
+}
+
+/// „nie” z jednym gniazdem.
+class NotCond extends CondBlock {
+  NotCond(this.a, {int? id}) : super(id);
+
+  CondBlock? a;
+
+  @override
+  List<CondBlock?> get parts => [a];
+
+  @override
+  String? get hole => a == null ? 'a' : null;
+
+  @override
+  void fill(CondBlock c) => a = c;
+
+  @override
+  NotCond clone({bool fresh = false}) => NotCond(a?.clone(fresh: fresh), id: fresh ? null : id);
 }
 
 /// Pole `for` warunku („przez N min”) albo null.
@@ -228,7 +316,7 @@ num? condFor(CondBlock c) {
   final v = switch (c) {
     LeafCond(:final json) => json['for'],
     CmpCond(:final rest) => rest['for'],
-    AndCond() => null,
+    JoinCond() || NotCond() => null,
   };
   return v is num && v > 0 ? v : null;
 }
@@ -238,16 +326,31 @@ num? condFor(CondBlock c) {
 sealed class StepBlock extends Block {
   StepBlock(super.id);
 
-  StepBlock clone({bool fresh = false});
+  /// Pominięty: zostaje w regule jako `{"skip":{krok}}`, hub go nie wykonuje.
+  bool skipped = false;
 
-  Json toJson();
+  StepBlock _clone(bool fresh);
 
-  static StepBlock fromJson(Json j) => IfStep._parse(j) ?? LeafStep(_copy(j));
+  StepBlock clone({bool fresh = false}) => _clone(fresh)..skipped = skipped;
+
+  /// Sam krok, bez „pomiń”.
+  Json get _body;
+
+  Json toJson() => skipped ? {'skip': _body} : _body;
+
+  /// Listy kroków w środku, po kolei.
+  List<({String key, List<StepBlock> steps})> get lists => const [];
+
+  static StepBlock fromJson(Json j) {
+    final inner = j.length == 1 ? j['skip'] : null;
+    if (inner is Map && !inner.containsKey('skip')) return fromJson(inner.cast<String, dynamic>())..skipped = true;
+    return IfStep._parse(j) ?? WaitStep._parse(j) ?? RepeatStep._parse(j) ?? LeafStep(_copy(j));
+  }
 
   static List<StepBlock> fromList(List<Json> list) => [for (final j in list) fromJson(j)];
 }
 
-enum StepKind { set, bubble, delay, scene, notify, log, timerStart, timerReset, timerStop, unknown }
+enum StepKind { set, bubble, delay, scene, notify, log, timerStart, timerReset, timerStop, stop, unknown }
 
 class LeafStep extends StepBlock {
   LeafStep(this.json, {int? id}) : super(id);
@@ -257,12 +360,13 @@ class LeafStep extends StepBlock {
   /// Kolejność sprawdzania jak w hubie (`ActionRun::push`).
   StepKind get kind {
     final j = json, set = j['set'];
-    if (j.containsKey('if')) return StepKind.unknown;
+    if (const ['if', 'wait', 'repeat', 'skip'].any(j.containsKey)) return StepKind.unknown;
     if (_isText(j['device']) && set is Map) return set['bubble'] is Map ? StepKind.bubble : StepKind.set;
     if (j['delay'] is num) return StepKind.delay;
     if (_isText(j['scene'])) return StepKind.scene;
     if (_isText(j['log'])) return StepKind.log;
     if (_isText(j['notify'])) return StepKind.notify;
+    if (j['stop'] == true && !j.containsKey('timer')) return StepKind.stop;
     // Timer: dokładnie jedno z `start` (s), `reset`, `cancel`; `stop` znaczy w hubie „zakończ regułę”.
     if (!_isText(j['timer']) || j.containsKey('stop')) return StepKind.unknown;
     if (['start', 'reset', 'cancel'].where(j.containsKey).length != 1) return StepKind.unknown;
@@ -273,32 +377,37 @@ class LeafStep extends StepBlock {
   }
 
   @override
-  Json toJson() => _copy(json);
+  Json get _body => _copy(json);
 
   @override
-  LeafStep clone({bool fresh = false}) => LeafStep(_copy(json), id: fresh ? null : id);
+  LeafStep _clone(bool fresh) => LeafStep(_copy(json), id: fresh ? null : id);
+}
+
+/// Krok z gniazdem na warunek (klucz gniazda: `if`).
+sealed class CondStep extends StepBlock {
+  CondStep(this.cond, super.id);
+
+  CondBlock? cond;
 }
 
 /// „jeżeli … to” i „… w przeciwnym razie” ([otherwise] != null).
-class IfStep extends StepBlock {
-  IfStep(this.cond, this.then, {this.otherwise, this.rest = const {}, this.noThen = false, int? id}) : super(id);
+class IfStep extends CondStep {
+  IfStep(CondBlock? cond, this.then, {this.otherwise, this.rest = const {}, this.noThen = false, int? id})
+    : super(cond, id);
 
   static IfStep? _parse(Json j) {
-    final conds = j['if'], then = j['then'], other = j['else'];
-    bool maps(Object? v) => v is List && v.every((x) => x is Map);
-    if (!maps(conds) || (conds as List).isEmpty) return null;
-    if ((then != null && !maps(then)) || (other != null && !maps(other))) return null;
-    List<Json> list(Object? v) => [for (final x in (v as List? ?? const [])) (x as Map).cast<String, dynamic>()];
+    final conds = _maps(j['if']), then = _maps(j['then']), other = _maps(j['else']);
+    if (conds == null || conds.isEmpty) return null;
+    if ((j['then'] != null && then == null) || (j['else'] != null && other == null)) return null;
     return IfStep(
-      CondBlock.fromList(list(conds)),
-      StepBlock.fromList(list(then)),
-      otherwise: other == null ? null : StepBlock.fromList(list(other)),
+      CondBlock.fromList(conds),
+      StepBlock.fromList(then ?? const []),
+      otherwise: other == null ? null : StepBlock.fromList(other),
       rest: _copy(j)..removeWhere((k, _) => k == 'if' || k == 'then' || k == 'else'),
       noThen: then == null,
     );
   }
 
-  CondBlock? cond;
   final List<StepBlock> then;
   List<StepBlock>? otherwise;
 
@@ -309,7 +418,13 @@ class IfStep extends StepBlock {
   final bool noThen;
 
   @override
-  Json toJson() => {
+  List<({String key, List<StepBlock> steps})> get lists => [
+    (key: 'then', steps: then),
+    if (otherwise != null) (key: 'else', steps: otherwise!),
+  ];
+
+  @override
+  Json get _body => {
     'if': CondBlock.toList(cond),
     if (then.isNotEmpty || !noThen) 'then': [for (final s in then) s.toJson()],
     if (otherwise != null) 'else': [for (final s in otherwise!) s.toJson()],
@@ -317,7 +432,7 @@ class IfStep extends StepBlock {
   };
 
   @override
-  IfStep clone({bool fresh = false}) => IfStep(
+  IfStep _clone(bool fresh) => IfStep(
     cond?.clone(fresh: fresh),
     [for (final s in then) s.clone(fresh: fresh)],
     otherwise: otherwise == null ? null : [for (final s in otherwise!) s.clone(fresh: fresh)],
@@ -327,19 +442,103 @@ class IfStep extends StepBlock {
   );
 }
 
+/// „czekaj, aż … przez … najdłużej …”.
+class WaitStep extends CondStep {
+  WaitStep(CondBlock? cond, this.json, {int? id}) : super(cond, id);
+
+  static WaitStep? _parse(Json j) {
+    final conds = _maps(j['wait']), held = j['for'], timeout = j['timeout'];
+    if (conds == null || conds.isEmpty || j.containsKey('set')) return null;
+    if (timeout is! int || timeout < 1 || timeout > maxBlockSeconds) return null;
+    if (held != null && (held is! int || held < 0 || held > timeout)) return null;
+    return WaitStep(CondBlock.fromList(conds), _copy(j)..remove('wait'));
+  }
+
+  /// `timeout`, `for` i pola nieznane tej wersji.
+  final Json json;
+
+  int get timeout => json['timeout'] as int;
+
+  /// Ile warunki mają trwać bez przerwy (s).
+  int get held => json['for'] as int? ?? 0;
+
+  /// `for` nie może być dłuższe niż `timeout`.
+  void setTimes({int? held, int? timeout}) {
+    if (timeout != null) json['timeout'] = timeout;
+    if (held != null) held > 0 ? json['for'] = held : json.remove('for');
+    if (this.held <= this.timeout) return;
+    timeout != null ? json['for'] = this.timeout : json['timeout'] = this.held;
+  }
+
+  @override
+  Json get _body => {'wait': CondBlock.toList(cond), ..._copy(json)};
+
+  @override
+  WaitStep _clone(bool fresh) => WaitStep(cond?.clone(fresh: fresh), _copy(json), id: fresh ? null : id);
+}
+
+/// „powtórz n razy”.
+class RepeatStep extends StepBlock {
+  RepeatStep(this.count, this.steps, {this.rest = const {}, int? id}) : super(id);
+
+  static RepeatStep? _parse(Json j) {
+    final n = j['repeat'], steps = _maps(j['do']);
+    if (n is! int || n < minRepeat || n > maxRepeat || steps == null) return null;
+    return RepeatStep(n, StepBlock.fromList(steps), rest: _copy(j)..removeWhere((k, _) => k == 'repeat' || k == 'do'));
+  }
+
+  int count;
+  final List<StepBlock> steps;
+
+  /// Pola nieznane tej wersji.
+  Json rest;
+
+  @override
+  List<({String key, List<StepBlock> steps})> get lists => [(key: 'do', steps: steps)];
+
+  @override
+  Json get _body => {
+    'repeat': count,
+    'do': [for (final s in steps) s.toJson()],
+    ...rest,
+  };
+
+  @override
+  RepeatStep _clone(bool fresh) => RepeatStep(
+    count,
+    [for (final s in steps) s.clone(fresh: fresh)],
+    rest: _copy(rest),
+    id: fresh ? null : id,
+  );
+}
+
 // ------------------------------------------------------------------------------------------------ reguła
 
-/// Lista kroków: główna (`owner` = [RuleDoc.hat]) albo `then` / `else` bloku „jeżeli”.
+/// Lista kroków: główna (`owner` = [RuleDoc.hat]), `then` / `else` bloku „jeżeli” albo `do` bloku „powtórz”.
 typedef ListRef = ({int owner, String key});
 
 /// Miejsce między krokami: przed krokiem [index] listy [list].
 typedef GapRef = ({ListRef list, int index});
 
-/// Gniazdo: `if` bloku „jeżeli”, `a` / `b` operatora „i”, `left` porównania (na pomiar).
+/// Gniazdo: `if` bloku „jeżeli” i „czekaj, aż”, `a` / `b` operatora, `left` / `right` porównania (na pomiar).
 typedef SlotRef = ({int owner, String key});
 
 /// Główna lista pierwszego stosu.
 const ListRef mainList = (owner: hatId, key: 'then');
+
+/// Do czego służy nazwa z listy `blocks` huba (do komunikatu).
+const blockNames = {
+  'any': '„lub”',
+  'all': '„i” wewnątrz innego operatora',
+  'not': '„nie”',
+  'cmpPoint': 'porównania dwóch pomiarów',
+  'condFor': '„przez …” w tym miejscu',
+  'wait': '„czekaj, aż”',
+  'repeat': '„powtórz”',
+  'stop': '„zakończ regułę”',
+  'skip': 'pomijania bloków',
+  'timer': 'timera',
+};
 
 /// Kłopot z regułą; [block] - blok do wskazania, [slot] - puste gniazdo.
 typedef BlockProblem = ({int? block, SlotRef? slot, String text});
@@ -468,7 +667,7 @@ class RuleDoc {
   /// Dzięki temu ponowne zdarzenie przy niespełnionym warunku nie przerywa odliczania (plan pkt 2.1 i 4.2).
   IfStep? get _single {
     final s = then.length == 1 ? then.single : null;
-    return s is IfStep && s.otherwise == null && s.rest.isEmpty ? s : null;
+    return s is IfStep && !s.skipped && s.otherwise == null && s.rest.isEmpty ? s : null;
   }
 
   /// Blok, którego warunki zapiszą się jako warunek reguły; null = wszystkie „jeżeli” są krokami.
@@ -486,12 +685,24 @@ class RuleDoc {
     );
   }
 
+  /// Treść do sprawdzenia w hubie. Zawsze z drzewa, żeby miejsca z odpowiedzi trafiały w bloki ([blockAt]).
+  Json toTest() {
+    final root = _single;
+    return {
+      'name': name,
+      'mode': mode,
+      'when': [for (final w in when) _copy(w.json)],
+      'if': root == null ? const <Json>[] : CondBlock.toList(root.cond),
+      'then': [for (final s in root?.then ?? then) s.toJson()],
+    };
+  }
+
   /// Ponowne zdarzenie przerwie odliczanie, nawet gdy „jeżeli” wypadnie na „nie” (plan pkt 4.2).
   bool get restartBreaksDelay =>
       restart &&
       ruleIf == null &&
-      then.any((s) => s is IfStep) &&
-      steps.any((s) => s is LeafStep && s.kind == StepKind.delay);
+      then.any((s) => s is IfStep && !s.skipped) &&
+      _walk(then, active: true).any((s) => s is WaitStep || (s is LeafStep && s.kind == StepKind.delay));
 
   /// Timer, który uruchamia tę regułę i jest w niej uruchamiany znowu, ale nie na końcu: gdy skończy odliczać, zanim
   /// skończy się reguła, ten koniec przepadnie (API.md „Timer w regułach”).
@@ -500,13 +711,14 @@ class RuleDoc {
     final own = timerNames([for (final w in when) w.json]);
     String? walk(List<StepBlock> list, bool end) {
       for (final (i, s) in list.indexed) {
-        final last = end && i == list.length - 1;
-        switch (s) {
-          case LeafStep():
-            if (!last && s.kind == StepKind.timerStart && own.contains(s.json['timer'])) return '${s.json['timer']}';
-          case IfStep():
-            final found = walk(s.then, last) ?? walk(s.otherwise ?? const [], last);
-            if (found != null) return found;
+        if (s.skipped) continue;
+        final last = end && list.skip(i + 1).every((x) => x.skipped);
+        if (!last && s is LeafStep && s.kind == StepKind.timerStart && own.contains(s.json['timer'])) {
+          return '${s.json['timer']}';
+        }
+        for (final l in s.lists) {
+          final found = walk(l.steps, last && s is! RepeatStep);
+          if (found != null) return found;
         }
       }
       return null;
@@ -521,27 +733,77 @@ class RuleDoc {
       steps.any(
         (s) => switch (s) {
           LeafStep() => s.kind == StepKind.unknown,
-          IfStep() =>
-            s.rest.isNotEmpty || CondBlock.flatten(s.cond).any((c) => c is LeafCond && c.kind == LeafKind.unknown),
+          IfStep(:final rest) || RepeatStep(:final rest) => rest.isNotEmpty,
+          WaitStep() => s.json.keys.any((k) => k != 'for' && k != 'timeout'),
         },
-      );
+      ) ||
+      blocks.any((b) => b is LeafCond && b.kind == LeafKind.unknown);
 
-  bool get usesTimer => timerNames([
-    [for (final w in when) w.json],
-    [for (final s in then) s.toJson()],
-  ]).isNotEmpty;
+  /// Bloki spoza podstawowych (nazwy jak w `blocks` huba) i pierwszy klocek, który tego wymaga.
+  Map<String, int> get needs {
+    final out = <String, int>{};
+    void need(String name, Block b) => out.putIfAbsent(name, () => b.id);
+    void cond(CondBlock? c, {required bool top, required bool rule}) {
+      if (c == null) return;
+      final same = top && c is JoinCond && !c.any;
+      switch (c) {
+        case JoinCond():
+          if (!same) need(c.any ? 'any' : 'all', c);
+        case NotCond():
+          need('not', c);
+        case CmpCond():
+          if (c.other != null) need('cmpPoint', c);
+        case LeafCond():
+      }
+      if (!rule && condFor(c) != null) need('condFor', c);
+      for (final p in c.parts) {
+        // Ten sam operator w środku to dalej ta sama lista.
+        final joined = c is JoinCond && p is JoinCond && p.any == c.any;
+        if (joined) {
+          for (final x in p.items) {
+            cond(x, top: false, rule: rule);
+          }
+        } else {
+          cond(p, top: false, rule: rule);
+        }
+      }
+    }
+
+    for (final w in when) {
+      if (w.kind == EventKind.timer) need('timer', w);
+    }
+    final root = _single;
+    for (final s in steps) {
+      if (s.skipped) need('skip', s);
+      switch (s) {
+        case CondStep():
+          if (s is WaitStep) need('wait', s);
+          cond(s.cond, top: true, rule: s == root);
+        case RepeatStep():
+          need('repeat', s);
+        case LeafStep():
+          if (s.kind == StepKind.stop) need('stop', s);
+          if (const {StepKind.timerStart, StepKind.timerReset, StepKind.timerStop}.contains(s.kind)) need('timer', s);
+      }
+    }
+    return out;
+  }
+
+  /// Są bloki, których nie zna formularz („przez …” w kroku zna).
+  bool get beyondForm => hasUnknown || needs.keys.any((n) => n != 'condFor');
 
   // ---- przeglądanie
 
   /// Wszystkie kroki w kolejności na ekranie.
   Iterable<StepBlock> get steps => _walk(then);
 
-  static Iterable<StepBlock> _walk(List<StepBlock> list) sync* {
+  /// [active] - bez pominiętych i ich środka.
+  static Iterable<StepBlock> _walk(List<StepBlock> list, {bool active = false}) sync* {
     for (final s in list) {
+      if (active && s.skipped) continue;
       yield s;
-      if (s is IfStep) {
-        yield* _walk(s.then);
-        yield* _walk(s.otherwise ?? const []);
+      for (final l in s.lists) {
+        yield* _walk(l.steps, active: active);
       }
     }
   }
@@ -549,18 +811,20 @@ class RuleDoc {
   static Iterable<Block> _conds(CondBlock? c) sync* {
     if (c == null) return;
     yield c;
-    if (c is AndCond) {
-      yield* _conds(c.a);
-      yield* _conds(c.b);
+    for (final p in c.parts) {
+      yield* _conds(p);
     }
-    if (c is CmpCond && c.left != null) yield c.left!;
+    if (c is CmpCond) {
+      if (c.left != null) yield c.left!;
+      if (c.other != null) yield c.other!;
+    }
   }
 
   Iterable<Block> get blocks sync* {
     yield* when;
     for (final s in steps) {
       yield s;
-      if (s is IfStep) yield* _conds(s.cond);
+      if (s is CondStep) yield* _conds(s.cond);
     }
   }
 
@@ -570,8 +834,9 @@ class RuleDoc {
 
   List<StepBlock> listOf(ListRef ref) {
     if (isHat(ref.owner)) return then;
-    final s = find(ref.owner) as IfStep;
-    return ref.key == 'else' ? s.otherwise ??= [] : s.then;
+    final s = find(ref.owner)! as StepBlock;
+    if (s is IfStep && ref.key == 'else') return s.otherwise ??= [];
+    return s.lists.firstWhere((l) => l.key == ref.key).steps;
   }
 
   /// Gdzie jest krok [id] (null = to nie krok).
@@ -589,9 +854,8 @@ class RuleDoc {
     void walk(ListRef ref, List<StepBlock> list) {
       for (final (i, s) in list.indexed) {
         out.add((list: ref, index: i));
-        if (s is IfStep) {
-          walk((owner: s.id, key: 'then'), s.then);
-          if (s.otherwise != null) walk((owner: s.id, key: 'else'), s.otherwise!);
+        for (final l in s.lists) {
+          walk((owner: s.id, key: l.key), l.steps);
         }
       }
       out.add((list: ref, index: list.length));
@@ -602,41 +866,47 @@ class RuleDoc {
   }
 
   Block? slotValue(SlotRef s) => switch (find(s.owner)) {
-    final IfStep o when s.key == 'if' => o.cond,
-    final AndCond o => s.key == 'a' ? o.a : o.b,
-    final CmpCond o when s.key == 'left' => o.left,
+    final CondStep o when s.key == 'if' => o.cond,
+    final JoinCond o => s.key == 'a' ? o.a : o.b,
+    final NotCond o => o.a,
+    final CmpCond o => s.key == 'left' ? o.left : o.other,
     _ => null,
   };
 
   void setSlot(SlotRef s, Block? v) {
     switch (find(s.owner)) {
-      case final IfStep o:
+      case final CondStep o:
         o.cond = v as CondBlock?;
-      case final AndCond o:
+      case final JoinCond o:
         s.key == 'a' ? o.a = v as CondBlock? : o.b = v as CondBlock?;
+      case final NotCond o:
+        o.a = v as CondBlock?;
       case final CmpCond o:
-        o.left = v as ValueBlock?;
+        s.key == 'left' ? o.left = v as ValueBlock? : o.other = v as ValueBlock?;
       default:
     }
   }
 
   /// Gniazdo na pomiar (owal), a nie na warunek.
-  static bool isValueSlot(SlotRef s) => s.key == 'left';
+  static bool isValueSlot(SlotRef s) => s.key == 'left' || s.key == 'right';
+
+  /// Puste i czeka na blok. Prawa strona porównania bez pomiaru ma po prostu liczbę.
+  bool isHole(SlotRef s) => s.key != 'right' && slotValue(s) == null;
 
   /// Wszystkie gniazda, z góry na dół.
   List<SlotRef> get slots {
     final out = <SlotRef>[];
     void walk(SlotRef ref, CondBlock? c) {
       out.add(ref);
-      if (c is AndCond) {
-        walk((owner: c.id, key: 'a'), c.a);
-        walk((owner: c.id, key: 'b'), c.b);
+      if (c == null) return;
+      for (final (i, p) in c.parts.indexed) {
+        walk((owner: c.id, key: i == 0 ? 'a' : 'b'), p);
       }
-      if (c is CmpCond) out.add((owner: c.id, key: 'left'));
+      if (c is CmpCond) out.addAll([(owner: c.id, key: 'left'), (owner: c.id, key: 'right')]);
     }
 
     for (final s in steps) {
-      if (s is IfStep) walk((owner: s.id, key: 'if'), s.cond);
+      if (s is CondStep) walk((owner: s.id, key: 'if'), s.cond);
     }
     return out;
   }
@@ -650,7 +920,8 @@ class RuleDoc {
   int get ifDepth {
     int depth(List<StepBlock> l) => l.fold<int>(0, (m, s) {
       final int d = switch (s) {
-        IfStep() => 1 + math.max(depth(s.then), depth(s.otherwise ?? const [])),
+        IfStep() || RepeatStep() => 1 + s.lists.fold(0, (m, l) => math.max(m, depth(l.steps))),
+        WaitStep() => 0,
         LeafStep() => _rawDepth(s.json),
       };
       return math.max(m, d);
@@ -659,7 +930,7 @@ class RuleDoc {
     return depth(_single?.then ?? then);
   }
 
-  /// Krok [s] da się wstawić w [gap] bez przekroczenia [maxIfDepth] poziomów „jeżeli”.
+  /// Krok [s] da się wstawić w [gap] bez przekroczenia [maxIfDepth] poziomów „jeżeli” i „powtórz”.
   bool canInsert(GapRef gap, StepBlock s) {
     final list = listOf(gap.list);
     if (gap.index > list.length || list.length >= maxListActions) return false;
@@ -683,16 +954,25 @@ class RuleDoc {
     return v;
   }
 
+  /// Najgłębszy warunek w regule.
+  int get condDepth => steps.fold<int>(0, (m, s) => s is CondStep ? math.max(m, CondBlock.depth(s.cond)) : m);
+
+  /// Warunek [node] włożony w [slot] nie przekroczy [maxCondDepth] poziomów operatorów.
+  bool canPut(SlotRef slot, CondBlock node) {
+    final work = clone()..putCond(slot, node.clone());
+    return work.condDepth <= maxCondDepth || work.condDepth <= condDepth;
+  }
+
   /// Wkłada warunek w gniazdo. Zajętego niczego nie kasuje: operator z pustym gniazdem obejmuje dotychczasowy
   /// warunek, zwykły warunek łączy się z nim przez „i” (wynik true).
   bool putCond(SlotRef slot, CondBlock node) {
     final old = slotValue(slot) as CondBlock?;
     var joined = false;
     if (old != null) {
-      if (node is AndCond && node.hole != null) {
-        node.hole == 'a' ? node.a = old : node.b = old;
+      if (node.hole != null) {
+        node.fill(old);
       } else {
-        node = AndCond(old, node);
+        node = JoinCond(old, node);
         joined = true;
       }
     }
@@ -740,15 +1020,19 @@ class RuleDoc {
     if (then.isEmpty) add(null, 'Dodaj, co ma się stać.');
 
     final root = _single;
-    void cond(IfStep owner, SlotRef ref, CondBlock? c) {
+    void cond(CondStep owner, SlotRef ref, CondBlock? c) {
       switch (c) {
         case null:
           add(owner.id, 'Uzupełnij puste miejsce w warunku.', ref);
-        case AndCond():
-          cond(owner, (owner: c.id, key: 'a'), c.a);
-          cond(owner, (owner: c.id, key: 'b'), c.b);
+        case JoinCond() || NotCond():
+          for (final (i, p) in c.parts.indexed) {
+            cond(owner, (owner: c.id, key: i == 0 ? 'a' : 'b'), p);
+          }
         case CmpCond():
           if (c.left == null) add(c.id, 'Wybierz, co porównać.', (owner: c.id, key: 'left'));
+          if (c.other case ValueBlock(:final id, device: '') || ValueBlock(:final id, point: '')) {
+            add(id, 'Wybierz, z czym porównać.');
+          }
         case LeafCond():
           if (empty(c.json, const ['device', 'point'])) add(c.id, 'Wybierz urządzenie w warunku.');
       }
@@ -772,50 +1056,94 @@ class RuleDoc {
                 _ => 'Wybierz urządzenie.',
               });
             }
-          case IfStep():
+          case CondStep():
             cond(s, (owner: s.id, key: 'if'), s.cond);
-            if (s.then.isEmpty && (s.otherwise ?? const []).isEmpty) {
-              add(s.id, 'Włóż w „jeżeli” przynajmniej jeden blok.');
+            if (CondBlock.depth(s.cond) > maxCondDepth) {
+              add(s.id, '„i”, „lub” i „nie” mogą być razem najwyżej na $maxCondDepth poziomach.');
             }
-            walk(s.then);
-            walk(s.otherwise ?? const []);
+          case RepeatStep():
+        }
+        if (s.lists.isNotEmpty && s.lists.every((l) => l.steps.isEmpty)) {
+          add(s.id, 'Włóż w ${s is IfStep ? '„jeżeli”' : '„powtórz”'} przynajmniej jeden blok.');
+        }
+        for (final l in s.lists) {
+          walk(l.steps);
         }
       }
     }
 
     walk(then);
+    // Bloki, które hub już ma w tej regule, przepuszcza: bez połączenia lista `blocks` bywa pusta.
+    final known = RuleDoc.of(source).needs;
+    for (final e in needs.entries) {
+      if (e.key == 'condFor' || features.contains(e.key) || known.containsKey(e.key)) continue;
+      add(e.value, 'Ten hub nie zna jeszcze ${blockNames[e.key]}. Zaktualizuj hub.');
+    }
     if (ifDepth > maxIfDepth) add(null, '„jeżeli” i „powtórz” mogą być razem najwyżej na $maxIfDepth poziomach.');
     return out;
   }
 
   /// Blok, którego dotyczy błąd z huba, np. `then[0].else[1] if: brak akcji` albo `when[0] sun`; null = nie wiadomo.
-  int? blockOfHubProblem(String problem) {
-    final path = [
-      for (final m in RegExp(r'\b(when|if|then|else)\[(\d+)\]').allMatches(problem))
-        (m.group(1)!, int.parse(m.group(2)!)),
-    ];
-    if (path.isEmpty) return null;
-    T? at<T>(List<T> l, int i) => i < l.length ? l[i] : null;
-    final root = ruleIf;
-    if (path.first.$1 == 'when') return at(when, path.first.$2)?.id;
-    if (path.first.$1 == 'if') {
-      return root == null ? null : at(CondBlock.flatten(root.cond), path.first.$2)?.id ?? root.id;
-    }
-    List<StepBlock>? list = root?.then ?? then;
+  /// [test] - odpowiedź na [toTest], a nie na zapis.
+  int? blockOfHubProblem(String problem, {bool test = false}) {
+    // Zapisana reguła ma przed miejscem swoje id („taras: when[0] time”).
+    final m = RegExp(r'(?:^|\s)((?:when|if|then)\[\d+\]\S*)').firstMatch(problem);
+    return m == null ? null : _locate(m.group(1)!, test ? _single : ruleIf).id;
+  }
+
+  /// Blok w miejscu z odpowiedzi na [toTest], np. `then[1].wait[0].any[1].not`; null = nie ma tam bloku.
+  int? blockAt(String path) {
+    final r = _locate(path, _single);
+    return r.exact ? r.id : null;
+  }
+
+  /// Najgłębszy blok na ścieżce [path]; `exact` - doszła do końca.
+  ({int? id, bool exact}) _locate(String path, IfStep? root) {
     int? id;
-    for (final (i, (key, index)) in path.indexed) {
-      if (key == 'if') {
-        final s = find(id);
-        return s is IfStep ? at(CondBlock.flatten(s.cond), index)?.id ?? id : id;
+    var steps = root?.then ?? then;
+    // Lista warunków, w której jesteśmy, i ostatni warunek (dla `not`).
+    List<CondBlock?>? conds;
+    CondBlock? cond;
+    for (final (i, part) in path.split('.').indexed) {
+      final m = RegExp(r'^(\w+)(?:\[(\d+)\])?$').firstMatch(part);
+      if (m == null) return (id: id, exact: false);
+      final key = m.group(1)!, index = int.tryParse(m.group(2) ?? '') ?? 0;
+      if (key == 'skip') continue;
+      if (i == 0 && key == 'when') {
+        return index < when.length ? (id: when[index].id, exact: true) : (id: null, exact: false);
       }
-      if (i > 0) {
+      if (i == 0 && key == 'if') {
+        if (root == null) return (id: null, exact: false);
+        id = root.id;
+        conds = CondBlock.flatten(root.cond);
+      } else if (cond != null) {
+        final c = cond;
+        conds = switch (c) {
+          NotCond() when key == 'not' => [c.a],
+          JoinCond() when key == (c.any ? 'any' : 'all') => c.items,
+          _ => null,
+        };
+      } else if (i > 0) {
         final s = find(id);
-        list = s is IfStep ? (key == 'else' ? s.otherwise : s.then) : null;
+        if (s is CondStep && key == (s is WaitStep ? 'wait' : 'if')) {
+          conds = CondBlock.flatten(s.cond);
+        } else {
+          final l = s is StepBlock ? s.lists.where((l) => l.key == key).firstOrNull : null;
+          if (l == null) return (id: id, exact: false);
+          steps = l.steps;
+        }
       }
-      final next = at(list ?? const <StepBlock>[], index);
-      if (next == null) return id;
-      id = next.id;
+      if (conds != null) {
+        cond = index < conds.length ? conds[index] : null;
+        if (cond == null) return (id: id, exact: false);
+        id = cond.id;
+        conds = null;
+      } else if (cond != null || index >= steps.length) {
+        return (id: id, exact: false);
+      } else {
+        id = steps[index].id;
+      }
     }
-    return id;
+    return (id: id, exact: true);
   }
 }

@@ -389,7 +389,12 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   podnosi się po przytrzymaniu (myszą od razu), dotknięcie klocka na półce dokłada go bez przeciągania; dotknięcie
   białego pola - wybór z listy urządzeń. Pojedyncze „jeżeli … to” zapisuje się w `if` reguły. Próba ▶ liczy przebieg
   w telefonie i niczym nie steruje. Niezapisana reguła zostaje jako szkic na tym urządzeniu. Blok, którego aplikacja nie zna, jest
-  szary i zapisuje się bez zmian; bloki spoza podstawowych pokazują się dopiero, gdy hub poda je w `blocks`. Szerokie
+  szary i zapisuje się bez zmian; bloki spoza podstawowych pokazują się dopiero, gdy hub poda je w `blocks`: „lub”
+  (`any`), „i” w innym operatorze (`all`), „nie” (`not`), pomiar zamiast liczby w porównaniu (`cmpPoint`), „czekaj, aż”
+  (`wait`), „powtórz” (`repeat`), „zakończ regułę” (`stop`), „Pomiń blok” (`skip`, blok zostaje w regule blady).
+  Dotknięcie „i” zmienia je na „lub”. Najwyżej 2 poziomy „jeżeli” i „powtórz” razem, 5 poziomów operatorów. W domu
+  warunki w próbie ▶ liczy hub (`POST /api/automations/test`, też niczym nie steruje), a telefon tylko wtedy, gdy hub
+  nie odpowie albo jest starszy. Szerokie
   okno: półka z lewej, po prawej zaznaczony blok i przebieg próby, Delete, Ctrl+Z / Ctrl+Y.
   Automatyka może mieć kilka stosów, każdy z własnym „Kiedy”. W hubie to osobne reguły o wspólnym `group` (id pierwszej)
   i `order`; aplikacja pokazuje je jako jedną pozycję i zapisuje tylko zmienione. Formularz ich nie edytuje.
@@ -780,7 +785,7 @@ flutter test
   z `updatedAt`, błędna reguła, dziennik, czas), automatyki w domu i przez chmurę (`reload`), przypisanie węzła,
   powiadomienia; `automations_ui_test.dart`: formularz automatyki (słońce → powiadomienie, odrzucona reguła).
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
-  `support/automatyzacje-przyklady.json`), układ, półka, próba, szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
+  `support/automatyzacje-przyklady.json`), układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
 - `pc_token_test.dart`: kod komputera i wysyłka tokenów na atrapę `pair_pc.py` (403, 410).
 - `homes_test.dart`: dom, zaproszenie, dołączenie jedną operacją (klucze jak w regułach), wygasły kod, wyjście z domu,

@@ -119,7 +119,8 @@ void main() {
         ['uruchom timer światło na 10 min', 'zresetuj timer światło', 'zatrzymaj timer światło'],
       );
       expect(text.sentence(doc.stacks[3], doc.stacks[3].when.single), 'timer światło skończy odliczać');
-      expect(doc.usesTimer, isTrue);
+      expect(doc.stacks.every((s) => s.needs.keys.single == 'timer'), isTrue);
+      expect(AutomationDoc.of([doc.stacks.first.source.copyWith(extra: {})]).fitsForm, isFalse);
       for (final j in [
         {'timer': 'a'},
         {'timer': 'a', 'start': 0},

@@ -58,6 +58,10 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, S
   final state =
       states.where((p) => p.point.kind == PointKind.status && !RegExp(r'^in\d+$').hasMatch(p.point.key)).firstOrNull ??
       states.firstOrNull;
+  // „czekaj, aż” na przykład: czujka przestanie widzieć ruch.
+  final still = states
+      .where((p) => p.device.id == sensorInput?.device.id && p.point.key == sensorInput?.point.key)
+      .firstOrNull;
   Json stateJson(CatalogPoint? p, {int? held}) => {
     'device': p?.device.id ?? '',
     'point': p?.point.key ?? '',
@@ -78,6 +82,8 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, S
     samples.putIfAbsent(p.point.key, () => p);
   }
   final measured = samples.values.firstOrNull;
+  // Drugi pomiar tego samego rodzaju, np. temperatura na dworze.
+  final second = samples.values.skip(1).where((p) => p.point.unit == measured?.point.unit).firstOrNull;
   ValueBlock? sample() => measured == null ? null : ValueBlock(measured.device.id, measured.point.key);
 
   final switches = [
@@ -128,8 +134,20 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, S
         {'timer': timer, 'cancel': true},
       ])
         ShelfItem(LeafStep(j), requires: 'timer'),
+      ShelfItem(
+        WaitStep(LeafCond(still == null ? stateJson(state) : {...stateJson(still), 'eq': false}), {
+          'for': 60,
+          'timeout': 1800,
+        }),
+        requires: 'wait',
+      ),
     ]),
-    ShelfGroup('Logika', BlockColor.logic, [ShelfItem(IfStep(null, [])), ShelfItem(IfStep(null, [], otherwise: []))]),
+    ShelfGroup('Logika', BlockColor.logic, [
+      ShelfItem(IfStep(null, [])),
+      ShelfItem(IfStep(null, [], otherwise: [])),
+      ShelfItem(RepeatStep(3, []), requires: 'repeat'),
+      ShelfItem(LeafStep({'stop': true}), requires: 'stop'),
+    ]),
     ShelfGroup('Warunki', BlockColor.cond, [
       ShelfItem(LeafCond(stateJson(state))),
       ShelfItem(LeafCond({'sun': 'night'})),
@@ -143,10 +161,16 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, S
       if (samples.isEmpty) ShelfItem(ValueBlock('', '')),
     ]),
     ShelfGroup('Operatory', BlockColor.op, [
-      ShelfItem(AndCond(null, null)),
+      ShelfItem(JoinCond(null, null)),
+      ShelfItem(JoinCond(null, null, any: true), requires: 'any'),
+      ShelfItem(NotCond(null), requires: 'not'),
       ShelfItem(CmpCond(sample(), 'gt', 20)),
       ShelfItem(CmpCond(sample(), 'lt', 20)),
       ShelfItem(CmpCond(sample(), 'eq', 20)),
+      ShelfItem(
+        CmpCond(sample(), 'lt', 20, other: ValueBlock(second?.device.id ?? '', second?.point.key ?? '')),
+        requires: 'cmpPoint',
+      ),
     ]),
     ShelfGroup('Sceny', BlockColor.scene, [
       step({'scene': c.scenes.firstOrNull?.id ?? ''}),

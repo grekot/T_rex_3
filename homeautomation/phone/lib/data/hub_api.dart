@@ -170,6 +170,13 @@ class HubApi {
 
   Future<void> runAutomation(String id) async => _ok(await api.request('POST', '/api/automations/$id/run'));
 
+  /// Próba reguły: hub niczym nie steruje. Regułę z błędami też opisuje w odpowiedzi (`problems`), a nie wyjątkiem.
+  Future<RuleTest> testAutomation(Json rule) async {
+    final j = await api.request('POST', '/api/automations/test', body: rule);
+    if (j is! Map) throw const ThermostatException('Hub zwrócił nieoczekiwaną odpowiedź.');
+    return RuleTest.fromJson(j['conditions'] is List ? j.cast<String, dynamic>() : _ok(j));
+  }
+
   Future<List<HubLogEntry>> automationLog() => _log('/api/automations/log');
 
   Future<List<HubLogEntry>> sceneLog() => _log('/api/scenes/log');
@@ -200,10 +207,7 @@ class HubApi {
     if (j is Map && j['ok'] == false && j['error'] is String) throw HubTimerException(j['error'] as String);
     final r = _ok(j);
     final at = r['at'];
-    return (
-      id: asString(r['id'], 'id'),
-      at: at is num ? DateTime.fromMillisecondsSinceEpoch(at.toInt() * 1000) : null,
-    );
+    return (id: asString(r['id'], 'id'), at: at is num ? DateTime.fromMillisecondsSinceEpoch(at.toInt() * 1000) : null);
   }
 
   Future<void> cancelTimer(String id) async {

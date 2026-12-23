@@ -30,6 +30,12 @@ enum FieldKind {
 
   /// Nazwa timera.
   timer,
+
+  /// Najdłużej w „czekaj, aż”.
+  timeout,
+
+  /// Ile razy powtórzyć.
+  count,
   mode,
   join,
 }
@@ -48,7 +54,7 @@ class WordToken extends Token {
   final String text;
 }
 
-/// Białe pole z wartością; [flat] - pole operatora „i” bez strzałki; [round] - liczba w owalu.
+/// Białe pole z wartością; [flat] - pole operatora „i” / „lub” bez strzałki; [round] - liczba w owalu.
 class FieldToken extends Token {
   const FieldToken(this.text, this.ref, {this.flat = false, this.round = false, this.unset = false});
 
@@ -63,9 +69,12 @@ class FieldToken extends Token {
 
 /// Gniazdo na warunek albo pomiar.
 class SlotToken extends Token {
-  const SlotToken(this.ref);
+  const SlotToken(this.ref, {this.number});
 
   final SlotRef ref;
+
+  /// Liczba, która siedzi w gnieździe, dopóki nie ma tam pomiaru.
+  final FieldToken? number;
 }
 
 /// Przerywany kafel z podpowiedzią (pusty „Kiedy”).
@@ -209,20 +218,26 @@ class BlockText {
   List<Token> cond(CondBlock c) {
     final id = c.id;
     switch (c) {
-      case AndCond():
+      case JoinCond():
         return [
           SlotToken((owner: id, key: 'a')),
-          FieldToken('i', (block: id, kind: FieldKind.join), flat: true),
+          FieldToken(c.any ? 'lub' : 'i', (block: id, kind: FieldKind.join), flat: true),
           SlotToken((owner: id, key: 'b')),
         ];
+      case NotCond():
+        return [const WordToken('nie'), SlotToken((owner: id, key: 'a'))];
       case CmpCond():
         return [
           SlotToken((owner: id, key: 'left')),
           FieldToken(opSigns[c.op]!, (block: id, kind: FieldKind.op)),
-          FieldToken(c.left == null ? numberText(c.right) : catalog.number(c.left!.device, c.left!.point, c.right), (
-            block: id,
-            kind: FieldKind.number,
-          ), round: true),
+          SlotToken(
+            (owner: id, key: 'right'),
+            number: FieldToken(
+              c.left == null ? numberText(c.right) : catalog.number(c.left!.device, c.left!.point, c.right),
+              (block: id, kind: FieldKind.number),
+              round: true,
+            ),
+          ),
           ..._held(id, c.rest['for']),
         ];
       case LeafCond():
@@ -264,8 +279,30 @@ class BlockText {
 
   List<Token> step(StepBlock s) {
     final id = s.id;
-    if (s is IfStep) return [const WordToken('jeżeli'), SlotToken((owner: id, key: 'if')), const WordToken('to')];
-    final j = (s as LeafStep).json;
+    switch (s) {
+      case IfStep():
+        return [const WordToken('jeżeli'), SlotToken((owner: id, key: 'if')), const WordToken('to')];
+      case WaitStep():
+        return [
+          const WordToken('czekaj, aż'),
+          SlotToken((owner: id, key: 'if')),
+          ..._held(id, s.held),
+          const WordToken('najdłużej'),
+          FieldToken(durationText(s.timeout), (block: id, kind: FieldKind.timeout)),
+        ];
+      case RepeatStep():
+        return [
+          const WordToken('powtórz'),
+          FieldToken('${s.count}', (block: id, kind: FieldKind.count)),
+          const WordToken('razy'),
+        ];
+      case LeafStep():
+        return _leaf(s);
+    }
+  }
+
+  List<Token> _leaf(LeafStep s) {
+    final id = s.id, j = s.json;
     FieldToken field(String text, FieldKind kind) =>
         FieldToken(text.isEmpty ? 'wpisz…' : text, (block: id, kind: kind), unset: text.isEmpty);
     switch (s.kind) {
@@ -315,6 +352,8 @@ class BlockText {
         ];
       case StepKind.log:
         return [const WordToken('zapisz w dzienniku'), field('${j['log']}', FieldKind.text)];
+      case StepKind.stop:
+        return const [WordToken('zakończ regułę')];
       case StepKind.unknown:
         return const [WordToken('nieznany blok')];
     }
@@ -329,8 +368,8 @@ class BlockText {
             FieldToken(:final text) ||
             HintToken(:final text) ||
             UnknownToken(:final text) => text,
-            SlotToken(:final ref) => switch (doc.slotValue(ref)) {
-              null => 'puste miejsce',
+            SlotToken(:final ref, :final number) => switch (doc.slotValue(ref)) {
+              null => number?.text ?? 'puste miejsce',
               final v => sentence(doc, v),
             },
             BreakToken() => '',
