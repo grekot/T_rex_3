@@ -14,10 +14,11 @@ class RuleDrafts {
   late final TextCache _cache = _given ?? PrefsTextCache();
 
   static const newPrefix = 'new-';
+  static const keyPrefix = 'rule_drafts_';
 
   static String newKey() => '$newPrefix${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
 
-  String get _key => 'rule_drafts_$homeId';
+  String get _key => '$keyPrefix$homeId';
 
   Future<void> _last = Future.value();
 

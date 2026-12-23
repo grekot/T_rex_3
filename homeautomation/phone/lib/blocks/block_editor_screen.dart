@@ -22,6 +22,7 @@ import '../ui/clock_bubble.dart' show showBubbleDialog;
 import '../ui/widgets.dart' show showTextInputDialog;
 import 'block_automation.dart';
 import 'block_catalog.dart';
+import '../platform.dart';
 import 'block_drafts.dart';
 import 'block_layout.dart';
 import 'block_model.dart';
@@ -1445,9 +1446,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Nie zapisano zmian'),
-        content: const Text(
-          'Szkic zostanie w tym urządzeniu i wrócisz do niego z listy automatyk. Hub go nie zobaczy.',
-        ),
+        content: Text('Szkic zostanie $inThisDevice i wrócisz do niego z listy automatyk. Hub go nie zobaczy.'),
         actions: [
           TextButton(
             key: const Key('blockDiscard'),

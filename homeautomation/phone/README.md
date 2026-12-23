@@ -709,6 +709,39 @@ Budowanie lokalnie: `flutter build windows --release` (wynik w `build\windows\x6
 - Wymaga Visual Studio 2022 **17.14+** (MSVC 14.44) z „Desktop development with C++”.
 - Firebase C++ SDK 14.1.0 z FlutterFire na starszym MSVC kończy się błędem linkera (`__std_find_first_of_trivial_pos_1`, `_Avx2WmemEnabled`).
 
+## Strona z edytorem automatyk (WWW)
+
+Osobne wejście `lib/main_web.dart` (`lib/web/`): logowanie, dom, lista automatyk i edytor z puzli z tego samego kodu.
+Bez sterowania urządzeniami i reszty aplikacji. **Nigdzie nie jest opublikowana.**
+
+Podgląd na tym komputerze (serwer słucha tylko na `localhost:8787`; `--port`, `--no-build`):
+
+```bash
+node tools/www.mjs --demo                                # wymyślony dom, bez konta
+node tools/www.mjs --config <ścieżka>/firebase_options.dart   # prawdziwe konto i prawdziwy dom
+```
+
+`--config` podmienia `lib/firebase_options.dart` tylko na czas budowy. Podgląd z atrapą (`tool/web_demo/`) to osobne
+wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old|picky|mute`.
+
+- **Tylko chmura**: strona nie szuka urządzeń w sieci i nie łączy się z hubem. Pisze wyłącznie
+  `homes/{h}/automations/{id}` i polecenie `{"reload":true}` (`AutomationsOnlyStore`); reguły bazy bez zmian, więc
+  automatyki widzi i zmienia tylko właściciel domu. Próbę ▶ liczy przeglądarka.
+- **Po zapisie** strona mówi, co wiadomo (`WebAutomations`): hub nie potwierdza przez chmurę pojedynczej reguły.
+  Zna jednak liczbę włączonych reguł, które hub wykonuje (`automations` w State), i wpis `unreadable` w dzienniku:
+  - liczba zmieniła się zgodnie z zapisem → „hub ma już zmiany”; jest mniejsza niż w bazie → „hub nie wykonuje”;
+  - zmiana istniejącej reguły nie zmienia liczby → strona mówi, że hub tego nie potwierdza;
+  - hub offline albo milczy → „zapisane w chmurze”, hub pobierze później.
+- **Nowe bloki** z `blocks` w State huba (chmura); bez nich tylko podstawowe i informacja nad listą.
+- **Równoczesna edycja**: przed zapisem strona sprawdza `updatedAt` w bazie. Gdy regułę zmieniono albo usunięto gdzie
+  indziej, nic nie zapisuje i ostrzega; drugi „Zapisz” świadomie zastępuje tamtą wersję. Aplikacja w telefonie tego
+  nie sprawdza: wygrywa nowszy zapis całej reguły.
+- **W przeglądarce** zostaje sesja Firebase, szkice, wybrany dom i ikony urządzeń; wylogowanie kasuje wszystko (o szkice
+  pyta). Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera z serwerów Google.
+- **Hosting** (przygotowany, nieuruchomiony): `firebase.json` i `.firebaserc`, projekt `zakupy-8ec54`, proponowana
+  strona `homeautomation-automatyki`, `Cache-Control: no-cache`. Pierwsze wejście to ok. 1,1 MB z hostingu, następne
+  kilka kB do czasu nowej wersji.
+
 ## Atrapy urządzeń (bez sprzętu)
 
 `tool/fake_device.dart` uruchamia serwer zgodny z kontraktem v2.
@@ -787,6 +820,8 @@ flutter test
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
   `support/automatyzacje-przyklady.json`), układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
+- `web/`: strona z edytorem - co może zapisać, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
+  równoczesna edycja, ekrany, wylogowanie.
 - `pc_token_test.dart`: kod komputera i wysyłka tokenów na atrapę `pair_pc.py` (403, 410).
 - `homes_test.dart`: dom, zaproszenie, dołączenie jedną operacją (klucze jak w regułach), wygasły kod, wyjście z domu,
   `deviceIndex` (właściciel / domownik), zmiana i odebranie uprawnień; `_all` i wyjątki; `describe` (klucze z kropką, Set); pulpity (JSON z kontraktu, chmura + kopia

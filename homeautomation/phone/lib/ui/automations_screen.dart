@@ -193,16 +193,38 @@ String describeAction(DeviceHub hub, Json j) {
 
 /// „Automatyki” huba: lista z włącznikiem, diagnostyka (problemy, wschód/zachód, czas), uruchom teraz, dziennik.
 class AutomationsScreen extends StatefulWidget {
-  const AutomationsScreen({super.key, required this.hub, required this.controller, this.service, this.drafts});
+  const AutomationsScreen({
+    super.key,
+    required this.hub,
+    required this.controller,
+    this.service,
+    this.drafts,
+    this.blocksOnly = false,
+    this.title,
+    this.banner,
+    this.actions = const [],
+    this.refresh,
+  });
 
   final DeviceHub hub;
 
   /// Kontroler huba.
   final DeviceController<Object?, Object?> controller;
 
-  /// Do testów.
+  /// Strona z edytorem i testy.
   final HubAutomations? service;
   final RuleDrafts? drafts;
+
+  /// Strona z edytorem: tylko puzle, bez formularza i dziennika.
+  final bool blocksOnly;
+  final Widget? title;
+
+  /// Zamiast wiersza „Edycja w hubie / przez chmurę”.
+  final Widget? banner;
+  final List<Widget> actions;
+
+  /// Lista czyta się od nowa po zmianie.
+  final Listenable? refresh;
 
   @override
   State<AutomationsScreen> createState() => _AutomationsScreenState();
@@ -224,11 +246,20 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_load != null) return;
-    final cloud = Services.of(context).cloud;
-    _service =
-        widget.service ??
-        HubAutomations(hub: widget.controller, store: cloud.available ? cloud.store : null, homeId: cloud.homeId);
+    _service = widget.service ?? _fromCloud();
+    widget.refresh?.addListener(_reload);
     _reload();
+  }
+
+  HubAutomations _fromCloud() {
+    final cloud = Services.of(context).cloud;
+    return HubAutomations(hub: widget.controller, store: cloud.available ? cloud.store : null, homeId: cloud.homeId);
+  }
+
+  @override
+  void dispose() {
+    widget.refresh?.removeListener(_reload);
+    super.dispose();
   }
 
   void _reload() {
@@ -312,7 +343,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
           draftId: draft,
           info: info ?? const AutomationsInfo(),
           drafts: _drafts,
-          openForm: _form,
+          openForm: widget.blocksOnly ? null : _form,
         ),
       ),
     );
@@ -388,7 +419,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Automatyki'),
+        title: widget.title ?? const Text('Automatyki'),
         actions: [
           IconButton(
             key: const Key('automationTemplates'),
@@ -396,8 +427,9 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
             icon: const Icon(Icons.auto_awesome_outlined),
             onPressed: _fromTemplate,
           ),
-          IconButton(tooltip: 'Dziennik', icon: const Icon(Icons.history), onPressed: _log),
+          if (!widget.blocksOnly) IconButton(tooltip: 'Dziennik', icon: const Icon(Icons.history), onPressed: _log),
           IconButton(tooltip: 'Odśwież', icon: const Icon(Icons.refresh), onPressed: _reload),
+          ...widget.actions,
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -421,20 +453,24 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
           }
           final info = snap.data;
           if (info == null) return const Center(child: CircularProgressIndicator());
+          // Sama lista na całej stronie: na szerokim ekranie przełącznik i menu nie uciekają na brzegi.
+          final wide = MediaQuery.sizeOf(context).width - 880;
+          final side = widget.blocksOnly && wide > 0 ? wide / 2 : 0.0;
           return ListView(
-            padding: const EdgeInsets.only(bottom: 96),
+            padding: EdgeInsets.fromLTRB(side, 0, side, 96),
             children: [
-              ListTile(
-                leading: Icon(_service.isLocal ? Icons.home_outlined : Icons.cloud_outlined),
-                title: Text(_service.isLocal ? 'Edycja w hubie (sieć domowa)' : 'Edycja przez chmurę'),
-                subtitle: Text(
-                  [
-                    if (info.sunrise != null) 'wschód ${info.sunrise}, zachód ${info.sunset}',
-                    if (!_service.isLocal) 'hub pobierze zmiany od razu (reload)',
-                    if (info.pendingSync > 0) 'do wysłania do chmury: ${info.pendingSync}',
-                  ].join(' · '),
-                ),
-              ),
+              widget.banner ??
+                  ListTile(
+                    leading: Icon(_service.isLocal ? Icons.home_outlined : Icons.cloud_outlined),
+                    title: Text(_service.isLocal ? 'Edycja w hubie (sieć domowa)' : 'Edycja przez chmurę'),
+                    subtitle: Text(
+                      [
+                        if (info.sunrise != null) 'wschód ${info.sunrise}, zachód ${info.sunset}',
+                        if (!_service.isLocal) 'hub pobierze zmiany od razu (reload)',
+                        if (info.pendingSync > 0) 'do wysłania do chmury: ${info.pendingSync}',
+                      ].join(' · '),
+                    ),
+                  ),
               if (!info.timeKnown)
                 Card(
                   color: cs.errorContainer,
@@ -511,7 +547,8 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                     onSelected: (v) => _menu(stacks, v),
                     itemBuilder: (_) => [
                       // Formularz zna tylko jeden stos.
-                      if (stacks.length == 1) const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
+                      if (stacks.length == 1 && !widget.blocksOnly)
+                        const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
                       if (_service.isLocal) const PopupMenuItem(value: 'run', child: Text('Uruchom teraz')),
                       const PopupMenuItem(value: 'delete', child: Text('Usuń')),
                     ],

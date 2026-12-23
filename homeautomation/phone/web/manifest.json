@@ -1,12 +1,11 @@
 {
-    "name": "HomeAutomation",
-    "short_name": "HomeAutomation",
+    "name": "Automatyki - HomeAutomation",
+    "short_name": "Automatyki",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "Aplikacja do sterowania termostatem SmartTermostatOLED",
-    "orientation": "portrait-primary",
+    "background_color": "#FFF8F6",
+    "theme_color": "#E8590C",
+    "description": "Edytor automatyk z puzli",
     "prefer_related_applications": false,
     "icons": [
         {

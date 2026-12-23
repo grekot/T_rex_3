@@ -10,13 +10,13 @@ import 'hub_api.dart';
 /// = teraz i Set `{"reload":true}` do huba (pobiera od razu). Pisze tylko właściciel / `config` na hubie.
 class HubAutomations {
   HubAutomations({required this.hub, this.store, this.homeId, DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
+    : clock = clock ?? DateTime.now;
 
   /// Kontroler huba (lokalnie albo przez chmurę).
   final DeviceController<Object?, Object?> hub;
   final CloudStore? store;
   final String? homeId;
-  final DateTime Function() _clock;
+  final DateTime Function() clock;
 
   HubApi? get _local => hub.localApi == null ? null : HubApi(hub.localApi!);
 
@@ -40,7 +40,7 @@ class HubAutomations {
 
   /// Rzuca [HubInvalidException] z listą problemów, gdy hub odrzuci regułę.
   Future<void> save(Automation a) async {
-    final now = _clock().millisecondsSinceEpoch;
+    final now = clock().millisecondsSinceEpoch;
     final local = _local;
     if (local != null) {
       await local.putAutomation(a, updatedAt: now);

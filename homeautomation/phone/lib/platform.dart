@@ -21,5 +21,8 @@ bool get hasPhoneLocation => canSetUpDevices;
 /// „telefon” albo „komputer” - w tekstach typu „Z telefonu”, „ten telefon”.
 String get thisDeviceName => isDesktop ? 'komputer' : 'telefon';
 
+/// Gdzie zostaje szkic reguły.
+String get inThisDevice => kIsWeb ? 'w tej przeglądarce' : 'w tym urządzeniu';
+
 /// „Z telefonu” / „Z komputera”.
 String get fromThisDevice => isDesktop ? 'Z komputera' : 'Z telefonu';
