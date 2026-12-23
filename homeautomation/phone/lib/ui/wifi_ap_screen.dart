@@ -24,9 +24,9 @@ class WifiApScreen extends StatefulWidget {
     : this(
         key: key,
         deviceName: c.device.name,
-        load: () async => c.localApi!.wifiAp(),
-        scan: () => c.localApi!.wifiScan(),
-        pin: (b) => c.localApi!.wifiPin(b),
+        load: () async => c.adminApi!.wifiAp(),
+        scan: () => c.adminApi!.wifiScan(),
+        pin: (b) => c.adminApi!.wifiPin(b),
       );
 
   final String deviceName;

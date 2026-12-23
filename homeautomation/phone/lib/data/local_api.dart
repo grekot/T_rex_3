@@ -128,8 +128,13 @@ class PhoneClient {
 
 /// Klient HTTP termostatu w sieci lokalnej (pkt 2 i 3 kontraktu).
 class LocalApi {
-  LocalApi(this.endpoint, {this.token, http.Client? client, this.timeout = const Duration(seconds: 5)})
-    : _client = client ?? http.Client() {
+  LocalApi(
+    this.endpoint, {
+    this.token,
+    http.Client? client,
+    this.timeout = const Duration(seconds: 5),
+    this.atLeast = Duration.zero,
+  }) : _client = client ?? http.Client() {
     if (!isLocalNetworkHost(endpoint.host)) {
       throw ThermostatException(
         'Adres ${endpoint.host} nie jest adresem sieci lokalnej - termostat mówi bez szyfrowania, '
@@ -145,7 +150,15 @@ class LocalApi {
   final LocalEndpoint endpoint;
   final String? token;
   final Duration timeout;
+
+  /// Najkrótsze czekanie, także gdy ekran prosi o mniej (droga przez chmurę sama pilnuje czasu).
+  final Duration atLeast;
   final http.Client _client;
+
+  Duration _limit(Duration? t) {
+    final d = (t ?? timeout) * patience;
+    return d < atLeast ? atLeast : d;
+  }
 
   void close() => _client.close();
 
@@ -248,9 +261,7 @@ class LocalApi {
     if (token != null) req.headers['Authorization'] = 'Bearer $token';
     final http.Response res;
     try {
-      res = await http.Response.fromStream(
-        await _client.send(req).timeout((timeout ?? this.timeout) * patience),
-      ).timeout((timeout ?? this.timeout) * patience);
+      res = await http.Response.fromStream(await _client.send(req).timeout(_limit(timeout))).timeout(_limit(timeout));
     } on TimeoutException {
       throw UnreachableException('Urządzenie ${endpoint.display} nie odpowiada.');
     } on http.ClientException catch (e) {
@@ -293,7 +304,9 @@ class LocalApi {
     final j = await _send('POST', '/api/wifi/scan', body: const {});
     if (j['ok'] == false) {
       throw ThermostatException(
-        j['error'] == 'busy' ? wifiScanRefusal(asStringOrNull(j['reason'], 'reason')) : describeApiError(asStringOrNull(j['error'], 'error')),
+        j['error'] == 'busy'
+            ? wifiScanRefusal(asStringOrNull(j['reason'], 'reason'))
+            : describeApiError(asStringOrNull(j['error'], 'error')),
       );
     }
   }
@@ -457,9 +470,7 @@ class LocalApi {
 
     final http.Response res;
     try {
-      res = await http.Response.fromStream(
-        await _client.send(req).timeout((timeout ?? this.timeout) * patience),
-      ).timeout((timeout ?? this.timeout) * patience);
+      res = await http.Response.fromStream(await _client.send(req).timeout(_limit(timeout))).timeout(_limit(timeout));
     } on TimeoutException {
       throw UnreachableException('Urządzenie ${endpoint.display} nie odpowiada.');
     } on http.ClientException catch (e) {

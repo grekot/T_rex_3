@@ -1458,10 +1458,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     RuleTest? test;
     final asked = stack.toTest();
     final service = widget.service;
-    if (_features.isNotEmpty && service != null && service.isLocal) {
+    if (_features.isNotEmpty && service != null && service.canAsk) {
       setState(() => _testing = true);
       try {
-        test = await service.test(asked).timeout(const Duration(seconds: 5));
+        test = await service.test(asked).timeout(Duration(seconds: service.isLocal ? 5 : 15));
       } on Object {
         // starszy hub albo brak odpowiedzi
       }
@@ -2346,7 +2346,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
                     ],
                     if ((widget.openForm != null || widget.openSceneForm != null) && doc.fitsForm)
                       const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
-                    if (!_isNew && !doc.changed && (_isScene || widget.service!.isLocal))
+                    if (!_isNew && !doc.changed && (_isScene || widget.service!.canAsk))
                       const PopupMenuItem(value: 'run', child: Text('Uruchom naprawdę…')),
                   ],
                 ),

@@ -36,6 +36,9 @@ class PairedDevice {
   /// Wariant firmware (`deskclock-n16r8`…, pkt 3e) - dla nazwy handlowej; null = nieznany.
   final String? fwId;
 
+  /// Urządzenie innej firmy albo czujnik Bluetooth za hubem - bez API węzła (WiFi, telefony, firmware, ntfy).
+  bool get isForeign => via != null && RegExp(r'^(ble|shelly|tasmota|ewelink|sonoff|tuya)-').hasMatch(id);
+
   /// Nazwa handlowa (Aura Solo / Duet / Radio) albo typ.
   String get typeLabel => deviceTypeLabel(type, fwId);
 

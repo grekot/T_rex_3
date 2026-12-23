@@ -102,16 +102,16 @@ class _BtNodeSectionState extends State<BtNodeSection> {
   bool _loading = false;
   Timer? _timer;
 
-  /// Hub, do którego bramka należy (`via`), inaczej pierwszy z połączeniem lokalnym.
+  /// Hub, do którego bramka należy (`via`), inaczej pierwszy, z którym da się rozmawiać.
   DeviceController<Object?, Object?>? get _hubController {
     final hubs = widget.hub?.hubs ?? const [];
-    return hubs.where((h) => h.device.id == c.device.via && h.localApi != null).firstOrNull ??
-        hubs.where((h) => h.localApi != null).firstOrNull;
+    return hubs.where((h) => h.device.id == c.device.via && h.adminApi != null).firstOrNull ??
+        hubs.where((h) => h.adminApi != null).firstOrNull;
   }
 
   HubApi? get _api {
     if (widget.hubApi != null) return widget.hubApi;
-    final local = _hubController?.localApi;
+    final local = _hubController?.adminApi;
     return local == null ? null : HubApi(local);
   }
 
@@ -119,7 +119,7 @@ class _BtNodeSectionState extends State<BtNodeSection> {
   void initState() {
     super.initState();
     unawaited(_load());
-    _timer = Timer.periodic(widget.refresh ?? const Duration(seconds: 15), (_) => _load());
+    _timer = Timer.periodic(widget.refresh ?? Duration(seconds: _hubController?.isLocal ?? true ? 15 : 60), (_) => _load());
   }
 
   @override

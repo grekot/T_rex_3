@@ -24,7 +24,7 @@ class _PhonesScreenState extends State<PhonesScreen> {
 
   Future<(List<PhoneClient>, String?)> _fetch() async {
     final c = widget.controller;
-    final me = await c.localApi?.me().catchError((_) => const MeInfo(id: '', uid: '', access: AccessLevel.none));
+    final me = await c.adminApi?.me().catchError((_) => const MeInfo(id: '', uid: '', access: AccessLevel.none));
     return (await c.phones(), me?.id);
   }
 
@@ -158,12 +158,15 @@ class _PhonesScreenState extends State<PhonesScreen> {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: Text('Telefony · ${widget.controller.device.name}')),
-      floatingActionButton: FloatingActionButton.extended(
-        key: const Key('newToken'),
-        onPressed: _newToken,
-        icon: const Icon(Icons.key),
-        label: const Text('Token'),
-      ),
+      // Nowy token widać tylko raz, więc wystawia się go wprost z urządzenia, w domu.
+      floatingActionButton: !widget.controller.isLocal
+          ? null
+          : FloatingActionButton.extended(
+              key: const Key('newToken'),
+              onPressed: _newToken,
+              icon: const Icon(Icons.key),
+              label: const Text('Token'),
+            ),
       body: FutureBuilder<(List<PhoneClient>, String?)>(
         future: _load,
         builder: (context, snap) {

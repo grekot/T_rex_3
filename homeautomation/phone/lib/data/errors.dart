@@ -79,6 +79,13 @@ String describeApiError(String? code) => switch (code) {
   'bssid' => 'Nieprawidłowy adres punktu WiFi (MAC w postaci AA:BB:CC:DD:EE:FF).',
   'not_supported' => 'To urządzenie nie ma tej funkcji.',
   'unauthorized' => 'Urządzenie odrzuciło token. Sparuj telefon ponownie.',
+  // Wywołania przez chmurę (pkt 11a).
+  'not_allowed' => 'Tego nie da się zrobić przez internet - tylko w sieci domowej.',
+  'too_large' => 'Odpowiedź jest za duża, żeby przesłać ją przez internet.',
+  'offline' => 'Urządzenie nie odpowiada hubowi.',
+  'hub_token' => 'Hub nie ma ważnego dostępu do tego urządzenia. Przypisz je do huba jeszcze raz w sieci domowej.',
+  'local_only' => 'Włączysz to tylko w sieci domowej.',
+  'account' => 'Hub zapomniał klucze z konta eWeLink (trzyma je 10 minut). Zaloguj się jeszcze raz.',
   null || '' => 'Urządzenie zgłosiło błąd.',
   _ => 'Urządzenie zgłosiło błąd ($code).',
 };

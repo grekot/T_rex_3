@@ -31,7 +31,7 @@ class HubReplaceScreen extends StatefulWidget {
     this.newHubDevices,
   });
 
-  /// Nowy hub (w sieci domowej, `config`).
+  /// Nowy hub (`config`, z [DeviceController.adminApi]).
   final DeviceController<Object?, Object?> newHub;
   final DeviceHub hub;
 
@@ -110,7 +110,7 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
     });
     // 1. Kopia do nowego huba (lokalnie, token config).
     try {
-      final restore = widget.restore ?? (Json data) => HubApi(widget.newHub.localApi!).restoreBackup(data);
+      final restore = widget.restore ?? (Json data) => HubApi(widget.newHub.adminApi!).restoreBackup(data);
       final res = await restore(backup.data);
       _result = res;
       _log(
@@ -130,7 +130,7 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
     final also = <String>{for (final d in backup.devices) d.id};
     try {
       final list =
-          widget.newHubDevices ?? () async => [for (final d in await HubApi(widget.newHub.localApi!).devices()) d.id];
+          widget.newHubDevices ?? () async => [for (final d in await HubApi(widget.newHub.adminApi!).devices()) d.id];
       also.addAll(await list().timeout(const Duration(seconds: 10)));
     } on Object {
       // Lista nowego huba to tylko uzupełnienie - wystarczy kopia i `via` == stary.

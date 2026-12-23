@@ -6,6 +6,7 @@ import '../data/cloud_connection.dart';
 import '../data/connection_manager.dart';
 import '../data/device_store.dart';
 import '../data/errors.dart';
+import '../data/hub_tunnel.dart';
 import '../data/local_api.dart';
 import '../data/local_connection.dart';
 import '../data/thermostat_connection.dart';
@@ -338,6 +339,38 @@ class DeviceController<S, C> extends ChangeNotifier {
   /// Klient HTTP urządzenia przy połączeniu lokalnym (OTA, /api/info); null przez chmurę.
   LocalApi? get localApi => _local?.api;
 
+  LocalApi? _remote;
+
+  /// API urządzenia dowolną drogą: w domu wprost, poza domem zaszyfrowane przez hub (tylko właściciel, pkt 11a).
+  /// null = tej drogi nie ma. Bez plików (OTA) i zakładania chmury - te wymagają [localApi].
+  LocalApi? get adminApi {
+    final local = localApi;
+    if (local != null) return local;
+    if (kind != ConnectionKind.cloud) return null;
+    final hubId = _device.type == DeviceType.hub ? _device.id : _device.via;
+    if (hubId == null || _device.isForeign) return null;
+    // Hub ogłasza wywołania w swoim Config; węzeł dowie się przy pierwszym użyciu.
+    if (_device.type == DeviceType.hub && !(HubCallsInfo.fromConfig(config)?.enabled ?? false)) return null;
+    final tunnel = manager.cloud.tunnel(hubId);
+    if (tunnel == null) return null;
+    return _remote ??= tunnel.api(node: _device.type == DeviceType.hub ? null : _device.id);
+  }
+
+  /// Jak [sendJson], ale poza domem zaszyfrowane - dla wartości, których nie wolno pokazać w bazie (token ntfy).
+  Future<SetResult> sendPrivate(Json values) async {
+    if (localApi != null) return sendJson(values);
+    final api = adminApi;
+    if (api == null) return const SetResult(ok: false, errors: {'_': 'Tę zmianę zrobisz tylko w sieci domowej.'});
+    try {
+      return await api.setJson(values);
+    } on ThermostatException catch (e) {
+      return SetResult(ok: false, errors: {'_': e.message});
+    }
+  }
+
+  LocalApi _requireAdmin() =>
+      adminApi ?? (throw const ThermostatException('To działa w sieci domowej albo przez internet u właściciela domu.'));
+
   LocalConnection<S, C> _requireLocal() {
     final local = _local;
     if (local == null) throw const ThermostatException('Połącz się z urządzeniem w sieci domowej.');
@@ -354,11 +387,11 @@ class DeviceController<S, C> extends ChangeNotifier {
   }) => _requireLocal().linkCloud(apiKey: apiKey, dbUrl: dbUrl, homeId: homeId, bind: bind, onStatus: onStatus);
 
   /// `GET /api/clients` / `DELETE` - telefony sparowane z urządzeniem (poziom `config`).
-  Future<List<PhoneClient>> phones() => _requireLocal().api.clients();
+  Future<List<PhoneClient>> phones() => _requireAdmin().clients();
 
-  Future<void> removePhone(String id) => _requireLocal().api.deleteClient(id);
+  Future<void> removePhone(String id) => _requireAdmin().deleteClient(id);
 
-  Future<void> setPhoneAccess(String id, AccessLevel access) => _requireLocal().api.setClientAccess(id, access);
+  Future<void> setPhoneAccess(String id, AccessLevel access) => _requireAdmin().setClientAccess(id, access);
 
   Future<({String id, String token, AccessLevel access})> createToken(String name, AccessLevel access) =>
       _requireLocal().api.createClient(name, access);
@@ -384,6 +417,7 @@ class DeviceController<S, C> extends ChangeNotifier {
     _subs.clear();
     final c = _connection;
     _connection = null;
+    _remote = null;
     await c?.close();
   }
 

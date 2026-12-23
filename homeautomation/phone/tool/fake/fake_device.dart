@@ -339,6 +339,22 @@ abstract class FakeDevice {
     return r;
   }
 
+  /// Odpowiedź na żądanie bez serwera HTTP (zmyślony dom strony WWW, wywołania przez chmurę).
+  Future<Response> handle(String method, String path, {String? body}) async => _router().call(
+    Request(
+      method,
+      Uri.parse('http://atrapa$path'),
+      headers: {'authorization': 'Bearer $token', 'content-type': 'application/json'},
+      body: body,
+    ),
+  );
+
+  /// Polecenie z chmury (poziom `config`), jak w firmware.
+  Map<String, String> applyCloud(Map<String, dynamic> values) => _applyAs('config', values);
+
+  /// Config z polami wspólnymi (`notify`).
+  Map<String, dynamic> get fullConfig => _fullConfig();
+
   /// Dodatkowe API danego typu (hub, pkt 11).
   void _extraRoutes(Router r) {}
 

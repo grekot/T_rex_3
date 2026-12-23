@@ -31,6 +31,10 @@ class HubAutomations {
   /// W domu: edycja bez internetu, diagnostyka i dziennik z huba.
   bool get isLocal => _local != null;
 
+  /// Hub da się zapytać (próba, „uruchom teraz”): w domu wprost, poza domem przez chmurę u właściciela.
+  HubApi? get _ask => hub.adminApi == null ? null : HubApi(hub.adminApi!);
+  bool get canAsk => isLocal || _ask != null;
+
   bool get _cloud => store != null && homeId != null;
 
   Future<AutomationsInfo> load() async {
@@ -118,16 +122,16 @@ class HubAutomations {
     await hub.sendJson({'reload': true});
   }
 
-  /// „Uruchom teraz” - akcje bez wyzwalaczy i warunków (tylko w domu).
+  /// „Uruchom teraz” - akcje bez wyzwalaczy i warunków.
   Future<void> run(String id) async {
-    final local = _local;
+    final local = _ask;
     if (local == null) throw const ThermostatException('„Uruchom teraz” działa w sieci domowej.');
     await local.runAutomation(id);
   }
 
-  /// Próba: hub sprawdza regułę i liczy jej warunki na swoich stanach, niczym nie steruje (tylko w domu).
+  /// Próba: hub sprawdza regułę i liczy jej warunki na swoich stanach, niczym nie steruje.
   Future<RuleTest> test(Json rule) async {
-    final local = _local;
+    final local = _ask;
     if (local == null) throw const ThermostatException('Próba w hubie działa w sieci domowej.');
     return local.testAutomation(rule);
   }

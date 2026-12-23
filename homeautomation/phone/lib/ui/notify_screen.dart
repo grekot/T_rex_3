@@ -10,7 +10,7 @@ import '../models/set_values.dart';
 
 /// Powiadomienia z urządzenia przez ntfy (kontrakt pkt 3d): urządzenie samo wysyła alarm (awaria czujnika,
 /// mróz, nieudana aktualizacja, akcje automatyk huba), telefon subskrybuje temat w aplikacji ntfy.
-/// Zmiany - poziom `config`, w sieci domowej (Config czytany z `GET /api/config`).
+/// Zmiany - poziom `config`, w sieci domowej albo u właściciela przez hub (Config czytany z `GET /api/config`).
 class NotifyScreen extends StatefulWidget {
   const NotifyScreen({
     super.key,
@@ -21,7 +21,7 @@ class NotifyScreen extends StatefulWidget {
   });
 
   NotifyScreen.forController(DeviceController<Object?, Object?> c, {Key? key})
-    : this(key: key, deviceName: c.device.name, loadConfig: c.localApi!.configJson, send: c.sendJson);
+    : this(key: key, deviceName: c.device.name, loadConfig: c.adminApi!.configJson, send: c.sendPrivate);
 
   final String deviceName;
   final Future<Json> Function() loadConfig;

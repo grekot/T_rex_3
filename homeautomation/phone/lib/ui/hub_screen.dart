@@ -30,8 +30,10 @@ import 'ewelink_account_screen.dart';
 import 'ewelink_dialogs.dart';
 import 'format.dart';
 import 'hub_ble_screen.dart';
+import 'hub_calls_card.dart';
 import 'hub_replace_screen.dart';
 import 'hub_warnings_screen.dart';
+import 'site_scope.dart';
 import 'weather_compare_screen.dart';
 import 'widget_editor.dart';
 import 'widgets.dart';
@@ -135,11 +137,11 @@ class _HubScreenState extends State<HubScreen> {
   }
 
   Future<void> _setTime() async {
-    final api = c.localApi;
+    final api = c.adminApi;
     if (api == null) return;
     try {
       await HubApi(api).setTime(DateTime.now());
-      _snack('Ustawiono czas huba z telefonu.');
+      _snack('Ustawiono czas huba.');
     } on ThermostatException catch (e) {
       _snack(e.message);
     }
@@ -185,7 +187,7 @@ class _HubScreenState extends State<HubScreen> {
       'wifi' => 'WiFi',
       _ => 'brak sieci',
     };
-    final local = c.isLocal;
+    final api = c.adminApi;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
@@ -223,16 +225,21 @@ class _HubScreenState extends State<HubScreen> {
                 'Automatyki o godzinie i od słońca czekają. Hub weźmie czas z internetu, RTC albo termostatu.',
                 style: TextStyle(color: cs.onErrorContainer),
               ),
-              trailing: local && c.canConfig ? TextButton(onPressed: _setTime, child: Text(fromThisDevice)) : null,
+              trailing: api != null && c.canConfig
+                  ? TextButton(onPressed: _setTime, child: Text(fromThisDevice))
+                  : null,
             ),
           ),
+        HubCallsCard(controller: c, owner: Services.of(context).cloud.isHomeOwner),
         const SectionHeader('Hub'),
         ListTile(
           key: const Key('hubDevices'),
           leading: const Icon(Icons.device_hub),
           title: const Text('Urządzenia huba'),
-          subtitle: Text(local ? 'Shelly, Sonoff, Tasmota, własne węzły' : 'Dodawanie i usuwanie w sieci domowej'),
-          enabled: local,
+          subtitle: Text(
+            api != null ? 'Shelly, Sonoff, Tasmota, własne węzły' : 'Dodawanie i usuwanie w sieci domowej',
+          ),
+          enabled: api != null,
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => HubDevicesScreen(controller: c, hub: widget.hub),
@@ -256,9 +263,9 @@ class _HubScreenState extends State<HubScreen> {
           leading: const Icon(Icons.auto_awesome),
           title: const Text('Sceny'),
           subtitle: const Text('Wykonuje je hub (całe, z przerwami)'),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => ScenePickerScreen(hub: widget.hub, pick: false)),
-          ),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => ScenePickerScreen(hub: widget.hub, pick: false))),
         ),
         ListTile(
           key: const Key('hubLocation'),
@@ -286,22 +293,20 @@ class _HubScreenState extends State<HubScreen> {
               active: HubWeatherNow.fromJson(s['weather'])?.source,
             ),
           ),
-        // Dwa źródła (hub 0.3.43+): porównanie prognoz - tylko w sieci domowej (`GET /api/weather/compare`
-        // nie ma lustra w chmurze).
+        // Dwa źródła (hub 0.3.43+): porównanie prognoz - wprost z huba (`GET /api/weather/compare` nie ma lustra
+        // w chmurze).
         if (_hasSources(s, cfg))
           ListTile(
             key: const Key('hubWeatherCompare'),
             leading: const Icon(Icons.compare_arrows),
             title: const Text('Porównanie prognoz'),
             subtitle: Text(
-              c.localApi == null
-                  ? 'Tylko w sieci domowej'
-                  : 'Open-Meteo i MET Norway obok siebie - które lepiej trafia',
+              api == null ? 'Tylko w sieci domowej' : 'Open-Meteo i MET Norway obok siebie - które lepiej trafia',
             ),
-            enabled: c.localApi != null,
+            enabled: api != null,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => WeatherCompareScreen(load: () => HubApi(c.localApi!).weatherCompare()),
+                builder: (_) => WeatherCompareScreen(load: () => HubApi(c.adminApi!).weatherCompare()),
               ),
             ),
           ),
@@ -312,9 +317,8 @@ class _HubScreenState extends State<HubScreen> {
             leading: const Icon(Icons.warning_amber_outlined),
             title: const Text('Ostrzeżenia i alerty'),
             subtitle: Text(hubWarningsSummary(cfg!, s)),
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute<void>(builder: (_) => HubWarningsScreen(controller: c))),
+            onTap: () =>
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HubWarningsScreen(controller: c))),
           ),
           HubWarningsStatus(state: s),
         ],
@@ -335,13 +339,15 @@ class _HubScreenState extends State<HubScreen> {
             leading: const Icon(Icons.swap_horiz),
             title: const Text('Wymiana huba'),
             subtitle: Text(
-              local && c.canConfig
+              api != null && c.canConfig
                   ? 'Przejmij urządzenia starego huba z jego kopii w chmurze'
                   : 'W sieci domowej, z pełnym dostępem do tego huba',
             ),
-            enabled: local && c.canConfig,
+            enabled: api != null && c.canConfig,
             onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<bool>(builder: (_) => HubReplaceScreen(newHub: c, hub: widget.hub)),
+              MaterialPageRoute<bool>(
+                builder: (_) => HubReplaceScreen(newHub: c, hub: widget.hub),
+              ),
             ),
           ),
         DeviceAdminSection(
@@ -591,8 +597,19 @@ class _LocationDialogState extends State<_LocationDialog> {
   }
 }
 
+/// Na stronie klucze z konta eWeLink pobiera hub, w osobnym dziale.
+Future<void> _toSonoffs(BuildContext context) => showDialog<void>(
+  context: context,
+  builder: (ctx) => AlertDialog(
+    key: const Key('siteSonoffs'),
+    title: const Text('Sonoff'),
+    content: const Text('Klucz pobierzesz z konta eWeLink w menu „Sonoffy”: „Dodaj z konta eWeLink”.'),
+    actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+  ),
+);
+
 /// Urządzenia huba (pkt 11): lista z `GET /api/devices`, sterowanie, „Do chmury” (`deviceIndex/{id}/via`),
-/// usuwanie, wykrywanie i dodawanie. Tylko w sieci domowej.
+/// usuwanie, wykrywanie i dodawanie. W sieci domowej albo u właściciela przez chmurę.
 class HubDevicesScreen extends StatefulWidget {
   const HubDevicesScreen({super.key, required this.controller, required this.hub});
 
@@ -604,7 +621,7 @@ class HubDevicesScreen extends StatefulWidget {
 }
 
 class _HubDevicesScreenState extends State<HubDevicesScreen> {
-  late final HubApi? _api = widget.controller.localApi == null ? null : HubApi(widget.controller.localApi!);
+  late final HubApi? _api = widget.controller.adminApi == null ? null : HubApi(widget.controller.adminApi!);
   Future<List<HubChild>>? _load;
 
   String get _hubId => widget.controller.device.id;
@@ -738,6 +755,7 @@ class _HubDevicesScreenState extends State<HubDevicesScreen> {
   /// eWeLink: nowy `devicekey` - ten sam wpis (`id`) z poprawionym `localKey`.
   Future<void> _fixKey(HubChild d) async {
     final ble = d.adapter == HubAdapter.ble;
+    if (!ble && SiteScope.of(context)) return _toSonoffs(context);
     final account = Services.of(context).ewelink;
     final key = await showDialog<String>(
       context: context,
@@ -779,7 +797,7 @@ class _HubDevicesScreenState extends State<HubDevicesScreen> {
               icon: const Icon(Icons.bluetooth_searching),
               onPressed: _ble,
             ),
-          if (_api != null && canSetUpDevices)
+          if (widget.controller.isLocal && canSetUpDevices)
             IconButton(
               key: const Key('hubBleWifi'),
               tooltip: 'Dodaj czujnik WiFi (zasilanie USB)',
@@ -953,7 +971,7 @@ class _HubDiscoverScreenState extends State<HubDiscoverScreen> {
           title: Text('Dodaj ${f.id ?? f.host} do huba'),
           content: const Text(
             'Węzeł HomeAutomation sam wystawia hubowi token, więc nie dodaje się go stąd.\n\n'
-            '1. Sparuj go w tym telefonie: Urządzenia → Dodaj urządzenie → „Urządzenie już działa w sieci '
+            '1. Sparuj go w aplikacji na telefonie: Urządzenia → Dodaj urządzenie → „Urządzenie już działa w sieci '
             'domowej” (kod z ekranu albo z naklejki).\n'
             '2. Na ekranie urządzenia, w ustawieniach: „Przypisz do huba”.',
           ),
@@ -964,6 +982,7 @@ class _HubDiscoverScreenState extends State<HubDiscoverScreen> {
     }
     final List<Json>? reqs;
     if (f.adapter == HubAdapter.ewelink) {
+      if (SiteScope.of(context)) return _toSonoffs(context);
       final account = Services.of(context).ewelink;
       reqs = await showDialog<List<Json>>(
         context: context,
@@ -1021,12 +1040,13 @@ class _HubDiscoverScreenState extends State<HubDiscoverScreen> {
         appBar: AppBar(
           title: const Text('Szukaj w sieci'),
           actions: [
-            IconButton(
-              key: const Key('ewelinkAccount'),
-              tooltip: 'Konto eWeLink (Sonoff)',
-              icon: const Icon(Icons.key),
-              onPressed: () => openEwelinkAccount(context),
-            ),
+            if (!SiteScope.of(context))
+              IconButton(
+                key: const Key('ewelinkAccount'),
+                tooltip: 'Konto eWeLink (Sonoff)',
+                icon: const Icon(Icons.key),
+                onPressed: () => openEwelinkAccount(context),
+              ),
           ],
         ),
         body: ListView(

@@ -50,7 +50,7 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
   /// `GET /api/info` (lokalnie): `prov` (zmiana sieci przez SoftAP) i `cloud: false` (węzeł bez chmury).
   DeviceInfo? _info;
 
-  /// Urządzenie z wyborem punktu sieci mesh (`GET /api/wifi` odpowiada, pkt 9.6) - lokalnie, poziom `config`.
+  /// Urządzenie z wyborem punktu sieci mesh (`GET /api/wifi` odpowiada, pkt 9.6) - poziom `config`.
   bool _wifiAp = false;
 
   /// Za hubem: czy `deviceIndex/{id}/via` wskazuje hub, który jest w domu (hub prowadzi lustro w chmurze); null =
@@ -75,8 +75,7 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
   /// Hub, przez który urządzenie jest dostępne (pkt 11); null = własne połączenie.
   String? get _via => c.device.via;
 
-  /// Urządzenie innej firmy albo czujnik Bluetooth za hubem - bez API węzła (WiFi, telefony, firmware, ntfy).
-  bool get _foreign => _via != null && RegExp(r'^(ble|shelly|tasmota|ewelink|sonoff|tuya)-').hasMatch(c.device.id);
+  bool get _foreign => c.device.isForeign;
 
   @override
   void initState() {
@@ -86,7 +85,7 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
       if (mounted) setState(() => _info = i);
     }, onError: (_) {});
     if (c.canConfig) {
-      c.localApi?.wifiAp(timeout: const Duration(seconds: 3)).then((w) {
+      c.adminApi?.wifiAp(timeout: const Duration(seconds: 3)).then((w) {
         if (mounted && w != null) setState(() => _wifiAp = true);
       }, onError: (_) {});
     }
@@ -176,8 +175,9 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
   /// „Diagnostyka” (pkt 3c): w domu z urządzenia (także dziennik), poza domem kopia z chmury; poziom `config`.
   Widget _diagTile(CloudAccess cloud) {
     final h = cloud.homeId;
-    final viaCloud = !c.isLocal && cloud.available && h != null && _via == null;
-    final can = c.canConfig && (c.isLocal || viaCloud);
+    final api = c.adminApi;
+    final viaCloud = api == null && cloud.available && h != null && _via == null;
+    final can = c.canConfig && (api != null || viaCloud);
     return ListTile(
       key: const Key('diag'),
       leading: const Icon(Icons.monitor_heart_outlined),
@@ -185,7 +185,7 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
       subtitle: Text(
         !c.canConfig
             ? 'Wymaga pełnego dostępu do urządzenia'
-            : c.isLocal
+            : api != null
             ? 'Restarty, pamięć, błędy, awarie i dziennik'
             : viaCloud
             ? 'Kopia z chmury (dziennik - w sieci domowej)'
@@ -196,7 +196,7 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
         MaterialPageRoute<void>(
           builder: (_) => DiagScreen(
             name: c.device.name,
-            api: c.localApi,
+            api: api,
             cloudDiag: viaCloud
                 ? () async => toJsonObject(await cloud.store.read('${cloudDevicePath(h, c.device.id)}/diag'))
                 : null,
@@ -323,6 +323,9 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
   /// Zmiany techniczne: tylko w domu (lokalnie) i z poziomem `config`.
   bool get _canAdmin => c.isLocal && c.canConfig;
 
+  /// To, co hub umie zrobić także przez internet (właściciel, pkt 11a).
+  bool get _canRemote => c.adminApi != null && c.canConfig;
+
   String get _adminHint => !c.canConfig ? 'Wymaga pełnego dostępu do urządzenia' : 'Tylko w sieci domowej';
 
   @override
@@ -430,8 +433,8 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
               key: const Key('wifiAp'),
               leading: const Icon(Icons.router_outlined),
               title: const Text('Punkt WiFi'),
-              subtitle: Text(_canAdmin ? 'Który punkt sieci (np. Deco): najsilniejszy albo wybrany' : _adminHint),
-              enabled: _canAdmin,
+              subtitle: Text(_canRemote ? 'Który punkt sieci (np. Deco): najsilniejszy albo wybrany' : _adminHint),
+              enabled: _canRemote,
               onTap: () =>
                   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => WifiApScreen.forController(c))),
             ),
@@ -439,8 +442,8 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
             key: const Key('notify'),
             leading: const Icon(Icons.notifications_active_outlined),
             title: const Text('Powiadomienia na telefon'),
-            subtitle: Text(_canAdmin ? 'Alarm wysyła samo urządzenie przez aplikację ntfy' : _adminHint),
-            enabled: _canAdmin,
+            subtitle: Text(_canRemote ? 'Alarm wysyła samo urządzenie przez aplikację ntfy' : _adminHint),
+            enabled: _canRemote,
             onTap: () =>
                 Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => NotifyScreen.forController(c))),
           ),
@@ -448,8 +451,8 @@ class _DeviceAdminSectionState extends State<DeviceAdminSection> {
             key: const Key('phones'),
             leading: const Icon(Icons.phone_android),
             title: const Text('Telefony'),
-            subtitle: Text(_canAdmin ? 'Sparowane telefony i ich poziomy dostępu' : _adminHint),
-            enabled: _canAdmin,
+            subtitle: Text(_canRemote ? 'Sparowane telefony i ich poziomy dostępu' : _adminHint),
+            enabled: _canRemote,
             onTap: () =>
                 Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PhonesScreen(controller: c))),
           ),

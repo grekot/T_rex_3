@@ -18,11 +18,15 @@ bool get canSetUpDevices =>
 /// Położenie z GPS telefonu (kanał `location` w MainActivity.kt / AppDelegate.swift).
 bool get hasPhoneLocation => canSetUpDevices;
 
-/// „telefon” albo „komputer” - w tekstach typu „Z telefonu”, „ten telefon”.
-String get thisDeviceName => isDesktop ? 'komputer' : 'telefon';
+/// „telefon”, „komputer” albo „przeglądarka” - w tekstach typu „Z telefonu”, „ten telefon”.
+String get thisDeviceName => kIsWeb
+    ? 'przeglądarka'
+    : isDesktop
+    ? 'komputer'
+    : 'telefon';
 
 /// Gdzie zostaje szkic reguły.
 String get inThisDevice => kIsWeb ? 'w tej przeglądarce' : 'w tym urządzeniu';
 
 /// „Z telefonu” / „Z komputera”.
-String get fromThisDevice => isDesktop ? 'Z komputera' : 'Z telefonu';
+String get fromThisDevice => kIsWeb || isDesktop ? 'Z komputera' : 'Z telefonu';

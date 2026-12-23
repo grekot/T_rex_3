@@ -7,6 +7,7 @@ import '../models/firmware.dart';
 import '../models/json_utils.dart';
 import 'cloud_connection.dart';
 import 'cloud_store.dart';
+import 'hub_tunnel.dart';
 import 'watch_account.dart';
 
 /// Urządzenie widoczne na koncie w chmurze (`home/{uid}/devices/{deviceId}`).
@@ -65,6 +66,15 @@ abstract class CloudAccess {
   String? homeOwnerUid;
 
   bool get isHomeOwner => uid != null && uid == homeOwnerUid;
+
+  final _tunnels = <String, HubTunnel>{};
+
+  /// Wywołania API huba przez chmurę (API.md pkt 11a); null = nie jestem właścicielem domu.
+  HubTunnel? tunnel(String hubId) {
+    final u = uid, h = homeId;
+    if (!available || u == null || h == null || !isHomeOwner) return null;
+    return _tunnels['$h/$u/$hubId'] ??= HubTunnel(store: store, homeId: h, uid: u, hubId: hubId);
+  }
 
   /// Urządzenia bieżącego domu z `homes/{h}/deviceIndex` (pkt 12) + `info` tych, do których mam dostęp.
   /// Właściciel widzi też `homes/{h}/devices` i uzupełnia nimi indeks.

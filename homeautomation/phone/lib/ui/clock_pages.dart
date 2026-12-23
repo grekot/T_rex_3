@@ -33,7 +33,7 @@ Future<Set<String>> clockKnownDevices(DeviceHub hub, DeviceController<Object?, O
     for (final d in hub.devices)
       if (d.via == hubId) d.id,
   };
-  final api = hub.controller(hubId)?.localApi;
+  final api = hub.controller(hubId)?.adminApi;
   if (api != null) {
     try {
       out.addAll((await HubApi(api).devices()).map((d) => d.id));

@@ -216,7 +216,7 @@ class AutomationsScreen extends StatefulWidget {
   final HubAutomations? service;
   final RuleDrafts? drafts;
 
-  /// Strona z edytorem: tylko puzle, bez formularza i dziennika.
+  /// Strona WWW: tylko puzle, bez formularza.
   final bool blocksOnly;
   final Widget? title;
 
@@ -390,7 +390,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
               : await pickOption<String>(context, 'Który stos uruchomić?', [
                   for (final s in stacks) (value: s.id, label: _stackText(s), note: null),
                 ]);
-          if (id == null) return;
+          if (id == null || !await _confirmRun(a.name)) return;
           await _service.run(id);
           _snack('Uruchomiono „${a.name}”.');
         case 'form':
@@ -419,6 +419,28 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     if (a.then.isNotEmpty) '→ ${describeAction(widget.hub, a.then.first)}${a.then.length > 1 ? '…' : ''}',
   ].join(' · ');
 
+  /// Poza domem nie widać, co się włączy, więc pytamy.
+  Future<bool> _confirmRun(String name) async {
+    if (_service.isLocal) return true;
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Uruchomić „$name”?'),
+            content: const Text('Hub od razu wykona jej kroki w domu, bez sprawdzania warunków.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
+              FilledButton(
+                key: const Key('runConfirm'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Uruchom'),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+  }
+
   Future<void> _log() async {
     List<HubLogEntry> entries;
     try {
@@ -444,7 +466,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
             icon: const Icon(Icons.auto_awesome_outlined),
             onPressed: _fromTemplate,
           ),
-          if (!widget.blocksOnly) IconButton(tooltip: 'Dziennik', icon: const Icon(Icons.history), onPressed: _log),
+          IconButton(tooltip: 'Dziennik', icon: const Icon(Icons.history), onPressed: _log),
           IconButton(tooltip: 'Odśwież', icon: const Icon(Icons.refresh), onPressed: _reload),
           ...widget.actions,
         ],
@@ -582,7 +604,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                       // Formularz zna tylko jeden stos.
                       if (stacks.length == 1 && !widget.blocksOnly)
                         const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
-                      if (_service.isLocal) const PopupMenuItem(value: 'run', child: Text('Uruchom teraz')),
+                      if (_service.canAsk) const PopupMenuItem(value: 'run', child: Text('Uruchom teraz')),
                       const PopupMenuItem(value: 'delete', child: Text('Usuń')),
                     ],
                   ),
