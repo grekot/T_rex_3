@@ -368,7 +368,8 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     saved == true ? _reload() : _loadDrafts();
   }
 
-  Future<bool?> _form(BuildContext context, Automation a) => Navigator.of(context).push<bool>(
+  /// Id zapisanej reguły; null = nie zapisano.
+  Future<String?> _form(BuildContext context, Automation a) => Navigator.of(context).push<String>(
     MaterialPageRoute(
       builder: (_) => AutomationEditorScreen(hub: widget.hub, service: _service, initial: a),
     ),
@@ -394,7 +395,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
           await _service.run(id);
           _snack('Uruchomiono „${a.name}”.');
         case 'form':
-          if (await _form(context, a) != true) return;
+          if (await _form(context, a) == null) return;
           await _drafts.put(a.id, null);
           _reload();
         case 'delete':
@@ -402,7 +403,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
             await _service.remove(s.id, name: s.name);
             gone++;
           }
-          await _drafts.put(a.id, null);
+          await _drafts.forget(a.id);
           _reload();
       }
     } on ThermostatException catch (e) {
@@ -526,7 +527,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                       tooltip: 'Usuń szkic',
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () async {
-                        await _drafts.put(d.key, null);
+                        await _drafts.forget(d.key);
                         await _loadDrafts();
                       },
                     ),
@@ -718,7 +719,7 @@ class _AutomationEditorScreenState extends State<AutomationEditorScreen> with _R
     final navigator = Navigator.of(context);
     try {
       await widget.service.save(a);
-      navigator.pop(true);
+      navigator.pop(a.id);
     } on HubInvalidException catch (e) {
       setState(() => _problems = e.problems);
     } on ThermostatException catch (e) {

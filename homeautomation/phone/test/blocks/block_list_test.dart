@@ -78,4 +78,36 @@ void main() {
     await t.pumpAndSettle();
     expect(b.rules.saved.last.toJson(), rule);
   });
+
+  testWidgets('bloki odłożone na bok: bez „Szkic”, przeżywają formularz, znikają razem z automatyką', (t) async {
+    final b = await open(t);
+    await b.drafts.putAside('hol', [
+      {
+        'then': [
+          {'delay': 5},
+        ],
+      },
+    ]);
+    await t.tap(find.byTooltip('Odśwież'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Szkic'), findsNothing);
+    Future<void> menu(String text) async {
+      await t.tap(find.byType(PopupMenuButton<String>).last);
+      await t.pumpAndSettle();
+      await t.tap(find.text(text).last);
+      await t.pumpAndSettle();
+    }
+
+    await menu('Edytuj w formularzu');
+    await t.tap(find.byKey(const Key('automationSave')));
+    await t.pumpAndSettle();
+    expect(b.rules.saved.last.toJson(), ruleExamples['hol']);
+    expect((await b.drafts.aside()).keys, ['hol']);
+    b.rules.saved.removeRange(0, b.rules.saved.length - 1);
+    await t.tap(find.byTooltip('Odśwież'));
+    await t.pumpAndSettle();
+    await menu('Usuń');
+    expect(b.rules.removed, ['hol']);
+    expect(await b.drafts.aside(), isEmpty);
+  });
 }

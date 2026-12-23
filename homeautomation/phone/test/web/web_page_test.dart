@@ -405,6 +405,15 @@ void main() {
       await prefs.setString('inna_aplikacja', 'zostaje');
       await prefs.setString('currentHome_${DemoHome.owner}', 'dom');
       await RuleDrafts('dom').put('hol-po-zmroku', {'name': 'x'});
+      const aside = [
+        {
+          'then': [
+            {'delay': 5},
+          ],
+        },
+      ];
+      await RuleDrafts('dom').putAside('hol-po-zmroku', aside);
+      await RuleDrafts('dom').putAside('taras', aside);
       Future<void> signOut() async {
         await t.tap(find.byKey(const Key('webAccount')));
         await t.pumpAndSettle();
@@ -413,7 +422,7 @@ void main() {
       }
 
       await signOut();
-      expect(find.textContaining('szkice w tej przeglądarce: 1'), findsOneWidget);
+      expect(find.textContaining('(automatyki: 2)'), findsOneWidget);
       await t.tap(find.text('Anuluj'));
       await t.pumpAndSettle();
       expect(await RuleDrafts('dom').load(), hasLength(1));

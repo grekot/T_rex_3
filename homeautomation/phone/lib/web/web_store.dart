@@ -47,22 +47,26 @@ class BrowserData {
 
   final SharedPreferencesAsync _prefs;
 
-  /// Szkice, wybrany dom, ikony urządzeń.
-  static const prefixes = [RuleDrafts.keyPrefix, 'currentHome_', 'device_icons', 'scenes_'];
+  /// Szkice, bloki odłożone na bok, wybrany dom, ikony urządzeń.
+  static const prefixes = [RuleDrafts.keyPrefix, RuleDrafts.asidePrefix, 'currentHome_', 'device_icons', 'scenes_'];
 
   Future<Set<String>> _keys() async => {
     for (final k in await _prefs.getKeys())
       if (prefixes.any(k.startsWith)) k,
   };
 
-  /// Ile automatyk ma niezapisane szkice (ze wszystkich domów).
+  /// Ile automatyk ma niezapisane szkice albo bloki odłożone na bok (ze wszystkich domów).
   Future<int> drafts() async {
     var n = 0;
     try {
-      for (final k in await _keys()) {
-        if (k.startsWith(RuleDrafts.keyPrefix)) {
-          n += (await RuleDrafts(k.substring(RuleDrafts.keyPrefix.length)).load()).length;
-        }
+      final homes = {
+        for (final k in await _keys())
+          for (final p in const [RuleDrafts.keyPrefix, RuleDrafts.asidePrefix])
+            if (k.startsWith(p)) k.substring(p.length),
+      };
+      for (final h in homes) {
+        final d = RuleDrafts(h);
+        n += {...(await d.load()).keys, ...(await d.aside()).keys}.length;
       }
     } on Object {
       // pamięć niedostępna - szkiców też nie ma

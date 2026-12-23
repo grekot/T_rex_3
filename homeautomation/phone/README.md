@@ -404,6 +404,11 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   okno: półka z lewej, po prawej zaznaczony blok i przebieg próby, Delete, Ctrl+Z / Ctrl+Y. Czynności bloku (usuń,
   powiel…): prawy przycisk myszy, a bez bocznej kolumny pasek pod regułą z „Usuń” i „⋯” (w telefonie to samo).
   „Kiedy” usuwa się jak każdy blok, także przeciągając do kosza; pusty czeka na nowe zdarzenie.
+  Klocek upuszczony na pustym tle zostaje na boku, przygaszony, i się nie wykonuje („Odłóż na bok” w menu bloku; z Shiftem
+  albo „z blokami poniżej” idzie też wszystko pod nim, a pierwszy klocek takiej grupy przenosi ją całą). W szerokim oknie
+  leży tam, gdzie go upuszczono, na telefonie pod stosami w części „Na boku”. Takie bloki są tylko w pamięci tego
+  urządzenia (`RuleDrafts.aside`), osobno od szkicu: zostają po „Zapisz” i po zapisie z formularza, nie trafiają do huba
+  ani chmury, a znikają razem z automatyką albo sceną.
   Automatyka może mieć kilka stosów, każdy z własnym „Kiedy”. W hubie to osobne reguły o wspólnym `group` (id pierwszej)
   i `order`; aplikacja pokazuje je jako jedną pozycję i zapisuje tylko zmienione. Formularz ich nie edytuje.
   Timer (gdy hub ma `timer` w `blocks`): kroki `{"timer":nazwa,"start":s}`, `"reset":true`, `"cancel":true` i zdarzenie
@@ -751,8 +756,9 @@ wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old
   i komputerze robi tak samo (`DocVersions`), w domu pytając hub (`GET /api/automations/{id}`), a przy scenach zawsze
   bazę (puzle i formularz). Szkic pamięta wersję, z której powstał. Odczyt i zapis to dwa kroki, więc zmiana dokładnie
   pomiędzy nimi przejdzie niezauważona.
-- **W przeglądarce** zostaje sesja Firebase, szkice, wybrany dom i ikony urządzeń; wylogowanie kasuje wszystko (o szkice
-  pyta). Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera z serwerów Google.
+- **W przeglądarce** zostaje sesja Firebase, szkice, bloki odłożone na bok, wybrany dom i ikony urządzeń; wylogowanie
+  kasuje wszystko (o szkice i bloki na boku pyta). Silnik Fluttera, biblioteki Firebase i czcionki przeglądarka pobiera
+  z serwerów Google.
 - **Hosting** (przygotowany, nieuruchomiony): `firebase.json` i `.firebaserc`, projekt `zakupy-8ec54`, proponowana
   strona `homeautomation-automatyki`, `Cache-Control: no-cache`. Pierwsze wejście to ok. 1,1 MB z hostingu, następne
   kilka kB do czasu nowej wersji.

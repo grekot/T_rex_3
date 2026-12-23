@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_editor_screen.dart';
+import 'package:homeautomation/blocks/block_model.dart';
 import 'package:homeautomation/blocks/block_text.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
@@ -288,6 +289,54 @@ void main() {
     await tester.tap(find.byKey(const Key('blockActions')));
     await tester.pumpAndSettle();
     await save(tester, 'telefon-menu');
+  });
+
+  testWidgets('bloki odłożone na bok: okno 990×690 i telefon', (tester) async {
+    double scrolled() => tester
+        .state<ScrollableState>(
+          find.descendant(of: find.byKey(const Key('blockCanvas')), matching: find.byType(Scrollable)).first,
+        )
+        .position
+        .pixels;
+    Offset grab(BlockEditorScreenState s, int id) =>
+        tester.getTopLeft(find.byKey(const Key('blockCanvas'))) -
+        Offset(0, scrolled()) +
+        s.scene.bodies.firstWhere((b) => b.id == id).rect.topLeft +
+        const Offset(9, 26);
+    for (final (name, size, dark) in [
+      ('okno990', const Size(990, 690), false),
+      ('telefon', const Size(390, 844), false),
+      ('telefon-ciemny', const Size(390, 844), true),
+    ]) {
+      final s = await open(tester, ruleExamples['hol'], size: size, dark: dark);
+      final branch = s.doc.stacks.first.then.single as IfStep, ids = [for (final x in branch.then) x.id];
+      Future<void> act(int id, String action) async {
+        await tester.tapAt(grab(s, id), buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        if (action == 'aside' && !name.endsWith('ciemny')) await save(tester, '$name-bok-menu');
+        await tester.tap(find.byKey(Key('blockDo-$action')));
+        await tester.pumpAndSettle();
+      }
+
+      await act(ids[1], 'asideAll');
+      await act(branch.cond!.id, 'aside');
+      await tester.pump(const Duration(seconds: 6));
+      s.selectForTest(ids[1]);
+      await tester.pumpAndSettle();
+      await save(tester, '$name-bok');
+      final g = await tester.startGesture(grab(s, ids[0]), kind: PointerDeviceKind.mouse);
+      await g.moveBy(const Offset(20, 20));
+      await tester.pump();
+      final view = tester.getRect(find.byKey(const Key('blockCanvas')));
+      await g.moveTo(size.width > 500 ? Offset(view.right - 270, view.bottom - 130) : Offset(120, view.bottom - 50));
+      await tester.pump();
+      await tester.pump();
+      await save(tester, '$name-bok-przeciaganie');
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   // ---- sceny

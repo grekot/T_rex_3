@@ -253,7 +253,7 @@ class EditorBench {
   final List<Automation> others;
   final Set<String> blocks;
   final String? draftId;
-  final Future<bool?> Function(BuildContext, Automation)? openForm;
+  final Future<String?> Function(BuildContext, Automation)? openForm;
   final cache = MemCache();
   late final RuleDrafts drafts = RuleDrafts('dom', cache: cache);
   final _store = MemoryDeviceStore();

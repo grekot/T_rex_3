@@ -579,12 +579,27 @@ class RuleDoc {
     required this.when,
     required this.then,
     required String loaded,
+    this.piece,
   }) : _loaded = loaded;
 
   /// Nowa, pusta reguła.
   factory RuleDoc.empty({String name = '', bool scene = false}) => RuleDoc.of(
     Automation(id: '', name: name),
     scene: scene,
+  );
+
+  /// Bloki odłożone na bok: kroki pod sobą albo pojedynczy warunek lub pomiar ([piece]). Poza regułą, bez zapisu.
+  factory RuleDoc.aside(int hat, {List<StepBlock> steps = const [], Block? piece}) => RuleDoc._(
+    scene: true,
+    hat: hat,
+    source: const Automation(id: '', name: ''),
+    name: '',
+    enabled: true,
+    mode: 'single',
+    when: [],
+    then: [...steps],
+    loaded: '',
+    piece: piece,
   );
 
   /// [scene] - [a] to scena: kroki bez „Kiedy”, warunków i trybu.
@@ -641,6 +656,15 @@ class RuleDoc {
   final List<EventBlock> when;
   final List<StepBlock> then;
 
+  /// Odłożony na bok warunek albo pomiar; w regule zawsze null.
+  Block? piece;
+
+  /// Gniazdo, w którym siedzi odłożony warunek, żeby dało się go objąć operatorem.
+  SlotRef get pieceSlot => (owner: hat, key: _pieceKey);
+  static const _pieceKey = 'aside';
+
+  bool get isEmpty => when.isEmpty && then.isEmpty && piece == null;
+
   /// Drzewo tuż po otwarciu - do „nic nie zmieniono”.
   String _loaded;
 
@@ -665,6 +689,11 @@ class RuleDoc {
     when: [for (final w in when) w.clone()],
     then: [for (final s in then) s.clone()],
     loaded: _loaded,
+    piece: switch (piece) {
+      final CondBlock c => c.clone(),
+      final ValueBlock v => v.clone(),
+      _ => null,
+    },
   );
 
   Json toDraft() => {
@@ -844,6 +873,11 @@ class RuleDoc {
 
   Iterable<Block> get blocks sync* {
     yield* when;
+    if (piece case final CondBlock c) {
+      yield* _conds(c);
+    } else if (piece != null) {
+      yield piece!;
+    }
     for (final s in steps) {
       yield s;
       if (s is CondStep) yield* _conds(s.cond);
@@ -888,6 +922,7 @@ class RuleDoc {
   }
 
   Block? slotValue(SlotRef s) => switch (find(s.owner)) {
+    _ when s.key == _pieceKey => piece,
     final CondStep o when s.key == 'if' => o.cond,
     final JoinCond o => s.key == 'a' ? o.a : o.b,
     final NotCond o => o.a,
@@ -896,6 +931,10 @@ class RuleDoc {
   };
 
   void setSlot(SlotRef s, Block? v) {
+    if (s.key == _pieceKey) {
+      piece = v;
+      return;
+    }
     switch (find(s.owner)) {
       case final CondStep o:
         o.cond = v as CondBlock?;
@@ -927,6 +966,7 @@ class RuleDoc {
       if (c is CmpCond) out.addAll([(owner: c.id, key: 'left'), (owner: c.id, key: 'right')]);
     }
 
+    if (piece case final CondBlock c) walk(pieceSlot, c);
     for (final s in steps) {
       if (s is CondStep) walk((owner: s.id, key: 'if'), s.cond);
     }
@@ -952,19 +992,31 @@ class RuleDoc {
     return depth(_single?.then ?? then);
   }
 
-  /// Krok [s] da się wstawić w [gap] bez przekroczenia [maxIfDepth] poziomów „jeżeli” i „powtórz”.
-  bool canInsert(GapRef gap, StepBlock s) {
-    final list = listOf(gap.list);
-    if (gap.index > list.length || list.length >= maxListActions) return false;
+  /// Krok [s] (i kolejne pod nim, [more]) da się wstawić w [gap] bez przekroczenia [maxIfDepth] poziomów „jeżeli”
+  /// i „powtórz”.
+  bool canInsert(GapRef gap, StepBlock s, {List<StepBlock> more = const []}) {
+    final list = listOf(gap.list), all = [s, ...more];
+    if (gap.index > list.length || list.length + all.length > maxListActions) return false;
     final before = ifDepth;
-    list.insert(gap.index, s);
+    list.insertAll(gap.index, all);
     final after = ifDepth;
-    list.removeAt(gap.index);
+    list.removeRange(gap.index, gap.index + all.length);
     return after <= maxIfDepth || after <= before;
   }
 
+  /// Kroki od [id] do końca jego listy.
+  List<StepBlock> from(int id) => switch (place(id)) {
+    null => const [],
+    final p => listOf(p.list).sublist(p.index),
+  };
+
   /// Usuwa blok (krok, warunek, pomiar albo zdarzenie) i go zwraca.
   Block? remove(int id) {
+    if (piece?.id == id) {
+      final p = piece;
+      piece = null;
+      return p;
+    }
     final event = when.indexWhere((w) => w.id == id);
     if (event >= 0) return when.removeAt(event);
     final p = place(id);
@@ -977,7 +1029,9 @@ class RuleDoc {
   }
 
   /// Najgłębszy warunek w regule.
-  int get condDepth => steps.fold<int>(0, (m, s) => s is CondStep ? math.max(m, CondBlock.depth(s.cond)) : m);
+  int get condDepth => steps.fold<int>(piece is CondBlock ? CondBlock.depth(piece! as CondBlock) : 0, (m, s) {
+    return s is CondStep ? math.max(m, CondBlock.depth(s.cond)) : m;
+  });
 
   /// Warunek [node] włożony w [slot] nie przekroczy [maxCondDepth] poziomów operatorów.
   bool canPut(SlotRef slot, CondBlock node) {

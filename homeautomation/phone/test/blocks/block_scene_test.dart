@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_automation.dart';
 import 'package:homeautomation/blocks/block_editor_screen.dart';
 import 'package:homeautomation/blocks/block_model.dart';
+import 'package:homeautomation/blocks/block_shelf.dart';
 import 'package:homeautomation/blocks/block_text.dart';
 import 'package:homeautomation/data/errors.dart';
 import 'package:homeautomation/models/hub.dart';
@@ -369,6 +370,37 @@ void main() {
       await t.pumpAndSettle();
       await tap(t, 'sceneSave');
       expect(b.hub.scenes.single.toJson(), sceneExamples['obce']);
+    });
+
+    testWidgets('bloki odłożone na bok: przeżywają zapis z puzli i z formularza, znikają razem ze sceną', (t) async {
+      final b = await list(t);
+      await tap(t, 'pickScene-obce');
+      final s = t.state<BlockEditorScreenState>(find.byType(BlockEditorScreen));
+      s.addFromShelf(ShelfItem(LeafStep({'delay': 5})));
+      await t.pumpAndSettle();
+      await tap(t, 'blockActions');
+      await tap(t, 'blockDo-aside');
+      expect(s.doc.aside, hasLength(1));
+      expect(s.doc.changed, isFalse);
+      await t.pump(const Duration(seconds: 6));
+      await tap(t, 'blockSave');
+      expect(b.hub.scenes.single.toJson(), sceneExamples['obce']);
+      expect(find.textContaining('Szkic'), findsNothing);
+      expect((await b.sceneDrafts.aside()).keys, ['obce']);
+      expect(await b.drafts.aside(), isEmpty, reason: 'osobno od automatyk');
+      await tap(t, 'sceneMenu-obce');
+      await t.tap(find.text('Edytuj w formularzu'));
+      await t.pumpAndSettle();
+      await tap(t, 'sceneSave');
+      expect(b.hub.scenes.single.toJson(), sceneExamples['obce']);
+      expect((await b.sceneDrafts.aside()).keys, ['obce']);
+      await tap(t, 'sceneMenu-obce');
+      await t.tap(find.text('Usuń').last);
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Usuń'));
+      await t.pumpAndSettle();
+      expect(b.hub.scenes, isEmpty);
+      expect(await b.sceneDrafts.aside(), isEmpty);
     });
   });
 }
