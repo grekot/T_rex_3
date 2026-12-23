@@ -1,6 +1,7 @@
-// Podgląd kafla i przodu panelu z przyciskami (SmartTermostatOLED nodes/panel, wygląd A „kafle”): te same kolory
-// co firmware (src/Gui.cpp) - bursztyn = włączone, zieleń = radio gra, niebieski = scena, szary = wyłączone,
-// pusty klawisz = blady obrys.
+// Podgląd kafla i przodu panelu z przyciskami w obu wyglądach panelu, kolory jak w firmware (SmartTermostatOLED
+// nodes/panel src/Gui.cpp i src/TilePaint.cpp). „Czarne klawisze”: ciemny klawisz z jasną obwódką, włączony świeci
+// ciepło. „Kolorowy OLED”: czarny kafel z cienką ramką, włączony w kolorze rodzaju urządzenia. Fiolet ma tylko
+// automatyka, pusty klawisz to blady obrys.
 
 import 'package:flutter/material.dart';
 
@@ -8,23 +9,32 @@ import '../controllers/device_hub.dart';
 import '../models/panel.dart';
 import 'app_icons.dart';
 
-const _bg = Color(0xFF10131A);
-const _tileOff = Color(0xFF262B36);
-const _text = Color(0xFFEEF1F6);
-const _dim = Color(0xFF8C94A2);
-const _on = Color(0xFFFFB74D);
-const _scene = Color(0xFF7EB0FF);
-const _radio = Color(0xFF78D6AA);
-const _emptyEdge = Color(0xFF343946);
-const _offlineEdge = Color(0xFF464C5A);
+/// Ekran panelu.
+const panelScreenColor = Colors.black;
+const _text = Color(0xFFF4F6FA);
+const _dim = Color(0xFFA0A8B8);
+const _dotOff = Color(0xFF5C6476);
+const _signal = Color(0xFFC9A0FF);
 
-/// Ikony panelu spoza katalogu aplikacji (firmware tools/gen_icons.py: radio, tree, all-off, next, vol).
+/// Wygląd kafli panelu (Config i State `look`).
+enum PanelLook {
+  keys('Czarne klawisze'),
+  oled('Kolorowy OLED');
+
+  const PanelLook(this.label);
+  final String label;
+
+  static PanelLook? of(Object? wire) => values.where((l) => l.name == wire).firstOrNull;
+}
+
+/// Ikony panelu spoza katalogu aplikacji (firmware tools/gen_icons.py: radio, tree, all-off, next, vol, signal).
 const panelExtraIcons = <AppIcon>[
   AppIcon('radio', 'Radio', Icons.radio, 'Panel'),
   AppIcon('tree', 'Choinka', Icons.park_outlined, 'Panel'),
   AppIcon('all-off', 'Wyłącz wszystko', Icons.highlight_off, 'Panel'),
   AppIcon('next', 'Następna', Icons.skip_next, 'Panel'),
   AppIcon('vol', 'Głośność', Icons.volume_up_outlined, 'Panel'),
+  AppIcon('signal', 'Sygnał', Icons.campaign_outlined, 'Panel'),
 ];
 
 /// Ikony do wyboru dla klawisza panelu: katalog aplikacji i dodatkowe panelu.
@@ -33,16 +43,39 @@ List<AppIcon> get panelIcons => [...appIcons, ...panelExtraIcons];
 AppIcon? panelIcon(String? key) =>
     key == null ? null : appIcon(key) ?? panelExtraIcons.where((i) => i.key == key).firstOrNull;
 
-/// Kolor kafla jak 30 % koloru stanu na tle (firmware blend30).
-Color _blend(Color c) => Color.lerp(_bg, c, 0.30)!;
+/// Kolor włączonego kafla w „Kolorowym OLED” z klucza ikony (firmware tileHue): dźwięk zieleń, sprzęty błękit, reszta
+/// bursztyn.
+Color panelHue(String? icon) => switch (icon) {
+  'radio' || 'speaker' || 'vol' || 'next' => const Color(0xFF48DCA0),
+  'tv' ||
+  'power' ||
+  'socket' ||
+  'energy' ||
+  'coffee' ||
+  'kitchen' ||
+  'laundry' ||
+  'water' ||
+  'fan' ||
+  'frost' ||
+  'humidity' ||
+  'pool' ||
+  'relay' ||
+  'router' ||
+  'hub' ||
+  'node' => const Color(0xFF5CBAFF),
+  _ => const Color(0xFFFFB84D),
+};
 
-enum PanelTileLook { off, on, radio, scene, empty, offline }
+enum PanelTileLook { off, on, radio, scene, signal, empty, offline }
+
+typedef PanelTileState = ({PanelTileLook look, String sub});
 
 /// Wygląd kafla z klawisza i stanu urządzeń w hubie (podgląd; panel liczy to sam z `ext`).
-({PanelTileLook look, String sub}) panelTileState(PanelButton? b, DeviceHub? hub) {
+PanelTileState panelTileState(PanelButton? b, DeviceHub? hub) {
   if (b == null || b.isEmpty) return (look: PanelTileLook.empty, sub: '');
   final a = b.press ?? b.hold!;
   if (a.isScene && b.show == null) return (look: PanelTileLook.scene, sub: 'scena');
+  if (a.isEvent && b.show == null) return (look: PanelTileLook.signal, sub: 'automatyka');
   final p = b.statePoint;
   final ctl = p == null ? null : hub?.controller(p.device);
   final s = ctl?.stateJson;
@@ -70,11 +103,82 @@ enum PanelTileLook { off, on, radio, scene, empty, offline }
   return (look: PanelTileLook.off, sub: extra.isEmpty ? '—' : extra);
 }
 
+/// Kolory kafla: tło, ramka, ikona, nazwa, drugi wiersz.
+typedef _Paint = ({Color fill, Color edge, double line, Color icon, Color name, Color sub});
+
+_Paint _paint(PanelLook style, PanelTileLook look, String? icon) {
+  final on = look == PanelTileLook.on || look == PanelTileLook.radio;
+  if (style == PanelLook.oled) {
+    final hue = panelHue(icon);
+    return (
+      fill: Colors.black,
+      edge: switch (look) {
+        _ when on => hue,
+        PanelTileLook.empty => const Color(0xFF1E1F22),
+        PanelTileLook.offline => const Color(0xFF28292C),
+        _ => const Color(0xFF54565A),
+      },
+      line: on ? 2 : 1,
+      icon: switch (look) {
+        _ when on => hue,
+        PanelTileLook.signal => _signal,
+        PanelTileLook.offline => const Color(0xFF54555A),
+        _ => const Color(0xFFE2E2DE),
+      },
+      name: on ? Colors.white : (look == PanelTileLook.offline ? const Color(0xFF82848A) : const Color(0xFFE2E2DE)),
+      sub: switch (look) {
+        _ when on => hue,
+        PanelTileLook.signal => _signal,
+        PanelTileLook.offline => const Color(0xFFF0705C),
+        _ => const Color(0xFF96989C),
+      },
+    );
+  }
+  return (
+    fill: switch (look) {
+      _ when on => const Color(0xFF2E2418),
+      PanelTileLook.empty => Colors.transparent,
+      PanelTileLook.offline => const Color(0xFF151617),
+      _ => const Color(0xFF212225),
+    },
+    edge: switch (look) {
+      _ when on => const Color(0xFFFFD080),
+      PanelTileLook.empty => const Color(0xFF2C2D30),
+      PanelTileLook.offline => const Color(0xFF333332),
+      _ => const Color(0xFF96948E),
+    },
+    line: on ? 2 : (look == PanelTileLook.empty ? 1 : 1.6),
+    icon: on
+        ? const Color(0xFFFFCE78)
+        : (look == PanelTileLook.offline ? const Color(0xFF4C4B48) : const Color(0xFFECE6DA)),
+    name: look == PanelTileLook.offline ? const Color(0xFFA0A2A8) : Colors.white,
+    sub: switch (look) {
+      _ when on => const Color(0xFFFFCC80),
+      PanelTileLook.signal => _signal,
+      PanelTileLook.offline => const Color(0xFFF4826E),
+      _ => const Color(0xFFCECAC2),
+    },
+  );
+}
+
 /// Kafel jak na panelu (131 × 95 px ekranu, skalowany do [width]).
 class PanelTile extends StatelessWidget {
-  const PanelTile({super.key, required this.button, this.hub, this.width = 131, this.left = true, this.onTap});
+  const PanelTile({
+    super.key,
+    required this.button,
+    this.hub,
+    this.width = 131,
+    this.left = true,
+    this.onTap,
+    this.style = PanelLook.keys,
+    this.sample,
+  });
 
   final PanelButton? button;
+  final PanelLook style;
+
+  /// Stan na pokaz zamiast prawdziwego.
+  final PanelTileState? sample;
   final DeviceHub? hub;
   final double width;
 
@@ -85,16 +189,10 @@ class PanelTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = width / 131;
-    final st = panelTileState(button, hub);
-    final b = button;
-    final (Color fill, Color? edge, Color iconC, Color subC) = switch (st.look) {
-      PanelTileLook.on => (_blend(_on), _on, _on, _on),
-      PanelTileLook.radio => (_blend(_radio), _radio, _radio, _radio),
-      PanelTileLook.scene => (_tileOff, null, _scene, _scene),
-      PanelTileLook.empty => (Colors.transparent, _emptyEdge, _dim, _dim),
-      PanelTileLook.offline => (const Color(0xFF1A1E26), _offlineEdge, _dim, _dim),
-      PanelTileLook.off => (_tileOff, null, _dim, _dim),
-    };
+    final st = sample ?? panelTileState(button, hub);
+    final b = button, c = _paint(style, st.look, b?.icon);
+    // „Czarne klawisze”: włączony świeci.
+    final glow = style == PanelLook.keys && (st.look == PanelTileLook.on || st.look == PanelTileLook.radio);
     final align = left ? CrossAxisAlignment.start : CrossAxisAlignment.end;
     final icon = panelIcon(b?.icon)?.icon;
     final hold = b?.hold == null ? null : panelIcon(b!.holdIcon)?.icon ?? Icons.more_horiz;
@@ -105,9 +203,9 @@ class PanelTile extends StatelessWidget {
         height: 95 * k,
         padding: EdgeInsets.fromLTRB(10 * k, 8 * k, 10 * k, 6 * k),
         decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(12 * k),
-          border: edge == null ? null : Border.all(color: edge, width: (st.look == PanelTileLook.empty ? 1 : 2) * k),
+          color: c.fill,
+          borderRadius: BorderRadius.circular(14 * k),
+          border: Border.all(color: c.edge, width: c.line * k),
         ),
         child: st.look == PanelTileLook.empty
             ? null
@@ -117,15 +215,14 @@ class PanelTile extends StatelessWidget {
                   Row(
                     textDirection: left ? TextDirection.ltr : TextDirection.rtl,
                     children: [
-                      Icon(icon ?? Icons.crop_square, size: 32 * k, color: iconC),
+                      Icon(
+                        icon ?? Icons.crop_square,
+                        size: 36 * k,
+                        color: c.icon,
+                        shadows: glow ? [Shadow(color: const Color(0x99FFBE60), blurRadius: 10 * k)] : null,
+                      ),
                       const Spacer(),
-                      if (hold != null)
-                        Container(
-                          width: 22 * k,
-                          height: 22 * k,
-                          decoration: const BoxDecoration(color: Color(0xFF141820), shape: BoxShape.circle),
-                          child: Icon(hold, size: 14 * k, color: _dim),
-                        ),
+                      if (hold != null) Icon(hold, size: 16 * k, color: c.sub),
                     ],
                   ),
                   const Spacer(),
@@ -133,13 +230,13 @@ class PanelTile extends StatelessWidget {
                     b?.label ?? '',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: _text, fontSize: 19 * k, fontWeight: FontWeight.w500, height: 1.1),
+                    style: TextStyle(color: c.name, fontSize: 19 * k, fontWeight: FontWeight.w500, height: 1.1),
                   ),
                   Text(
                     st.sub,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: subC, fontSize: 14 * k, height: 1.2),
+                    style: TextStyle(color: c.sub, fontSize: 14 * k, height: 1.2),
                   ),
                 ],
               ),
@@ -160,6 +257,7 @@ class PanelFront extends StatelessWidget {
     this.selected,
     this.onKey,
     this.width = 300,
+    this.style = PanelLook.keys,
   });
 
   final PanelPage page;
@@ -169,6 +267,7 @@ class PanelFront extends StatelessWidget {
   final String? selected;
   final ValueChanged<String>? onKey;
   final double width;
+  final PanelLook style;
 
   @override
   Widget build(BuildContext context) {
@@ -197,7 +296,7 @@ class PanelFront extends StatelessWidget {
     final screen = Container(
       width: screenW,
       height: screenH,
-      color: _bg,
+      color: panelScreenColor,
       child: Column(
         children: [
           SizedBox(
@@ -235,6 +334,7 @@ class PanelFront extends StatelessWidget {
                         key: Key('panelTile-$k'),
                         button: page.button(k),
                         hub: hub,
+                        style: style,
                         width: tileW,
                         left: k.startsWith('L'),
                         onTap: onKey == null ? null : () => onKey!(k),
@@ -255,7 +355,7 @@ class PanelFront extends StatelessWidget {
                     width: 3 * s,
                     height: 3 * s,
                     margin: EdgeInsets.symmetric(horizontal: 1.5 * s),
-                    decoration: BoxDecoration(color: i == pageIndex ? _text : _offlineEdge, shape: BoxShape.circle),
+                    decoration: BoxDecoration(color: i == pageIndex ? _text : _dotOff, shape: BoxShape.circle),
                   ),
                 SizedBox(width: 8 * s),
                 Icon(Icons.chevron_right, size: 8 * s, color: _dim),

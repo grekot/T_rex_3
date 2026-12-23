@@ -1,0 +1,20 @@
+{
+  "pages": [
+    {
+      "id": "salon",
+      "title": "Salon",
+      "buttons": [
+        {"key": "L1", "icon": "movie", "label": "Kino",
+         "press": {"event": "kino"},
+         "hold": {"event": "kino koniec"}, "holdIcon": "power-off"},
+        {"key": "L2", "icon": "lamp", "label": "Lampa",
+         "press": {"device": "sonoff-a1b2c3", "set": {"on1": "toggle"}},
+         "hold": {"event": "światło w holu"}, "holdIcon": "lamp", "holdRepeat": true},
+        {"key": "R1", "icon": "window", "label": "Rolety",
+         "press": {"event": "rolety"},
+         "show": {"device": "sonoff-a1b2c3", "point": "on2"}}
+      ]
+    }
+  ],
+  "home": "salon"
+}

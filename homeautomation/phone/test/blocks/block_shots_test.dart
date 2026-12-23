@@ -2,12 +2,9 @@
 // Bez SHOTS tylko sprawdza, że widoki rysują się bez błędów i nie wychodzą poza ekran.
 
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_editor_screen.dart';
 import 'package:homeautomation/blocks/block_model.dart';
@@ -15,12 +12,12 @@ import 'package:homeautomation/blocks/block_text.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
 import 'package:homeautomation/models/scene.dart';
+import 'package:homeautomation/models/signals.dart';
 
 import '../support/block_catalog.dart';
 import '../support/block_rules.dart';
 
-const _dir = String.fromEnvironment('SHOTS');
-const _shot = Key('zrzut');
+const _shot = shotKey;
 
 void main() {
   setUpAll(loadShotFonts);
@@ -33,6 +30,7 @@ void main() {
     double text = 1,
     Set<String> blocks = const {},
     List<Automation> stacks = const [],
+    List<SignalPanel> panels = const [],
   }) async {
     tester.view.physicalSize = size * 2;
     tester.view.devicePixelRatio = 2;
@@ -42,7 +40,7 @@ void main() {
       tester.view.reset();
       tester.platformDispatcher.clearAllTestValues();
     });
-    final bench = EditorBench(initial: rule, blocks: blocks, stacks: stacks);
+    final bench = EditorBench(initial: rule, blocks: blocks, stacks: stacks, panels: panels);
     addTearDown(bench.hub.dispose);
     await tester.pumpWidget(bench.app(shot: _shot));
     await tester.tap(find.text('otwórz'));
@@ -50,22 +48,7 @@ void main() {
     return tester.state(find.byType(BlockEditorScreen));
   }
 
-  Future<void> save(WidgetTester tester, String name) async {
-    if (_dir.isEmpty) return;
-    // Cienie jak w aplikacji (testy rysują je domyślnie jako czarne ramki).
-    debugDisableShadows = false;
-    for (final e in find.byWidgetPredicate((w) => w is RenderObjectWidget).evaluate()) {
-      e.renderObject?.markNeedsPaint();
-    }
-    await tester.pump();
-    final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
-    await tester.runAsync(() async {
-      final image = await box.toImage(pixelRatio: 2);
-      final png = await image.toByteData(format: ui.ImageByteFormat.png);
-      await File('$_dir/$name.png').writeAsBytes(png!.buffer.asUint8List());
-    });
-    debugDisableShadows = true;
-  }
+  Future<void> save(WidgetTester tester, String name) => saveShot(tester, name);
 
   testWidgets('telefon', (tester) async {
     final s = await open(tester, ruleExamples['hol']);
@@ -335,6 +318,69 @@ void main() {
       await g.up();
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 6));
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('sygnały: okno 990×690 i telefon', (tester) async {
+    const rule = <String, dynamic>{
+      'name': 'Kino',
+      'enabled': true,
+      'when': [
+        {'event': 'kino'},
+      ],
+      'if': <Object>[],
+      'then': [
+        {
+          'device': 'switch4-hol',
+          'set': {'on1': false},
+        },
+        {'event': 'rolety w dół'},
+      ],
+    };
+    SignalPanel panel(String name, List<Json> buttons) => (
+      id: name,
+      name: name,
+      config: {
+        'pages': [
+          {'id': 'salon', 'title': 'Salon', 'buttons': buttons},
+        ],
+      },
+    );
+    final panels = [
+      panel('Panel salon', [
+        {
+          'key': 'R2',
+          'press': {'event': 'kino'},
+          'hold': {'event': 'kino koniec'},
+        },
+      ]),
+      panel('Panel sypialnia', [
+        {
+          'key': 'L4',
+          'press': {'event': 'kino'},
+        },
+      ]),
+    ];
+    for (final (name, size, dark) in [
+      ('okno990', const Size(990, 690), false),
+      ('telefon', const Size(390, 844), false),
+      ('telefon-ciemny', const Size(390, 844), true),
+    ]) {
+      final s = await open(tester, rule, size: size, dark: dark, blocks: {...all, 'event'}, panels: panels);
+      await tester.ensureVisible(find.byKey(const Key('blockGroup-scene')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('blockGroup-scene')));
+      await tester.pumpAndSettle();
+      await save(tester, '$name-sygnaly');
+      unawaited(s.editField(s.scene.fields.firstWhere((f) => f.ref.kind == FieldKind.signal).ref));
+      await tester.pumpAndSettle();
+      await save(tester, '$name-sygnaly-wybor');
+      await tester.tap(find.text('Nowy sygnał…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('signalName')), 'Kino');
+      await tester.pumpAndSettle();
+      await save(tester, '$name-sygnaly-nowy');
       await tester.pumpWidget(const SizedBox());
     }
   });

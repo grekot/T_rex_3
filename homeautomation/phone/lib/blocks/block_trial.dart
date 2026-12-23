@@ -196,6 +196,7 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers?
             StepKind.timerStart => '$does: $said i od razu poszła dalej.',
             StepKind.timerReset => '$does: $said. Idący timer liczyłby znowu od pełnego czasu.',
             StepKind.timerStop => '$does: $said. Jego koniec niczego by nie uruchomił.',
+            StepKind.signal => '$does: $said. Automatyki, które na niego czekają, w próbie nie ruszą.',
             StepKind.unknown => 'Nieznany blok, pomijam.',
             _ => '$does: $said.',
           });

@@ -1,6 +1,7 @@
 // Panel ścienny z przyciskami `panel` (SmartTermostatOLED docs/PANEL-PRZYCISKI-WF43.md pkt 5.4-5.6, makiety
 // nodes/panel/makiety/aplikacja): sekcja na ekranie urządzenia (strony i ustawienia panelu), strona z przodem panelu
-// i listą klawiszy, ustawienia klawisza, wybór akcji (urządzenie z punktem i trybem albo scena) i wybór punktu.
+// i listą klawiszy, ustawienia klawisza, wybór akcji (urządzenie z punktem i trybem, scena albo sygnał dla automatyk)
+// i wybór punktu.
 // Akcje wykonuje hub (0.3.60): toggle / next / +N zamienia na wartości, więc zapisujemy je tak, jak w przykładzie
 // docs/panel-config-przyklad.json.
 
@@ -15,6 +16,8 @@ import '../models/device_type.dart';
 import '../models/home.dart';
 import '../models/json_utils.dart';
 import '../models/panel.dart';
+import '../models/signals.dart';
+import 'panel_signals.dart';
 import 'panel_tile.dart';
 import 'widget_editor.dart' show pointsOf;
 import 'widgets.dart';
@@ -32,6 +35,15 @@ String panelSummary(Object? config) {
 
 PanelConfig panelConfigOf(DeviceController<Object?, Object?> c) =>
     PanelConfig.fromJson(c.config is Map ? (c.config! as Map).cast<String, dynamic>() : null);
+
+/// Wygląd kafli, którego teraz używa panel: ze State, a bez niego z Config; null = panel ma jeden wygląd.
+String? panelLookKey(DeviceController<Object?, Object?> c) => switch (c.stateJson?['look']) {
+  final String s => s,
+  _ => panelConfigOf(c).look,
+};
+
+/// Wygląd do rysowania; nieznany jak domyślny.
+PanelLook panelLookOf(DeviceController<Object?, Object?> c) => PanelLook.of(panelLookKey(c)) ?? PanelLook.keys;
 
 /// Zapis stron: sprawdzenie limitów, Set `pages`; true = zapisane.
 Future<bool> savePanelPages(BuildContext context, DeviceController<Object?, Object?> c, List<PanelPage> pages) async {
@@ -129,7 +141,7 @@ String panelModeText(PanelAction a) => switch (a.mode) {
 
 /// Akcja jednym wierszem: „Scena: Wyłącz parter”, „Sonoff salon · on1 · przełącz”.
 String panelActionText(PanelAction a, DeviceHub? hub) {
-  if (a.isScene || a.isUnknown) return _actionTitle(a, hub);
+  if (a.device == null) return _actionTitle(a, hub);
   final dev = hub?.device(a.device!)?.name ?? a.device;
   return '$dev · ${a.key} · ${panelModeText(a)}';
 }
@@ -138,10 +150,12 @@ String panelActionText(PanelAction a, DeviceHub? hub) {
 String panelButtonSummary(PanelButton b, DeviceHub? hub) {
   String short(PanelAction a) => a.isUnknown
       ? 'akcja z nowszej wersji'
+      : a.isEvent
+      ? 'automatyka: ${a.event}'
       : (a.isScene ? 'scena ${hub?.scene(a.scene!)?.name ?? a.scene}' : panelModeText(a));
   return [
     if (b.press != null) short(b.press!),
-    if (b.hold != null) 'przytrzymanie: ${short(b.hold!)}${b.holdRepeat ? ' (powtarza)' : ''}',
+    if (b.hold != null) 'przytrzymanie: ${short(b.hold!)}${b.holdRepeat && !b.hold!.isEvent ? ' (powtarza)' : ''}',
     if (b.value != null) 'drugi wiersz: ${b.value!.point}',
   ].join(' · ');
 }
@@ -149,13 +163,23 @@ String panelButtonSummary(PanelButton b, DeviceHub? hub) {
 /// Wiersz akcji na ekranie klawisza (makieta 3): urządzenie albo „Scena: …”, pod spodem punkt i tryb.
 String _actionTitle(PanelAction a, DeviceHub? hub) => a.isUnknown
     ? 'Akcja z nowszej wersji'
+    : a.isEvent
+    ? 'Automatyka: ${a.event}'
     : (a.isScene ? 'Scena: ${hub?.scene(a.scene!)?.name ?? a.scene}' : (hub?.device(a.device!)?.name ?? a.device!));
 
-String _actionSub(PanelAction a) =>
-    a.isUnknown ? 'zostanie bez zmian, dopóki nie wybierzesz innej' : '${a.key} · ${panelModeText(a)}';
+String _actionSub(PanelAction a, PanelSignals? signals) => a.isUnknown
+    ? 'zostanie bez zmian, dopóki nie wybierzesz innej'
+    : a.isEvent
+    ? signals?.book.listening(a.event!)?.text ?? 'sygnał dla automatyk'
+    : '${a.key} · ${panelModeText(a)}';
 
-IconData _actionIcon(PanelAction? a, IconData device) =>
-    a == null ? Icons.add : (a.isUnknown ? Icons.extension_outlined : (a.isScene ? Icons.auto_awesome : device));
+IconData _actionIcon(PanelAction? a, IconData device) => a == null
+    ? Icons.add
+    : a.isUnknown
+    ? Icons.extension_outlined
+    : a.isEvent
+    ? Icons.campaign_outlined
+    : (a.isScene ? Icons.auto_awesome : device);
 
 String _pointName(DeviceHub? hub, PanelPoint p) => '${hub?.device(p.device)?.name ?? p.device} · ${p.point}';
 
@@ -290,6 +314,56 @@ class PanelSection extends StatelessWidget {
     if (ok == true && context.mounted) await _sendPanel(context, c, {'brightness': v.round()});
   }
 
+  Future<void> _look(BuildContext context, List<String> options, String now) async {
+    const sample = PanelButton(key: 'L1', icon: 'ceiling', label: 'Sufit');
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('Wygląd kafli')),
+            for (final o in options)
+              ListTile(
+                key: Key('panelLook-$o'),
+                leading: Icon(o == now ? Icons.radio_button_checked : Icons.radio_button_off),
+                title: Text(PanelLook.of(o)?.label ?? o),
+                subtitle: switch (PanelLook.of(o)) {
+                  null => null,
+                  final look => Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        color: panelScreenColor,
+                        padding: const EdgeInsets.all(6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final (i, s) in const [
+                              (look: PanelTileLook.on, sub: 'wł.'),
+                              (look: PanelTileLook.off, sub: 'wył.'),
+                            ].indexed) ...[
+                              if (i > 0) const SizedBox(width: 6),
+                              PanelTile(button: sample, sample: s, style: look, width: 100),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                },
+                onTap: () => Navigator.pop(ctx, o),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (v != null && v != now && context.mounted) await _sendPanel(context, c, {'look': v});
+  }
+
   @override
   Widget build(BuildContext context) {
     final cfg = panelConfigOf(c);
@@ -408,6 +482,24 @@ class PanelSection extends StatelessWidget {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _brightness(context, cfg),
               ),
+              _Described(
+                controller: c,
+                builder: (context, d) {
+                  final p = d?.point('look');
+                  if (p == null) return const SizedBox.shrink();
+                  final now = panelLookKey(c) ?? PanelLook.keys.name;
+                  return ListTile(
+                    key: const Key('panelLook'),
+                    enabled: c.access.atLeast(p.access),
+                    leading: const Icon(Icons.palette_outlined),
+                    title: const Text('Wygląd kafli'),
+                    subtitle: Text(PanelLook.of(now)?.label ?? now),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        _look(context, p.options.isEmpty ? [for (final l in PanelLook.values) l.name] : p.options, now),
+                  );
+                },
+              ),
               ListTile(
                 key: const Key('panelNight'),
                 enabled: edit,
@@ -447,6 +539,40 @@ class PanelSection extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Opis urządzenia z `describe`; po zmianie Config pobierany od nowa, a do tego czasu zostaje poprzedni.
+class _Described extends StatefulWidget {
+  const _Described({required this.controller, required this.builder});
+
+  final DeviceController<Object?, Object?> controller;
+  final Widget Function(BuildContext context, DeviceDescription? d) builder;
+
+  @override
+  State<_Described> createState() => _DescribedState();
+}
+
+class _DescribedState extends State<_Described> {
+  late DeviceDescription? _known = widget.controller.cachedDescription;
+  (Object?, int)? _asked;
+
+  void _ask() {
+    final c = widget.controller, now = (c.connection, c.descriptionVersion);
+    if (_asked == now) return;
+    _asked = now;
+    c.description().then((d) {
+      if (mounted && d != null) setState(() => _known = d);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      _ask();
+      return widget.builder(context, _known);
+    },
+  );
 }
 
 String _secText(int s) => s % 60 == 0 && s >= 60 ? '${s ~/ 60} min' : '$s s';
@@ -671,6 +797,7 @@ class PanelPageScreen extends StatelessWidget {
                   pageIndex: i,
                   pageCount: cfg.pages.length,
                   hub: hub,
+                  style: panelLookOf(c),
                   onKey: edit ? (k) => _openKey(context, p, k) : null,
                 ),
               ),
@@ -739,6 +866,7 @@ class PanelKeyScreen extends StatefulWidget {
 class _PanelKeyScreenState extends State<PanelKeyScreen> {
   late PanelButton _b;
   bool _saving = false;
+  PanelSignals? _signals;
 
   DeviceController<Object?, Object?> get c => widget.controller;
 
@@ -748,6 +876,23 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
   void initState() {
     super.initState();
     _b = _page?.button(widget.keyName) ?? PanelButton(key: widget.keyName);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final hub = widget.hub;
+    if (hub != null) _signals ??= PanelSignals(context, hub, c)..addListener(_heard);
+  }
+
+  void _heard() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _signals?.dispose();
+    super.dispose();
   }
 
   Future<void> _pickAction(bool hold) async {
@@ -761,6 +906,9 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
           hold: hold,
           current: hold ? _b.hold : _b.press,
           subtitle: 'klawisz ${widget.keyName} · strona ${_page?.title ?? ''}',
+          signals: _signals,
+          isSelf: (s) =>
+              s.id == c.device.id && s.page == widget.pageId && s.keyName == widget.keyName && s.hold == hold,
         ),
       ),
     );
@@ -773,9 +921,15 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
         return;
       }
       _b = hold
-          ? _b.copyWith(hold: r.action, holdRepeat: r.repeat ?? _b.holdRepeat, holdIcon: _b.holdIcon ?? r.icon)
+          ? _b.copyWith(
+              hold: r.action,
+              // Sygnał idzie raz, bez powtarzania.
+              holdRepeat: !r.action!.isEvent && (r.repeat ?? _b.holdRepeat),
+              holdIcon: _b.holdIcon ?? r.icon,
+            )
           : _b.copyWith(press: r.action, icon: _b.icon ?? r.icon, label: _b.label ?? r.label);
     });
+    if (r.compose && await _store() && mounted) await _signals?.openRule(context, signal: r.action!.event);
   }
 
   Future<void> _pickIcon(bool hold) async {
@@ -836,23 +990,27 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
   }
 
   Future<void> _save({bool clear = false}) async {
+    if (await _store(clear: clear) && mounted) Navigator.pop(context);
+  }
+
+  /// Zapisuje klawisz w panelu; true = przyjęty.
+  Future<bool> _store({bool clear = false}) async {
     final page = _page;
-    if (page == null) return;
+    if (page == null) return false;
     setState(() => _saving = true);
     final pages = [
       for (final p in panelConfigOf(c).pages) p.id == page.id ? p.withButton(widget.keyName, clear ? null : _b) : p,
     ];
     final ok = await savePanelPages(context, c, pages);
-    if (!mounted) return;
-    setState(() => _saving = false);
-    if (ok) Navigator.pop(context);
+    if (mounted) setState(() => _saving = false);
+    return ok;
   }
 
   /// Przełącz / Włącz / Wyłącz pod akcją wł./wył. (makieta 3) - bez wchodzenia w wybór akcji.
   Widget? _boolModes(PanelAction? a, bool hold) {
     final m = a?.mode;
-    if (a == null || a.isScene || !(m == PanelMode.toggle || m == PanelMode.on || m == PanelMode.off)) return null;
-    final key = a.key!.startsWith('toggle') ? 'on${a.key!.substring(6)}' : a.key!;
+    if (a?.device == null || !(m == PanelMode.toggle || m == PanelMode.on || m == PanelMode.off)) return null;
+    final key = a!.key!.startsWith('toggle') ? 'on${a.key!.substring(6)}' : a.key!;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
       child: SegmentedButton<PanelMode>(
@@ -899,10 +1057,11 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
           Center(
             child: Container(
               padding: const EdgeInsets.all(16),
-              color: const Color(0xFF10131A),
+              color: panelScreenColor,
               child: PanelTile(
                 button: _b.isEmpty ? null : _b,
                 hub: hub,
+                style: panelLookOf(c),
                 width: 200,
                 left: widget.keyName.startsWith('L'),
               ),
@@ -922,7 +1081,7 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
                   key: const Key('panelPress'),
                   leading: Icon(_actionIcon(press, Icons.lightbulb_outline)),
                   title: Text(press == null ? 'Wybierz akcję' : _actionTitle(press, hub)),
-                  subtitle: press == null || press.isScene ? null : Text(_actionSub(press)),
+                  subtitle: press == null || press.isScene ? null : Text(_actionSub(press, _signals)),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _pickAction(false),
                 ),
@@ -940,20 +1099,27 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
                   title: Text(hold == null ? 'Bez przytrzymania' : _actionTitle(hold, hub)),
                   subtitle: hold == null
                       ? const Text('akcja od razu przy naciśnięciu')
-                      : (hold.isScene ? null : Text(_actionSub(hold))),
+                      : (hold.isScene ? null : Text(_actionSub(hold, _signals))),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _pickAction(true),
                 ),
                 ?holdModes,
                 if (hold != null) ...[
-                  SwitchListTile(
-                    key: const Key('panelHoldRepeat'),
-                    secondary: const Icon(Icons.repeat),
-                    title: const Text('Powtarzaj, dopóki trzymam'),
-                    subtitle: const Text('co 0,3 s, np. głośność'),
-                    value: _b.holdRepeat,
-                    onChanged: (v) => setState(() => _b = _b.copyWith(holdRepeat: v)),
-                  ),
+                  if (hold.isEvent)
+                    const ListTile(
+                      key: Key('panelHoldOnce'),
+                      leading: Icon(Icons.info_outline),
+                      title: Text('Przy automatyce przytrzymanie działa raz, bez powtarzania.'),
+                    )
+                  else
+                    SwitchListTile(
+                      key: const Key('panelHoldRepeat'),
+                      secondary: const Icon(Icons.repeat),
+                      title: const Text('Powtarzaj, dopóki trzymam'),
+                      subtitle: const Text('co 0,3 s, np. głośność'),
+                      value: _b.holdRepeat,
+                      onChanged: (v) => setState(() => _b = _b.copyWith(holdRepeat: v)),
+                    ),
                   ListTile(
                     key: const Key('panelHoldIcon'),
                     leading: Icon(panelIcon(_b.holdIcon)?.icon ?? Icons.more_horiz),
@@ -994,7 +1160,11 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
                     _b.show != null
                         ? _pointName(hub, _b.show!)
                         : (_b.statePoint == null
-                              ? ((press ?? hold)?.isUnknown ?? false ? 'bez stanu' : 'scena - bez stanu')
+                              ? switch (press ?? hold) {
+                                  PanelAction(isEvent: true) => 'automatyka - bez stanu',
+                                  PanelAction(isUnknown: true) => 'bez stanu',
+                                  _ => 'scena - bez stanu',
+                                }
                               : 'jak akcja: ${_pointName(hub, _b.statePoint!)}'),
                   ),
                   trailing: const Icon(Icons.chevron_right),
@@ -1004,7 +1174,13 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
                   key: const Key('panelValue'),
                   leading: const Icon(Icons.info_outline),
                   title: const Text('Drugi wiersz'),
-                  subtitle: Text(_b.value == null ? 'sam stan („wł.”, „wył.”)' : _pointName(hub, _b.value!)),
+                  subtitle: Text(
+                    _b.value != null
+                        ? _pointName(hub, _b.value!)
+                        : ((press ?? hold)?.isEvent ?? false) && _b.show == null
+                        ? '„automatyka”'
+                        : 'sam stan („wł.”, „wył.”)',
+                  ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => _pickPoint(value: true),
                 ),
@@ -1044,8 +1220,11 @@ class _PanelKeyScreenState extends State<PanelKeyScreen> {
 
 // ------------------------------------------------------------ wybór akcji (makieta 4)
 
-/// Wynik wyboru akcji: akcja (null = bez akcji), propozycja ikony / nazwy kafla i powtarzania (przytrzymanie).
-typedef PanelActionChoice = ({PanelAction? action, String? icon, String? label, bool? repeat});
+/// Wynik wyboru akcji: akcja (null = bez akcji), propozycja ikony / nazwy kafla i powtarzania (przytrzymanie);
+/// [compose] - zapisz klawisz i ułóż automatykę dla jego sygnału.
+typedef PanelActionChoice = ({PanelAction? action, String? icon, String? label, bool? repeat, bool compose});
+
+enum _ActionKind { device, scene, signal }
 
 class PanelActionScreen extends StatefulWidget {
   const PanelActionScreen({
@@ -1055,6 +1234,8 @@ class PanelActionScreen extends StatefulWidget {
     required this.hold,
     this.current,
     this.subtitle = '',
+    this.signals,
+    this.isSelf,
   });
 
   final DeviceHub hub;
@@ -1063,13 +1244,24 @@ class PanelActionScreen extends StatefulWidget {
   final PanelAction? current;
   final String subtitle;
 
+  /// Sygnały domu; null = bez wyboru „Automatyka”.
+  final PanelSignals? signals;
+
+  /// Czy nadawca sygnału to właśnie ustawiany klawisz.
+  final bool Function(SignalSender s)? isSelf;
+
   @override
   State<PanelActionScreen> createState() => _PanelActionScreenState();
 }
 
 class _PanelActionScreenState extends State<PanelActionScreen> {
-  late bool _scene = widget.current?.isScene ?? false;
+  late _ActionKind _kind = widget.current?.isEvent ?? false
+      ? _ActionKind.signal
+      : (widget.current?.isScene ?? false ? _ActionKind.scene : _ActionKind.device);
+  bool get _scene => _kind == _ActionKind.scene;
   String? _sceneId;
+  late String? _signal = widget.current?.event;
+  final _newSignals = <String>{};
   PairedDevice? _device;
   List<DataPoint> _points = const [];
   DataPoint? _point;
@@ -1086,7 +1278,7 @@ class _PanelActionScreenState extends State<PanelActionScreen> {
   void initState() {
     super.initState();
     final a = widget.current;
-    if (a == null || a.isUnknown) return;
+    if (a == null || a.isUnknown || a.isEvent) return;
     if (a.isScene) {
       _sceneId = a.scene;
     } else {
@@ -1128,6 +1320,7 @@ class _PanelActionScreenState extends State<PanelActionScreen> {
 
   PanelAction? get _result {
     if (_scene) return _sceneId == null ? null : PanelAction.scene(_sceneId!);
+    if (_kind == _ActionKind.signal) return _signal == null ? null : PanelAction.event(_signal!);
     final d = _device, p = _point, m = _mode;
     if (d == null || p == null || m == null) return null;
     final v = PanelAction.valueFor(m, step: _step, fixed: _fixed);
@@ -1138,6 +1331,7 @@ class _PanelActionScreenState extends State<PanelActionScreen> {
   /// Propozycja ikony kafla z punktu i typu urządzenia.
   String? get _iconHint {
     if (_scene) return 'scene';
+    if (_kind == _ActionKind.signal) return 'signal';
     final k = _point?.key ?? '';
     if (k == 'radioOn' || k == 'radioStation') return 'radio';
     if (k == 'radioVol') return 'vol';
@@ -1147,7 +1341,19 @@ class _PanelActionScreenState extends State<PanelActionScreen> {
     return null;
   }
 
-  String? get _labelHint => _scene ? widget.hub.scene(_sceneId ?? '')?.name : _device?.name;
+  String? get _labelHint => switch (_kind) {
+    _ActionKind.scene => widget.hub.scene(_sceneId ?? '')?.name,
+    _ActionKind.signal => _signal == null ? null : _signal![0].toUpperCase() + _signal!.substring(1),
+    _ActionKind.device => _device?.name,
+  };
+
+  void _done({bool compose = false}) => Navigator.pop<PanelActionChoice>(context, (
+    action: _result,
+    icon: _iconHint,
+    label: _labelHint,
+    repeat: _repeat ? true : null,
+    compose: compose,
+  ));
 
   @override
   Widget build(BuildContext context) {
@@ -1182,24 +1388,50 @@ class _PanelActionScreenState extends State<PanelActionScreen> {
               key: const Key('panelActionNone'),
               tooltip: widget.hold ? 'Bez przytrzymania' : 'Bez akcji',
               icon: const Icon(Icons.delete_outline),
-              onPressed: () =>
-                  Navigator.pop<PanelActionChoice>(context, (action: null, icon: null, label: null, repeat: null)),
+              onPressed: () => Navigator.pop<PanelActionChoice>(context, (
+                action: null,
+                icon: null,
+                label: null,
+                repeat: null,
+                compose: false,
+              )),
             ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          SegmentedButton<bool>(
-            key: const Key('panelActionKind'),
-            segments: const [
-              ButtonSegment(value: false, label: Text('Urządzenie')),
-              ButtonSegment(value: true, label: Text('Scena')),
-            ],
-            selected: {_scene},
-            onSelectionChanged: (s) => setState(() => _scene = s.first),
+          ListenableBuilder(
+            listenable: widget.signals ?? const AlwaysStoppedAnimation(0),
+            builder: (_, _) => SegmentedButton<_ActionKind>(
+              key: const Key('panelActionKind'),
+              // Bez ptaszka „Automatyka” mieści się na telefonie w jednym wierszu.
+              showSelectedIcon: false,
+              segments: [
+                const ButtonSegment(value: _ActionKind.device, label: Text('Urządzenie')),
+                const ButtonSegment(value: _ActionKind.scene, label: Text('Scena')),
+                // Ustawiony sygnał widać także wtedy, gdy panel albo hub nie odpowiada.
+                if ((widget.current?.isEvent ?? false) || (widget.signals?.supported ?? false))
+                  const ButtonSegment(value: _ActionKind.signal, label: Text('Automatyka')),
+              ],
+              selected: {_kind},
+              onSelectionChanged: (s) => setState(() => _kind = s.first),
+            ),
           ),
-          if (_scene) ...[
+          if (_kind == _ActionKind.signal)
+            PanelSignalPicker(
+              signals: widget.signals!,
+              selected: _signal,
+              added: _newSignals,
+              isSelf: widget.isSelf ?? (_) => false,
+              onPick: (s) => setState(() => _signal = s),
+              onAdd: (s) => setState(() {
+                _newSignals.add(s);
+                _signal = s;
+              }),
+              onCompose: () => _done(compose: true),
+            )
+          else if (_scene) ...[
             head('Scena'),
             if (hub.scenes.isEmpty) const Text('W domu nie ma jeszcze scen. Dodaj je w zakładce scen.'),
             Card(
@@ -1374,14 +1606,7 @@ class _PanelActionScreenState extends State<PanelActionScreen> {
               Expanded(
                 child: FilledButton(
                   key: const Key('panelActionPick'),
-                  onPressed: _result == null
-                      ? null
-                      : () => Navigator.pop<PanelActionChoice>(context, (
-                          action: _result,
-                          icon: _iconHint,
-                          label: _labelHint,
-                          repeat: _repeat ? true : null,
-                        )),
+                  onPressed: _result == null ? null : _done,
                   child: const Text('Wybierz'),
                 ),
               ),

@@ -6,12 +6,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../controllers/device_controller.dart';
 import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
 import '../data/errors.dart';
@@ -19,11 +20,14 @@ import '../data/hub_api.dart';
 import '../models/clock.dart';
 import '../models/dashboard.dart' show newLocalId;
 import '../models/describe.dart';
+import '../models/device_type.dart';
 import '../models/hub.dart';
 import '../models/json_utils.dart';
 import '../models/output_schedule.dart';
 import '../models/scene.dart';
+import '../models/signals.dart';
 import '../ui/clock_bubble.dart' show showBubbleDialog;
+import '../ui/signal_dialog.dart';
 import '../ui/widgets.dart' show showTextInputDialog;
 import 'block_automation.dart';
 import 'block_catalog.dart';
@@ -110,6 +114,7 @@ class BlockEditorScreen extends StatefulWidget {
     this.initial,
     this.more = const [],
     this.draftId,
+    this.start,
     this.info = const AutomationsInfo(),
     this.catalog,
     this.drafts,
@@ -138,6 +143,7 @@ class BlockEditorScreen extends StatefulWidget {
     this.trialStep = const Duration(milliseconds: 1100),
     this.now,
   }) : initial = null,
+       start = null,
        more = const [],
        openForm = null;
 
@@ -164,6 +170,9 @@ class BlockEditorScreen extends StatefulWidget {
 
   /// Szkic nowej reguły do otwarcia.
   final String? draftId;
+
+  /// Gotowe „Kiedy” nowej reguły.
+  final Json? start;
 
   /// Lista z huba: `blocks`, wschód i zachód, pozostałe reguły (podpowiedzi id dymków).
   final AutomationsInfo info;
@@ -201,7 +210,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   AutomationDoc _fromHub() => _isScene
       ? AutomationDoc.scene(_sources.firstOrNull)
       : _sources.isEmpty
-      ? AutomationDoc.empty(name: _newRuleName)
+      ? AutomationDoc.empty(name: _newRuleName, when: widget.start)
       : AutomationDoc.of(_sources);
 
   late AutomationsInfo _info = widget.info;
@@ -218,12 +227,63 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   static String _body(Automation a) => jsonEncode(a.toJson()..remove('updatedAt'));
 
   late BlockCatalog _catalog = widget.catalog ?? BlockCatalog.now(widget.hub);
-  late BlockText _text = BlockText(_catalog, scene: _isScene);
+  late BlockText _text = _newText();
+  BlockText _newText() => BlockText(
+    _catalog,
+    scene: _isScene,
+    senders: (name, block) => _signals.caption(name, exceptRule: doc.stackOf(block)?.source.id),
+  );
+
+  @visibleForTesting
+  BlockText get textForTest => _text;
+
+  /// Sygnały domu razem z tym, co jest teraz na płótnie; liczone raz na odświeżenie ekranu.
+  SignalBook get _signals => _signalBook ??= _catalog.signals(
+    _infoKnown
+        ? [
+            if (!_isScene)
+              for (final s in doc.stacks)
+                Automation(
+                  id: s.source.id,
+                  name: doc.name,
+                  enabled: s.enabled,
+                  when: [for (final w in s.when) w.json],
+                  then: [for (final x in s.then) x.toJson()],
+                  extra: const {'group': ' '},
+                ),
+            for (final a in _info.items)
+              if (_sources.every((s) => s.id != a.id) || _isScene) a,
+          ]
+        : null,
+    exceptScene: widget.scene?.id,
+  );
+  SignalBook? _signalBook;
+
+  /// Reguły huba są już znane: scena wczytuje je po otwarciu, a lista automatyk mogła się jeszcze nie wczytać.
+  late bool _infoKnown = widget.loadInfo == null && !identical(widget.info, const AutomationsInfo());
+
+  final _panels = <DeviceController<Object?, Object?>>{};
+  List<Object?> _panelConfigs = const [];
+
+  /// Config panelu może przyjść dopiero po otwarciu edytora, a mówi, który klawisz wysyła sygnał.
+  void _watchPanels() {
+    for (final d in widget.hub.devices) {
+      final c = d.type == DeviceType.panel ? widget.hub.controller(d.id) : null;
+      if (c != null && _panels.add(c)) c.addListener(_panelChanged);
+    }
+    _panelConfigs = [for (final c in _panels) c.config];
+  }
+
+  void _panelChanged() {
+    final now = [for (final c in _panels) c.config];
+    if (mounted && !listEquals(now, _panelConfigs)) setState(() => _panelConfigs = now);
+  }
+
   List<ShelfGroup>? _groups;
   String _groupsTimer = '';
 
   /// Pusta reguła zaczyna od „Kiedy”, inna od urządzeń.
-  late int _group = widget.initial == null || _isScene ? 0 : 1;
+  late int _group = widget.initial == null && widget.start == null || _isScene ? 0 : 1;
 
   int? _sel;
   SlotRef? _slot;
@@ -286,6 +346,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     unawaited(_openDraft());
     if (widget.catalog == null) unawaited(_loadCatalog());
     if (widget.loadInfo != null) unawaited(_loadInfo());
+    _watchPanels();
   }
 
   Future<void> _loadInfo() async {
@@ -294,6 +355,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       if (!mounted) return;
       setState(() {
         _info = i;
+        _infoKnown = true;
         _groups = null;
       });
     } on Object {
@@ -309,8 +371,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   void _useCatalog(BlockCatalog c) {
     _catalog = c;
-    _text = BlockText(c, scene: _isScene);
+    _text = _newText();
     _groups = null;
+    _watchPanels();
   }
 
   Future<void> _openDraft() async {
@@ -354,6 +417,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _trialTimer?.cancel();
     _scrollTimer?.cancel();
     _fly?.remove();
+    for (final c in _panels) {
+      c.removeListener(_panelChanged);
+    }
     _focus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1223,6 +1289,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
             error: (t) => utf8.encode(t).length > 32 ? 'Za długa nazwa, polskie litery liczą się podwójnie' : null,
           ),
         );
+      case FieldKind.signal:
+        return put('event', _pickSignal('${j['event']}', waits: b is EventBlock));
       case FieldKind.level:
         return put(
           'level',
@@ -1259,6 +1327,37 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           FieldKind.timeout:
         return null;
     }
+  }
+
+  /// Sygnał z listy albo nowy; [waits] - blok na niego czeka, więc przy nazwie widać, kto wysyła, a nie kto słucha.
+  Future<String?> _pickSignal(String now, {required bool waits}) async {
+    final book = _signals;
+    final names = {
+      for (final s in doc.stacks) ...signalNames(s.toDraft()),
+      ...signalNames(doc.asideJson()),
+      ...book.names,
+    }.sorted();
+    String? note(String n) {
+      if (!waits) return book.listening(n)?.text;
+      final by = book.senders(n, exceptRule: doc.stackOf(_sel)?.source.id);
+      return by.isEmpty ? book.caption(n) : by.map((s) => s.text).join(' · ');
+    }
+
+    // Bez żadnej nazwy lista miałaby samo „Nowy sygnał…”.
+    final v = names.isEmpty
+        ? ''
+        : await pickOption<String>(context, 'Sygnał', [
+            for (final n in names) (value: n, label: n, note: note(n)),
+            (value: '', label: 'Nowy sygnał…', note: null),
+          ], selected: now.isEmpty ? null : now);
+    if (v != '' || !mounted) return v;
+    return askNewSignal(
+      context,
+      names,
+      hint: waits
+          ? 'Tę samą nazwę wybierzesz przy klawiszu panelu albo w bloku „wyślij sygnał”.'
+          : 'Tę samą nazwę wybierzesz w bloku „kiedy przyjdzie sygnał”.',
+    );
   }
 
   /// Wartość do ustawienia: opcja, liczba w zakresie albo tekst.
@@ -2269,7 +2368,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         key: Key('blockGroup-${g.color.name}'),
         onTap: () => setState(() => _group = i),
         child: Container(
-          constraints: BoxConstraints(minWidth: rail ? 84 : 66),
+          constraints: BoxConstraints(minWidth: rail ? 84 : 66, maxWidth: rail ? 84 * _scale : double.infinity),
           padding: const EdgeInsets.fromLTRB(4, 7, 4, 5),
           decoration: BoxDecoration(
             border: rail
@@ -2286,7 +2385,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
                 child: Icon(BlockPalette.icons[g.color], size: 20, color: BlockPalette.onFill(g.color)),
               ),
               const SizedBox(height: 2),
-              Text(g.name, style: TextStyle(fontSize: 12, color: on ? cs.onSurface : cs.onSurfaceVariant)),
+              Text(
+                g.name,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: on ? cs.onSurface : cs.onSurfaceVariant),
+              ),
             ],
           ),
         ),
@@ -2461,6 +2564,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final size = MediaQuery.sizeOf(context);
     _scale = (MediaQuery.textScalerOf(context).scale(15) / 15).clamp(1.0, 1.6);
     _font = Theme.of(context).textTheme.bodyMedium!;
+    _signalBook = null;
     return PopScope(
       canPop: (!_unsaved && !_wrote) || _saving,
       onPopInvokedWithResult: (popped, _) {

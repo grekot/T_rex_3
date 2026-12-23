@@ -69,7 +69,7 @@ sealed class Block {
 
 // ------------------------------------------------------------------------------------------------ zdarzenia („Kiedy”)
 
-enum EventKind { input, time, sun, state, number, scene, timer, unknown }
+enum EventKind { input, time, sun, state, number, scene, timer, signal, unknown }
 
 class EventBlock extends Block {
   EventBlock(this.json, {int? id}) : super(id);
@@ -99,7 +99,8 @@ class EventBlock extends Block {
       return _isState(j, _textOrBool) ? EventKind.state : EventKind.unknown;
     }
     if (_isText(j['scene'])) return EventKind.scene;
-    return _isText(j['timer']) ? EventKind.timer : EventKind.unknown;
+    if (_isText(j['timer'])) return EventKind.timer;
+    return _isText(j['event']) ? EventKind.signal : EventKind.unknown;
   }
 
   /// Hub przyjmuje wejście i przycisk pod `input` albo `button`; zostaje to, co było w regule.
@@ -350,7 +351,7 @@ sealed class StepBlock extends Block {
   static List<StepBlock> fromList(List<Json> list) => [for (final j in list) fromJson(j)];
 }
 
-enum StepKind { set, bubble, delay, scene, notify, log, timerStart, timerReset, timerStop, stop, unknown }
+enum StepKind { set, bubble, delay, scene, notify, log, timerStart, timerReset, timerStop, signal, stop, unknown }
 
 class LeafStep extends StepBlock {
   LeafStep(this.json, {int? id}) : super(id);
@@ -366,6 +367,8 @@ class LeafStep extends StepBlock {
     if (_isText(j['scene'])) return StepKind.scene;
     if (_isText(j['log'])) return StepKind.log;
     if (_isText(j['notify'])) return StepKind.notify;
+    // Hub odrzuca sygnał razem ze `stop`.
+    if (_isText(j['event'])) return j.containsKey('stop') ? StepKind.unknown : StepKind.signal;
     if (j['stop'] == true && !j.containsKey('timer')) return StepKind.stop;
     // Timer: dokładnie jedno z `start` (s), `reset`, `cancel`; `stop` znaczy w hubie „zakończ regułę”.
     if (!_isText(j['timer']) || j.containsKey('stop')) return StepKind.unknown;
@@ -538,6 +541,7 @@ const blockNames = {
   'stop': '„zakończ regułę”',
   'skip': 'pomijania bloków',
   'timer': 'timera',
+  'event': 'sygnałów',
 };
 
 /// Kłopot z regułą; [block] - blok do wskazania, [slot] - puste gniazdo.
@@ -822,6 +826,7 @@ class RuleDoc {
 
     for (final w in when) {
       if (w.kind == EventKind.timer) need('timer', w);
+      if (w.kind == EventKind.signal) need('event', w);
     }
     final root = _single;
     for (final s in steps) {
@@ -834,6 +839,7 @@ class RuleDoc {
           need('repeat', s);
         case LeafStep():
           if (s.kind == StepKind.stop) need('stop', s);
+          if (s.kind == StepKind.signal) need('event', s);
           if (const {StepKind.timerStart, StepKind.timerReset, StepKind.timerStop}.contains(s.kind)) need('timer', s);
       }
     }
@@ -1092,6 +1098,7 @@ class RuleDoc {
         add(w.id, w.kind == EventKind.scene ? 'Wybierz scenę w „Kiedy”.' : 'Wybierz urządzenie w „Kiedy”.');
       }
       if (empty(w.json, const ['timer'])) add(w.id, 'Nazwij timer w „Kiedy”.');
+      if (empty(w.json, const ['event'])) add(w.id, 'Wybierz sygnał w „Kiedy”.');
     }
     if (then.isEmpty) add(null, 'Dodaj, co ma się stać.');
 
@@ -1129,9 +1136,10 @@ class RuleDoc {
       for (final s in list) {
         switch (s) {
           case LeafStep():
-            if (empty(s.json, const ['device', 'scene', 'notify', 'log', 'timer'])) {
+            if (empty(s.json, const ['device', 'scene', 'notify', 'log', 'timer', 'event'])) {
               add(s.id, switch (s.kind) {
                 StepKind.scene => 'Wybierz scenę.',
+                StepKind.signal => 'Wybierz sygnał.',
                 StepKind.notify || StepKind.log => 'Wpisz treść.',
                 StepKind.timerStart || StepKind.timerReset || StepKind.timerStop => 'Nazwij timer.',
                 _ => 'Wybierz urządzenie.',

@@ -91,12 +91,15 @@ BlockColor stepColor(StepBlock s) => switch (s) {
   LeafStep() => switch (s.kind) {
     StepKind.set || StepKind.bubble => BlockColor.device,
     StepKind.delay || StepKind.timerStart || StepKind.timerReset || StepKind.timerStop => BlockColor.time,
-    StepKind.scene => BlockColor.scene,
+    StepKind.scene || StepKind.signal => BlockColor.scene,
     StepKind.notify || StepKind.log => BlockColor.note,
     StepKind.stop => BlockColor.logic,
     StepKind.unknown => BlockColor.unknown,
   },
 };
+
+IconData stepIcon(StepBlock s) =>
+    s is LeafStep && s.kind == StepKind.signal ? Icons.campaign : BlockPalette.icons[stepColor(s)]!;
 
 // ------------------------------------------------------------------------------------------------ obrysy
 
@@ -357,6 +360,9 @@ class BlockLayouter {
 
   static const _gap = 5.0;
 
+  /// Dłuższy dopisek łamie się, zamiast rozpychać blok.
+  static const _noteWidth = 260.0;
+
   _Flow _flow(List<Token> tokens, double max, {required Color ink, int depth = 0}) {
     final lines = <_Line>[_Line()];
     void newLine() => lines.add(_Line());
@@ -399,6 +405,23 @@ class BlockLayouter {
                 : s._path(box, fill: BlockPalette.fill(BlockColor.unknown), stroke: const Color(0x55000000));
             s._text(p, x + 12, top + lineH / 2);
           });
+        case NoteToken():
+          if (lines.last.items.isNotEmpty) newLine();
+          final p = TextPainter(
+            text: TextSpan(
+              text: t.text,
+              style: _font.copyWith(fontSize: 13, color: Colors.white),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 2,
+            ellipsis: '…',
+            textWidthBasis: TextWidthBasis.longestLine,
+          )..layout(maxWidth: math.min(max, _noteWidth));
+          lines.last
+            ..items.add((x: 0, w: p.width, draw: (x, top, lineH, s) => s._text(p, x, top + lineH / 2)))
+            ..w = p.width
+            ..h = p.height + 4;
+          newLine();
         case BreakToken():
           if (lines.last.items.isNotEmpty) newLine();
       }
@@ -527,7 +550,7 @@ class BlockLayouter {
   static const _left = 44.0, _side = 56.0;
 
   Lay step(StepBlock b, double max, {bool preview = false}) {
-    final color = stepColor(b), icon = _icon(BlockPalette.icons[color]!);
+    final color = stepColor(b), icon = _icon(stepIcon(b));
     final f = _flow(text.step(b), max - _side, ink: Colors.white);
     final head = math.max(_head, f.h + 13);
     final inner = [for (final l in b.lists) _list(l.steps, (owner: b.id, key: l.key), max - _bar)];

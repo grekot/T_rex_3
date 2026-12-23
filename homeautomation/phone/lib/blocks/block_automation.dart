@@ -62,7 +62,13 @@ class AsideGroup {
 class AutomationDoc {
   AutomationDoc._(this.stacks, this._loadedIds, [List<AsideGroup>? aside]) : aside = aside ?? [];
 
-  factory AutomationDoc.empty({String name = ''}) => AutomationDoc._([RuleDoc.empty(name: name)], const ['']);
+  /// Nowa automatyka; [when] - gotowe „Kiedy”, które nie liczy się jako zmiana.
+  factory AutomationDoc.empty({String name = '', Json? when}) => AutomationDoc._(
+    [
+      RuleDoc.of(Automation(id: '', name: name, when: [?when])),
+    ],
+    const [''],
+  );
 
   /// Scena: jeden stos bez „Kiedy”; [scene] - jej nazwa i kroki (`then`), null = nowa.
   factory AutomationDoc.scene(Automation? scene, {String name = ''}) =>

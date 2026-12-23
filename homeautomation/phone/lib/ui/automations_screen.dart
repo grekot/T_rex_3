@@ -122,6 +122,7 @@ String describeTrigger(DeviceHub hub, Json j) {
   if (j['device'] != null) return 'gdy ${_stateText(hub, j)}';
   if (j['scene'] is String) return 'po scenie „${hub.scene(j['scene'] as String)?.name ?? j['scene']}”';
   if (j['timer'] is String) return 'gdy timer „${j['timer']}” skończy odliczać';
+  if (j['event'] is String) return 'po sygnale „${j['event']}”';
   return '$j';
 }
 
@@ -189,8 +190,45 @@ String describeAction(DeviceHub hub, Json j) {
     if (j['reset'] == true) return 'zresetuj timer „${j['timer']}”';
     if (j['cancel'] == true) return 'zatrzymaj timer „${j['timer']}”';
   }
+  if (j['event'] is String) return 'wyślij sygnał „${j['event']}”';
   return '$j';
 }
+
+/// Edytor z puzli; [stacks] = stosy automatyki, [draft] = szkic nowej reguły, [start] = gotowe „Kiedy” nowej.
+/// [form] - można z niego przejść do formularza. True = coś zapisano w hubie.
+Future<bool?> openRuleEditor(
+  BuildContext context, {
+  required DeviceHub hub,
+  required HubAutomations service,
+  List<Automation> stacks = const [],
+  String? draft,
+  Json? start,
+  AutomationsInfo? info,
+  RuleDrafts? drafts,
+  bool form = true,
+}) => Navigator.of(context).push<bool>(
+  MaterialPageRoute(
+    builder: (_) => BlockEditorScreen(
+      hub: hub,
+      service: service,
+      initial: stacks.firstOrNull,
+      more: stacks.skip(1).toList(),
+      draftId: draft,
+      start: start,
+      info: info ?? const AutomationsInfo(),
+      drafts: drafts,
+      openForm: form ? (context, a) => _openRuleForm(context, hub, service, a) : null,
+    ),
+  ),
+);
+
+/// Id zapisanej reguły; null = nie zapisano.
+Future<String?> _openRuleForm(BuildContext context, DeviceHub hub, HubAutomations service, Automation a) =>
+    Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => AutomationEditorScreen(hub: hub, service: service, initial: a),
+      ),
+    );
 
 /// „Automatyki” huba: lista z włącznikiem, diagnostyka (problemy, wschód/zachód, czas), uruchom teraz, dziennik.
 class AutomationsScreen extends StatefulWidget {
@@ -348,32 +386,20 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     );
   }
 
-  /// Edytor z puzli; [stacks] = stosy automatyki, [draft] = szkic nowej reguły.
   Future<void> _edit({List<Automation> stacks = const [], String? draft, AutomationsInfo? info}) async {
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => BlockEditorScreen(
-          hub: widget.hub,
-          service: _service,
-          initial: stacks.firstOrNull,
-          more: stacks.skip(1).toList(),
-          draftId: draft,
-          info: info ?? const AutomationsInfo(),
-          drafts: _drafts,
-          openForm: widget.blocksOnly ? null : _form,
-        ),
-      ),
+    final saved = await openRuleEditor(
+      context,
+      hub: widget.hub,
+      service: _service,
+      stacks: stacks,
+      draft: draft,
+      info: info,
+      drafts: _drafts,
+      form: !widget.blocksOnly,
     );
     if (!mounted) return;
     saved == true ? _reload() : _loadDrafts();
   }
-
-  /// Id zapisanej reguły; null = nie zapisano.
-  Future<String?> _form(BuildContext context, Automation a) => Navigator.of(context).push<String>(
-    MaterialPageRoute(
-      builder: (_) => AutomationEditorScreen(hub: widget.hub, service: _service, initial: a),
-    ),
-  );
 
   Future<void> _loadDrafts() async {
     final d = await _drafts.load();
@@ -395,7 +421,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
           await _service.run(id);
           _snack('Uruchomiono „${a.name}”.');
         case 'form':
-          if (await _form(context, a) == null) return;
+          if (await _openRuleForm(context, hub, _service, a) == null) return;
           await _drafts.put(a.id, null);
           _reload();
         case 'delete':

@@ -428,6 +428,13 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   i `order`; aplikacja pokazuje je jako jedną pozycję i zapisuje tylko zmienione. Formularz ich nie edytuje.
   Timer (gdy hub ma `timer` w `blocks`): kroki `{"timer":nazwa,"start":s}`, `"reset":true`, `"cancel":true` i zdarzenie
   `{"timer":nazwa}`.
+  Sygnały (gdy hub ma `event` w `blocks`): „Kiedy przyjdzie sygnał” i krok „wyślij sygnał” to `{"event":nazwa}`, nazwa
+  1-32 bajty UTF-8. Nazwy aplikacja zbiera z reguł, scen i Config paneli (`models/signals.dart`); pod blokiem „Kiedy”
+  pisze, kto sygnał wysyła. „żaden klawisz go nie wysyła” tylko wtedy, gdy zna reguły i Config wszystkich paneli.
+- **Panel ścienny** (`panel_pages.dart`): akcja klawisza to urządzenie, scena albo „Automatyka” (sygnał; tylko gdy
+  panel ma `event` w `keyActions`, a hub w `blocks`). Stamtąd „Ułóż automatykę” zapisuje klawisz i otwiera puzle
+  z gotowym „Kiedy”. „Wygląd kafli” (`look`: `keys` / `oled`) jest, gdy `describe` panelu ma ten punkt; podgląd strony
+  rysuje kafle tak jak panel.
   „Edytuj w formularzu” (menu reguły) - dawny edytor: kiedy (godzina z dniami, wschód/zachód z przesunięciem, stan
   urządzenia z „przez N s”, przycisk / wejście węzła krótko / podwójnie / długo albo od razu `down` / `up` / `change`,
   po scenie), tylko jeśli (pora, dni, dzień / noc, stan), wtedy (ustaw urządzenie - także „Przełącz” kanału:
@@ -854,7 +861,7 @@ flutter test
   z `updatedAt`, błędna reguła, dziennik, czas), automatyki w domu i przez chmurę (`reload`), przypisanie węzła,
   powiadomienia; `automations_ui_test.dart`: formularz automatyki (słońce → powiadomienie, odrzucona reguła).
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
-  `support/automatyzacje-przyklady.json`), układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
+  `support/automatyzacje-przyklady.json`), sygnały, układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
 - `web/`: strona z edytorem - co może zapisać, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
   równoczesna edycja, ekrany, wylogowanie.

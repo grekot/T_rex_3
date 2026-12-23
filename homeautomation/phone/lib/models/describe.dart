@@ -111,10 +111,13 @@ class DataPoint {
 }
 
 class DeviceDescription {
-  const DeviceDescription({required this.type, required this.points});
+  const DeviceDescription({required this.type, required this.points, this.keyActions = const {'set', 'scene'}});
 
   final String type;
   final List<DataPoint> points;
+
+  /// Panel: rodzaje akcji klawiszy; `event` = umie wysłać sygnał dla automatyk.
+  final Set<String> keyActions;
 
   DataPoint? point(String key) => points.where((p) => p.key == key).firstOrNull;
 
@@ -124,5 +127,8 @@ class DeviceDescription {
       for (final p in (j['points'] is List ? j['points'] as List : const []))
         if (p is Map) DataPoint.fromJson(p.cast<String, dynamic>()),
     ],
+    keyActions: j['keyActions'] is List
+        ? (j['keyActions'] as List).whereType<String>().toSet()
+        : const {'set', 'scene'},
   );
 }
