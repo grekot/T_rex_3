@@ -11,6 +11,7 @@ import '../models/json_utils.dart';
 import '../models/light.dart';
 import 'btnode_section.dart';
 import 'clock_section.dart';
+import 'panel_pages.dart' show PanelSection;
 import 'device_admin_section.dart';
 import 'output_schedule_section.dart';
 import 'output_timer.dart';
@@ -247,6 +248,8 @@ class _GenericDeviceScreenState extends State<GenericDeviceScreen> {
           BtNodeSection(controller: c, hub: widget.hub)
         else if (c.device.type == DeviceType.clock)
           ClockSection(controller: c, hub: widget.hub)
+        else if (c.device.type == DeviceType.panel)
+          PanelSection(controller: c, hub: widget.hub)
         else
           FutureBuilder<DeviceDescription?>(
             future: _describe,

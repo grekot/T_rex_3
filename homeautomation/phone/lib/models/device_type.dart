@@ -15,6 +15,9 @@ enum DeviceType {
 
   /// Zegar-termometr biurkowy z ekranem (`nodes/deskclock`, pkt 10.2): pokój, pogoda, strony z widżetami.
   clock('clock', 'Zegar'),
+
+  /// Panel ścienny z przyciskami (`nodes/panel`, pkt 5.4 planu panelu): strony klawiszy, akcje wykonuje hub.
+  panel('panel', 'Panel z przyciskami'),
   unknown('', 'Urządzenie');
 
   const DeviceType(this.wire, this.label);
@@ -33,6 +36,7 @@ enum DeviceType {
     'sensor' => sensor,
     'btnode' => btnode,
     'clock' => clock,
+    'panel' => panel,
     _ => unknown,
   };
 

@@ -1,0 +1,57 @@
+{
+  "pages": [
+    {
+      "id": "salon",
+      "title": "Salon",
+      "buttons": [
+        {"key": "L1", "icon": "ceiling", "label": "Sufit",
+         "press": {"device": "sonoff-a1b2c3", "set": {"on1": "toggle"}},
+         "hold": {"scene": "parter-wyl"}, "holdIcon": "all-off",
+         "value": {"device": "sonoff-a1b2c3", "point": "power", "unit": "W", "decimals": 0}},
+        {"key": "L2", "icon": "lamp", "label": "Lampa",
+         "press": {"device": "sonoff-a1b2c3", "set": {"on2": true}},
+         "hold": {"device": "sonoff-a1b2c3", "set": {"on2": false}}, "holdIcon": "power-off"},
+        {"key": "L3", "icon": "dimmer", "label": "Kinkiety",
+         "press": {"device": "light-77aa01", "set": {"on": "toggle"}},
+         "hold": {"device": "light-77aa01", "set": {"level": "+10"}}, "holdIcon": "dimmer", "holdRepeat": true},
+        {"key": "R1", "icon": "radio", "label": "Radio",
+         "press": {"device": "zegar-a32af8", "set": {"radioOn": "toggle"}},
+         "hold": {"device": "zegar-a32af8", "set": {"radioStation": "next"}}, "holdIcon": "next"},
+        {"key": "R2", "icon": "vol", "label": "Głośniej",
+         "press": {"device": "zegar-a32af8", "set": {"radioVol": "+5"}},
+         "hold": {"device": "zegar-a32af8", "set": {"radioVol": "+5"}}, "holdIcon": "vol", "holdRepeat": true},
+        {"key": "R3", "icon": "movie", "label": "Film",
+         "press": {"scene": "film"}},
+        {"key": "R4", "icon": "tv", "label": "Telewizor",
+         "press": {"device": "sonoff-tv0001", "set": {"toggle1": true}},
+         "show": {"device": "sonoff-tv0001", "point": "on1"}}
+      ]
+    },
+    {
+      "id": "kuchnia",
+      "title": "Kuchnia",
+      "buttons": [
+        {"key": "L1", "icon": "thermostat", "label": "Nastawa",
+         "press": {"device": "termostat-5e6f70", "set": {"target": "+0.5"}},
+         "hold": {"device": "termostat-5e6f70", "set": {"target": "-0.5"}}, "holdIcon": "frost", "holdRepeat": true,
+         "show": {"device": "termostat-5e6f70", "point": "target"},
+         "value": {"device": "termostat-5e6f70", "point": "target", "unit": "°C", "decimals": 1}},
+        {"key": "L2", "icon": "schedule", "label": "Tryb",
+         "press": {"device": "termostat-5e6f70", "set": {"mode": "next"}}},
+        {"key": "R1", "icon": "coffee", "label": "Ekspres",
+         "press": {"device": "sonoff-k00001", "set": {"on1": true}}}
+      ]
+    },
+    {
+      "id": "pusta",
+      "title": "Pusta",
+      "buttons": []
+    }
+  ],
+  "home": "salon",
+  "homeAfterS": 60,
+  "header": {"device": "ble-a4c138000001", "point": "temp"},
+  "brightness": 80,
+  "night": {"on": true, "from": "23:00", "to": "06:00", "dim": 10, "offAfterMin": 2},
+  "wakeOnly": true
+}

@@ -1336,6 +1336,9 @@ class _AssignToHubScreenState extends State<AssignToHubScreen> {
                   DeviceType.btnode =>
                     'Hub dostanie od bramki token „konfiguracja”: odbiera przez nią czujniki Bluetooth i zegarki, '
                         'włącza szukanie czujników i aktualizuje jej oprogramowanie.',
+                  DeviceType.panel =>
+                    'Hub dostanie od panelu token „konfiguracja”: wykona akcje jego klawiszy (urządzenia i sceny), '
+                        'przekaże mu stany do kafli i zaktualizuje oprogramowanie.',
                   DeviceType.clock =>
                     'Hub dostanie od zegara token „konfiguracja”: przekaże mu pogodę, kalendarz i odczyty do stron '
                         'z widżetami, zbierze jego temperaturę (wykres, automatyki, termostat) i zaktualizuje oprogramowanie.',

@@ -121,6 +121,7 @@ String deviceIconKey(DeviceType type) => switch (type) {
   DeviceType.sensor => 'sensor',
   DeviceType.btnode => 'bluetooth',
   DeviceType.clock => 'clock',
+  DeviceType.panel => 'touch',
   _ => 'node',
 };
 
