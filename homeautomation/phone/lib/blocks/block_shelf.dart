@@ -41,8 +41,8 @@ Json _on(CatalogPoint? p, {Object? value = true, bool toggle = false}) => {
   'set': setJson((key: p?.point.key ?? 'on', value: value, toggle: toggle)),
 };
 
-/// Grupy w kolejności z makiety. [features] - lista `blocks` huba.
-List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}}) {
+/// Grupy w kolejności z makiety. [features] - lista `blocks` huba, [timer] - nazwa wpisana na klockach timera.
+List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}, String timer = 'Timer 1'}) {
   EventBlock event(Json j) => EventBlock(j);
   final inputs = c.inputs, states = c.states, numbers = c.numbers, outputs = c.outputs;
   bool contact(CatalogPoint p) => c.isContact(p.device.id, p.point.key);
@@ -103,6 +103,7 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}}) 
       ShelfItem(event(stateJson(state, held: 600))),
       ShelfItem(event({'device': measured?.device.id ?? '', 'point': measured?.point.key ?? '', 'lt': 18})),
       ShelfItem(event({'scene': c.scenes.firstOrNull?.id ?? ''})),
+      ShelfItem(event({'timer': timer}), requires: 'timer'),
     ]),
     ShelfGroup('Urządzenia', BlockColor.device, [
       step(_on(switches.firstOrNull)),
@@ -121,6 +122,12 @@ List<ShelfGroup> shelfGroups(BlockCatalog c, {Set<String> features = const {}}) 
     ShelfGroup('Czas', BlockColor.time, [
       step({'delay': 60}),
       step({'delay': 7200}),
+      for (final j in [
+        {'timer': timer, 'start': 600},
+        {'timer': timer, 'reset': true},
+        {'timer': timer, 'cancel': true},
+      ])
+        ShelfItem(LeafStep(j), requires: 'timer'),
     ]),
     ShelfGroup('Logika', BlockColor.logic, [ShelfItem(IfStep(null, [])), ShelfItem(IfStep(null, [], otherwise: []))]),
     ShelfGroup('Warunki', BlockColor.cond, [

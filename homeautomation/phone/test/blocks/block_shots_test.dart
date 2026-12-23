@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/blocks/block_editor_screen.dart';
 import 'package:homeautomation/blocks/block_text.dart';
+import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
 
 import '../support/block_catalog.dart';
@@ -29,6 +30,7 @@ void main() {
     bool dark = false,
     double text = 1,
     Set<String> blocks = const {},
+    List<Automation> stacks = const [],
   }) async {
     tester.view.physicalSize = size * 2;
     tester.view.devicePixelRatio = 2;
@@ -38,7 +40,7 @@ void main() {
       tester.view.reset();
       tester.platformDispatcher.clearAllTestValues();
     });
-    final bench = EditorBench(initial: rule, blocks: blocks);
+    final bench = EditorBench(initial: rule, blocks: blocks, stacks: stacks);
     addTearDown(bench.hub.dispose);
     await tester.pumpWidget(bench.app(shot: _shot));
     await tester.tap(find.text('otwórz'));
@@ -116,6 +118,46 @@ void main() {
     await save(tester, 'telefon-kosz');
     await h.up();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('dwa stosy: przycisk i zachód słońca, trzeci w drodze', (tester) async {
+    final s = await open(tester, null, stacks: [for (final (id, j) in twoStacks) Automation.fromJson(id, j)]);
+    await save(tester, 'telefon-dwa-stosy');
+    s.selectForTest(-1);
+    await tester.tap(find.byKey(const Key('blockGroup-event')));
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-stos-zaznaczony');
+    final g = await tester.startGesture(tester.getCenter(find.byKey(const Key('shelf-1'))));
+    await tester.pump(const Duration(milliseconds: 300));
+    await g.moveTo(const Offset(190, 500));
+    await tester.pump();
+    await tester.pump();
+    await save(tester, 'telefon-nowy-stos');
+    await g.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('timer: uruchom, zresetuj, zatrzymaj, koniec', (tester) async {
+    await open(
+      tester,
+      null,
+      stacks: [for (final (id, j) in timerStacks) Automation.fromJson(id, j)],
+      blocks: const {'timer'},
+      size: const Size(390, 1100),
+    );
+    await tester.tap(find.byKey(const Key('blockGroup-time')));
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-timer');
+  });
+
+  testWidgets('Windows, dwa stosy', (tester) async {
+    await open(
+      tester,
+      null,
+      stacks: [for (final (id, j) in twoStacks) Automation.fromJson(id, j)],
+      size: const Size(1360, 800),
+    );
+    await save(tester, 'windows-dwa-stosy');
   });
 
   testWidgets('Windows', (tester) async {

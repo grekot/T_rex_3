@@ -1,6 +1,8 @@
 // Przykładowe reguły do testów edytora puzli. Nazwy urządzeń są umowne.
 // Pierwsze trzy to przykłady z planu (AUTOMATYZACJE-PUZLE.md pkt 4.3), „dokladniej” używa bloków z etapu 2.
 
+import 'package:homeautomation/models/json_utils.dart';
+
 const ruleExamples = <String, Map<String, dynamic>>{
   'hol': {
     'name': 'Światło w holu po zmroku',
@@ -172,3 +174,74 @@ const ruleExamples = <String, Map<String, dynamic>>{
     ],
   },
 };
+
+/// Jedna automatyka z dwoma stosami: przycisk i zachód słońca.
+const twoStacks = <(String, Json)>[
+  (
+    'swiatla',
+    {
+      'group': 'swiatla',
+      'order': 0,
+      'name': 'Światła',
+      'enabled': true,
+      'when': [
+        {'device': 'ble-przycisk', 'input': 'btn1', 'press': 'short'},
+      ],
+      'if': <Json>[],
+      'then': [
+        {
+          'device': 'sonoff-salon',
+          'set': {'toggle': true},
+        },
+      ],
+    },
+  ),
+  (
+    'swiatla-2',
+    {
+      'group': 'swiatla',
+      'order': 1,
+      'name': 'Światła',
+      'enabled': true,
+      'when': [
+        {'sun': 'sunset'},
+      ],
+      'if': <Json>[],
+      'then': [
+        {
+          'device': 'switch4-hol',
+          'set': {'on1': true},
+        },
+        {'delay': 7200},
+      ],
+    },
+  ),
+];
+
+/// Timer: ruch go uruchamia, przycisk resetuje, zamknięcie okna zatrzymuje, koniec gasi światło.
+final timerStacks = <(String, Json)>[
+  for (final (i, (event, step)) in const [
+    ({'device': 'switch4-hol', 'input': 'in3', 'press': 'down'}, {'timer': 'światło', 'start': 600}),
+    ({'device': 'ble-przycisk', 'input': 'btn1', 'press': 'short'}, {'timer': 'światło', 'reset': true}),
+    ({'device': 'ble-okno', 'point': 'window', 'eq': false}, {'timer': 'światło', 'cancel': true}),
+    (
+      {'timer': 'światło'},
+      {
+        'device': 'switch4-hol',
+        'set': {'on1': false},
+      },
+    ),
+  ].indexed)
+    (
+      'timer-$i',
+      {
+        'group': 'timer-0',
+        'order': i,
+        'name': 'Światło na czas',
+        'enabled': true,
+        'when': [event],
+        'if': <Json>[],
+        'then': [step],
+      },
+    ),
+];

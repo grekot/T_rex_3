@@ -213,6 +213,53 @@
           {"device": "termostat-dom", "set": {"target": 18}}
         ]
       }
+    },
+    {
+      "name": "timer: pierwszy stos uruchamia odliczanie (group i order są tylko dla aplikacji)",
+      "stage": 2,
+      "blocks": ["timer"],
+      "rule": {
+        "name": "Pranie",
+        "enabled": true,
+        "group": "pranie-1",
+        "order": 0,
+        "when": [{"device": "gniazdko-pralka", "point": "power", "lt": 5, "for": 120}],
+        "then": [{"timer": "pranie", "start": 600}]
+      }
+    },
+    {
+      "name": "timer: drugi stos rusza po jego końcu i uruchamia go znowu",
+      "stage": 2,
+      "blocks": ["timer"],
+      "rule": {
+        "name": "Pranie",
+        "enabled": true,
+        "group": "pranie-1",
+        "order": 1,
+        "when": [{"timer": "pranie"}],
+        "if": [{"device": "czujnik-pralka", "point": "door", "eq": false}],
+        "then": [{"notify": "Pranie czeka", "level": "info"}, {"timer": "pranie", "start": 600}]
+      }
+    },
+    {
+      "name": "timer: ruch przywraca pełny czas idącego odliczania",
+      "stage": 2,
+      "blocks": ["timer"],
+      "rule": {
+        "name": "Światło w holu",
+        "enabled": true,
+        "when": [{"device": "czujnik-hol", "point": "motion", "eq": true}],
+        "then": [{"timer": "światło w holu", "reset": true}]
+      }
+    },
+    {
+      "name": "scena: skasuj timer, a drugi krok timera pominięty",
+      "stage": 2,
+      "blocks": ["timer", "skip"],
+      "scene": {
+        "name": "Dobranoc",
+        "actions": [{"timer": "pranie", "cancel": true}, {"skip": {"timer": "światło w holu", "start": 1}}]
+      }
     }
   ],
   "invalid": [
@@ -358,6 +405,55 @@
           {"if": [], "then": [{"log": "a"}]},
           {"if": [{"sun": "day"}], "then": []}
         ]
+      }
+    },
+    {
+      "name": "timer: krok bez start, reset i cancel, ze stop, z cancel albo reset innym niż true",
+      "problems": ["then[0] timer", "then[1] timer", "then[2] timer", "then[3] timer"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"timer": "pranie"},
+          {"timer": "pranie", "stop": true},
+          {"timer": "pranie", "cancel": false},
+          {"timer": "pranie", "reset": 1}
+        ]
+      }
+    },
+    {
+      "name": "timer: dwa pola naraz",
+      "problems": ["then[0] timer", "then[1] timer", "then[2] timer"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"timer": "pranie", "start": 60, "reset": true},
+          {"timer": "pranie", "reset": true, "cancel": true},
+          {"timer": "pranie", "start": 60, "cancel": true}
+        ]
+      }
+    },
+    {
+      "name": "timer: zła nazwa (pusta, nie tekst, 33 bajty) i zły czas",
+      "problems": ["then[0] timer", "then[1] timer", "then[2] timer", "then[3] timer: start", "then[4] timer: start", "then[5] timer: start"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"timer": "", "start": 60},
+          {"timer": 5, "start": 60},
+          {"timer": "abcdefghijklmnopqrstuvwxyz1234567", "start": 60},
+          {"timer": "pranie", "start": 0},
+          {"timer": "pranie", "start": 86401},
+          {"timer": "pranie", "start": 1.5}
+        ]
+      }
+    },
+    {
+      "name": "timer: zły wyzwalacz i timer w warunku",
+      "problems": ["when[1] timer", "if[0] unknown"],
+      "rule": {
+        "when": [{"timer": "pranie"}, {"timer": ""}],
+        "if": [{"timer": "pranie"}],
+        "then": [{"log": "a"}]
       }
     },
     {

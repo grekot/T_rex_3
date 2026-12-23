@@ -56,7 +56,7 @@ sealed class Block {
 
 // ------------------------------------------------------------------------------------------------ zdarzenia („Kiedy”)
 
-enum EventKind { input, time, sun, state, number, scene, unknown }
+enum EventKind { input, time, sun, state, number, scene, timer, unknown }
 
 class EventBlock extends Block {
   EventBlock(this.json, {int? id}) : super(id);
@@ -85,7 +85,8 @@ class EventBlock extends Block {
       if (_isState(j, (v) => v is num)) return EventKind.number;
       return _isState(j, _textOrBool) ? EventKind.state : EventKind.unknown;
     }
-    return _isText(j['scene']) ? EventKind.scene : EventKind.unknown;
+    if (_isText(j['scene'])) return EventKind.scene;
+    return _isText(j['timer']) ? EventKind.timer : EventKind.unknown;
   }
 
   /// Hub przyjmuje wejście i przycisk pod `input` albo `button`; zostaje to, co było w regule.
@@ -246,7 +247,7 @@ sealed class StepBlock extends Block {
   static List<StepBlock> fromList(List<Json> list) => [for (final j in list) fromJson(j)];
 }
 
-enum StepKind { set, bubble, delay, scene, notify, log, unknown }
+enum StepKind { set, bubble, delay, scene, notify, log, timerStart, timerReset, timerStop, unknown }
 
 class LeafStep extends StepBlock {
   LeafStep(this.json, {int? id}) : super(id);
@@ -261,7 +262,14 @@ class LeafStep extends StepBlock {
     if (j['delay'] is num) return StepKind.delay;
     if (_isText(j['scene'])) return StepKind.scene;
     if (_isText(j['log'])) return StepKind.log;
-    return _isText(j['notify']) ? StepKind.notify : StepKind.unknown;
+    if (_isText(j['notify'])) return StepKind.notify;
+    // Timer: dokładnie jedno z `start` (s), `reset`, `cancel`; `stop` znaczy w hubie „zakończ regułę”.
+    if (!_isText(j['timer']) || j.containsKey('stop')) return StepKind.unknown;
+    if (['start', 'reset', 'cancel'].where(j.containsKey).length != 1) return StepKind.unknown;
+    final start = j['start'];
+    if (start is int && start >= 1 && start <= maxBlockSeconds) return StepKind.timerStart;
+    if (j['reset'] == true) return StepKind.timerReset;
+    return j['cancel'] == true ? StepKind.timerStop : StepKind.unknown;
   }
 
   @override
@@ -321,8 +329,8 @@ class IfStep extends StepBlock {
 
 // ------------------------------------------------------------------------------------------------ reguła
 
-/// Lista kroków: główna (`owner` = null) albo `then` / `else` bloku „jeżeli”.
-typedef ListRef = ({int? owner, String key});
+/// Lista kroków: główna (`owner` = [RuleDoc.hat]) albo `then` / `else` bloku „jeżeli”.
+typedef ListRef = ({int owner, String key});
 
 /// Miejsce między krokami: przed krokiem [index] listy [list].
 typedef GapRef = ({ListRef list, int index});
@@ -330,13 +338,27 @@ typedef GapRef = ({ListRef list, int index});
 /// Gniazdo: `if` bloku „jeżeli”, `a` / `b` operatora „i”, `left` porównania (na pomiar).
 typedef SlotRef = ({int owner, String key});
 
-const ListRef mainList = (owner: null, key: 'then');
+/// Główna lista pierwszego stosu.
+const ListRef mainList = (owner: hatId, key: 'then');
 
 /// Kłopot z regułą; [block] - blok do wskazania, [slot] - puste gniazdo.
 typedef BlockProblem = ({int? block, SlotRef? slot, String text});
 
-/// Id „bloku” całego „Kiedy” (nie ma go w JSON-ie).
+/// Id „bloku” całego „Kiedy” (nie ma go w JSON-ie) w pierwszym stosie; kolejne stosy mają ujemne.
 const hatId = 0;
+
+/// [id] to „Kiedy” któregoś stosu, a nie blok.
+bool isHat(int? id) => id != null && id <= hatId;
+
+/// Nazwy timerów użyte gdziekolwiek w kawałku JSON-a.
+Set<String> timerNames(Object? j) => switch (j) {
+  final List<Object?> l => {for (final x in l) ...timerNames(x)},
+  final Map<Object?, Object?> m => {
+    if (m['timer'] case final String t when t.isNotEmpty) t,
+    for (final v in m.values) ...timerNames(v),
+  },
+  _ => {},
+};
 
 /// Poziomy „jeżeli” i „powtórz” w kroku, którego ta wersja nie rozkłada na bloki (także pod `skip`).
 int _rawDepth(Object? step) {
@@ -349,6 +371,7 @@ int _rawDepth(Object? step) {
 
 class RuleDoc {
   RuleDoc._({
+    required this.hat,
     required this.source,
     required this.name,
     required this.enabled,
@@ -361,9 +384,10 @@ class RuleDoc {
   /// Nowa, pusta reguła.
   factory RuleDoc.empty({String name = ''}) => RuleDoc.of(Automation(id: '', name: name));
 
-  factory RuleDoc.of(Automation a) {
+  factory RuleDoc.of(Automation a, {int hat = hatId}) {
     final steps = StepBlock.fromList(a.then);
     final doc = RuleDoc._(
+      hat: hat,
       source: a,
       name: a.name,
       enabled: a.enabled,
@@ -377,12 +401,13 @@ class RuleDoc {
   }
 
   /// Szkic zapisany przez [toDraft]; [source] - wersja z huba (nowa reguła: pusta).
-  factory RuleDoc.fromDraft(Json j, Automation source) {
+  factory RuleDoc.fromDraft(Json j, Automation source, {int hat = hatId}) {
     List<Json> list(Object? v) => [
       for (final x in (v is List ? v : const []))
         if (x is Map) x.cast<String, dynamic>(),
     ];
     return RuleDoc._(
+      hat: hat,
       source: source,
       name: j['name'] is String ? j['name'] as String : source.name,
       enabled: j['enabled'] != false,
@@ -392,6 +417,9 @@ class RuleDoc {
       loaded: RuleDoc.of(source)._loaded,
     );
   }
+
+  /// Id „bloku” z „Kiedy” i właściciel głównej listy kroków.
+  final int hat;
 
   /// Reguła, od której zaczęto edycję.
   final Automation source;
@@ -416,6 +444,7 @@ class RuleDoc {
   bool get restart => mode == 'restart';
 
   RuleDoc clone() => RuleDoc._(
+    hat: hat,
     source: source,
     name: name,
     enabled: enabled,
@@ -464,6 +493,28 @@ class RuleDoc {
       then.any((s) => s is IfStep) &&
       steps.any((s) => s is LeafStep && s.kind == StepKind.delay);
 
+  /// Timer, który uruchamia tę regułę i jest w niej uruchamiany znowu, ale nie na końcu: gdy skończy odliczać, zanim
+  /// skończy się reguła, ten koniec przepadnie (API.md „Timer w regułach”).
+  String? get timerNotLast {
+    if (restart) return null;
+    final own = timerNames([for (final w in when) w.json]);
+    String? walk(List<StepBlock> list, bool end) {
+      for (final (i, s) in list.indexed) {
+        final last = end && i == list.length - 1;
+        switch (s) {
+          case LeafStep():
+            if (!last && s.kind == StepKind.timerStart && own.contains(s.json['timer'])) return '${s.json['timer']}';
+          case IfStep():
+            final found = walk(s.then, last) ?? walk(s.otherwise ?? const [], last);
+            if (found != null) return found;
+        }
+      }
+      return null;
+    }
+
+    return walk(then, true);
+  }
+
   /// Są bloki, których ta wersja (i formularz) nie zna.
   bool get hasUnknown =>
       when.any((w) => w.kind == EventKind.unknown) ||
@@ -474,6 +525,11 @@ class RuleDoc {
             s.rest.isNotEmpty || CondBlock.flatten(s.cond).any((c) => c is LeafCond && c.kind == LeafKind.unknown),
         },
       );
+
+  bool get usesTimer => timerNames([
+    [for (final w in when) w.json],
+    [for (final s in then) s.toJson()],
+  ]).isNotEmpty;
 
   // ---- przeglądanie
 
@@ -510,8 +566,10 @@ class RuleDoc {
 
   Block? find(int? id) => id == null ? null : blocks.where((b) => b.id == id).firstOrNull;
 
+  ListRef get mainRef => (owner: hat, key: 'then');
+
   List<StepBlock> listOf(ListRef ref) {
-    if (ref.owner == null) return then;
+    if (isHat(ref.owner)) return then;
     final s = find(ref.owner) as IfStep;
     return ref.key == 'else' ? s.otherwise ??= [] : s.then;
   }
@@ -539,7 +597,7 @@ class RuleDoc {
       out.add((list: ref, index: list.length));
     }
 
-    walk(mainList, then);
+    walk(mainRef, then);
     return out;
   }
 
@@ -672,11 +730,12 @@ class RuleDoc {
     void add(int? block, String text, [SlotRef? slot]) => out.add((block: block, slot: slot, text: text));
     bool empty(Json j, List<String> keys) => keys.any((k) => j[k] == '');
 
-    if (when.isEmpty) add(hatId, 'Dodaj blok „Kiedy”: co ma uruchomić regułę.');
+    if (when.isEmpty) add(hat, 'Dodaj blok „Kiedy”: co ma uruchomić regułę.');
     for (final w in when) {
       if (empty(w.json, const ['device', 'point', 'input', 'button', 'scene'])) {
         add(w.id, w.kind == EventKind.scene ? 'Wybierz scenę w „Kiedy”.' : 'Wybierz urządzenie w „Kiedy”.');
       }
+      if (empty(w.json, const ['timer'])) add(w.id, 'Nazwij timer w „Kiedy”.');
     }
     if (then.isEmpty) add(null, 'Dodaj, co ma się stać.');
 
@@ -705,10 +764,11 @@ class RuleDoc {
       for (final s in list) {
         switch (s) {
           case LeafStep():
-            if (empty(s.json, const ['device', 'scene', 'notify', 'log'])) {
+            if (empty(s.json, const ['device', 'scene', 'notify', 'log', 'timer'])) {
               add(s.id, switch (s.kind) {
                 StepKind.scene => 'Wybierz scenę.',
                 StepKind.notify || StepKind.log => 'Wpisz treść.',
+                StepKind.timerStart || StepKind.timerReset || StepKind.timerStop => 'Nazwij timer.',
                 _ => 'Wybierz urządzenie.',
               });
             }

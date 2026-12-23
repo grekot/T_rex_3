@@ -391,6 +391,10 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   w telefonie i niczym nie steruje. Niezapisana reguła zostaje jako szkic na tym urządzeniu. Blok, którego aplikacja nie zna, jest
   szary i zapisuje się bez zmian; bloki spoza podstawowych pokazują się dopiero, gdy hub poda je w `blocks`. Szerokie
   okno: półka z lewej, po prawej zaznaczony blok i przebieg próby, Delete, Ctrl+Z / Ctrl+Y.
+  Automatyka może mieć kilka stosów, każdy z własnym „Kiedy”. W hubie to osobne reguły o wspólnym `group` (id pierwszej)
+  i `order`; aplikacja pokazuje je jako jedną pozycję i zapisuje tylko zmienione. Formularz ich nie edytuje.
+  Timer (gdy hub ma `timer` w `blocks`): kroki `{"timer":nazwa,"start":s}`, `"reset":true`, `"cancel":true` i zdarzenie
+  `{"timer":nazwa}`.
   „Edytuj w formularzu” (menu reguły) - dawny edytor: kiedy (godzina z dniami, wschód/zachód z przesunięciem, stan
   urządzenia z „przez N s”, przycisk / wejście węzła krótko / podwójnie / długo albo od razu `down` / `up` / `change`,
   po scenie), tylko jeśli (pora, dni, dzień / noc, stan), wtedy (ustaw urządzenie - także „Przełącz” kanału:
@@ -776,7 +780,7 @@ flutter test
   z `updatedAt`, błędna reguła, dziennik, czas), automatyki w domu i przez chmurę (`reload`), przypisanie węzła,
   powiadomienia; `automations_ui_test.dart`: formularz automatyki (słońce → powiadomienie, odrzucona reguła).
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
-  `support/automatyzacje-przyklady.json`), układ, półka, próba, szkice, dotyk, przeciąganie palcem i myszą, skróty;
+  `support/automatyzacje-przyklady.json`), układ, półka, próba, szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
 - `pc_token_test.dart`: kod komputera i wysyłka tokenów na atrapę `pair_pc.py` (403, 410).
 - `homes_test.dart`: dom, zaproszenie, dołączenie jedną operacją (klucze jak w regułach), wygasły kod, wyjście z domu,
@@ -835,7 +839,8 @@ lib/
                                softap_transport (HTTP w sieci HA_*, łączenie z siecią przez kanał natywny)
   controllers/                 DeviceController (wspólny, poziom dostępu) → ThermostatController, LightController;
                                DeviceHub (urządzenia domu), HomeSession (bieżący dom), field_errors
-  blocks/                      edytor automatyki z puzli: block_model (reguła ↔ bloki, czysty Dart), block_catalog
+  blocks/                      edytor automatyki z puzli: block_model (reguła ↔ bloki, czysty Dart),
+                               block_automation (kilka stosów = grupa reguł), block_catalog
                                (urządzenia do wyboru), block_text, block_layout (kształty), block_shelf, block_trial,
                                block_drafts, block_sheets (wybór wartości), block_editor_screen
   background/                  alarmy (alerts.dart) i WorkManager (alert_worker.dart)

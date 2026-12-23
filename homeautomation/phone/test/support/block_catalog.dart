@@ -16,6 +16,7 @@ import 'package:homeautomation/data/connection_manager.dart';
 import 'package:homeautomation/data/dashboard_store.dart';
 import 'package:homeautomation/data/device_store.dart';
 import 'package:homeautomation/data/discovery.dart';
+import 'package:homeautomation/data/errors.dart';
 import 'package:homeautomation/data/hub_api.dart';
 import 'package:homeautomation/models/home.dart';
 import 'package:homeautomation/models/describe.dart';
@@ -144,7 +145,14 @@ class MemRules extends HubAutomations {
 
   final saved = <Automation>[];
   final ran = <String>[];
+  final removed = <String>[];
   List<String> reject = const [];
+
+  /// Odrzucaj tylko tę regułę.
+  String? rejectId;
+
+  /// Tej reguły nie da się usunąć.
+  String? failRemove;
 
   @override
   bool get isLocal => true;
@@ -154,8 +162,15 @@ class MemRules extends HubAutomations {
 
   @override
   Future<void> save(Automation a) async {
-    if (reject.isNotEmpty) throw HubInvalidException(reject);
+    if (reject.isNotEmpty && (rejectId == null || rejectId == a.id)) throw HubInvalidException(reject);
     saved.add(a);
+  }
+
+  @override
+  Future<void> remove(String id) async {
+    if (id == failRemove) throw const ThermostatException('Hub nie odpowiada.');
+    removed.add(id);
+    saved.removeWhere((a) => a.id == id);
   }
 
   @override
@@ -187,7 +202,14 @@ class _NoRooms extends RoomStore {
 
 /// Edytor na wymyślonym domu.
 class EditorBench {
-  EditorBench({this.initial, this.blocks = const {}, this.openForm, this.draftId}) {
+  EditorBench({
+    this.initial,
+    this.stacks = const [],
+    this.others = const [],
+    this.blocks = const {},
+    this.openForm,
+    this.draftId,
+  }) {
     hub = DeviceHub(store: _store, manager: _manager, cloud: NoCloudAccess());
     rules = MemRules(
       DeviceController(
@@ -199,6 +221,12 @@ class EditorBench {
   }
 
   final Json? initial;
+
+  /// Zamiast [initial]: stosy jednej automatyki.
+  final List<Automation> stacks;
+
+  /// Pozostałe reguły huba.
+  final List<Automation> others;
   final Set<String> blocks;
   final String? draftId;
   final Future<bool?> Function(BuildContext, Automation)? openForm;
@@ -239,9 +267,15 @@ class EditorBench {
                     builder: (_) => BlockEditorScreen(
                       hub: hub,
                       service: rules,
-                      initial: initial == null ? null : Automation.fromJson('regula', initial!),
+                      initial: initial == null ? stacks.firstOrNull : Automation.fromJson('regula', initial!),
+                      more: stacks.skip(1).toList(),
                       draftId: draftId,
-                      info: AutomationsInfo(blocks: blocks, sunrise: '06:41', sunset: '16:32'),
+                      info: AutomationsInfo(
+                        blocks: blocks,
+                        items: [...stacks, ...others],
+                        sunrise: '06:41',
+                        sunset: '16:32',
+                      ),
                       catalog: testCatalog(),
                       drafts: drafts,
                       openForm: openForm,

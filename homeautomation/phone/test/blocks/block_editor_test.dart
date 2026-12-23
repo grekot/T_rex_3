@@ -20,7 +20,7 @@ class _Ed {
   final EditorBench bench;
 
   BlockEditorScreenState get s => t.state(find.byType(BlockEditorScreen));
-  RuleDoc get doc => s.doc;
+  RuleDoc get doc => s.doc.stacks.first;
   Json get json => doc.toAutomation(id: 'regula').toJson();
 
   Offset at(Offset p) => t.getTopLeft(find.byKey(const Key('blockCanvas'))) + p;

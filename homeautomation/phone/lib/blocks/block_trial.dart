@@ -116,7 +116,7 @@ TrialAnswer _compare(Object? v, String op, Object? want, num? held) {
 List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env) {
   final out = <TrialStep>[
     (
-      block: hatId,
+      block: doc.hat,
       text: doc.when.isEmpty
           ? 'Brakuje „Kiedy”, zakładam, że reguła rusza.'
           : 'Zakładam, że zdarzenie właśnie nastąpiło.',
@@ -146,6 +146,9 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env) {
           final said = text.sentence(doc, s);
           add(s, switch (s.kind) {
             StepKind.delay => 'Tu reguła czeka ${durationText(s.json['delay'] as num)} (w próbie chwilę).',
+            StepKind.timerStart => 'Reguła zrobiłaby: $said i od razu poszła dalej.',
+            StepKind.timerReset => 'Reguła zrobiłaby: $said. Idący timer liczyłby znowu od pełnego czasu.',
+            StepKind.timerStop => 'Reguła zrobiłaby: $said. Jego koniec niczego by nie uruchomił.',
             StepKind.unknown => 'Nieznany blok, pomijam.',
             _ => 'Reguła zrobiłaby: $said.',
           });

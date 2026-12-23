@@ -69,7 +69,7 @@ void main() {
       });
     }
 
-    // Kopia wspólnego pliku huba i aplikacji: docs/automatyzacje-przyklady.json z repo firmware, commit f6c278b.
+    // Kopia wspólnego pliku huba i aplikacji: docs/automatyzacje-przyklady.json z repo firmware, commit 0a730aa.
     final shared = jsonDecode(File('test/support/automatyzacje-przyklady.json').readAsStringSync()) as Map;
     for (final v in (shared['valid'] as List).cast<Map>()) {
       if (v['rule'] is! Map) continue;
@@ -77,7 +77,7 @@ void main() {
       test('wspólny przykład: ${v['name']}', () {
         final d = RuleDoc.of(Automation.fromJson('p', rule));
         expect(d.toAutomation().toJson(), rule);
-        expect(d.hasUnknown, v['stage'] != 1 && !(v['blocks'] as List).every((b) => b == 'condFor'));
+        expect(d.hasUnknown, v['stage'] != 1 && !(v['blocks'] as List).every((b) => b == 'condFor' || b == 'timer'));
         final features = {for (final b in v['blocks'] as List) '$b'};
         if (!d.hasUnknown) expect(d.problems(features: features), isEmpty);
         // Zmiana gdzie indziej nie rusza bloków, których ta wersja nie zna.
@@ -314,7 +314,7 @@ void main() {
     final seen = <String>[];
     while (d.canMove(a, up: false)) {
       d.move(a, up: false);
-      seen.add('${d.place(a)!.list.key}${d.place(a)!.index}${d.place(a)!.list.owner == null ? '' : '*'}');
+      seen.add('${d.place(a)!.list.key}${d.place(a)!.index}${d.place(a)!.list.owner == hatId ? '' : '*'}');
     }
     expect(seen, ['then0*', 'then1*', 'else0*', 'else1*', 'then1']);
     expect(now().last, {'log': 'a'});

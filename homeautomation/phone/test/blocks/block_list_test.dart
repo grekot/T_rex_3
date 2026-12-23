@@ -26,7 +26,7 @@ void main() {
     await open(t);
     await t.tap(find.byKey(const Key('automation-hol')));
     await t.pumpAndSettle();
-    expect(t.state<BlockEditorScreenState>(find.byType(BlockEditorScreen)).doc.then, hasLength(1));
+    expect(t.state<BlockEditorScreenState>(find.byType(BlockEditorScreen)).doc.stacks.first.then, hasLength(1));
     await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
     expect(find.byType(BlockEditorScreen), findsNothing, reason: 'bez zmian wychodzi bez pytania');
@@ -50,7 +50,7 @@ void main() {
     final key = (await b.drafts.load()).keys.single;
     await t.tap(find.byKey(Key('draft-$key')));
     await t.pumpAndSettle();
-    expect(t.state<BlockEditorScreenState>(find.byType(BlockEditorScreen)).doc.then, hasLength(1));
+    expect(t.state<BlockEditorScreenState>(find.byType(BlockEditorScreen)).doc.stacks.first.then, hasLength(1));
     await t.tap(find.byType(BackButton));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('blockKeepDraft')));

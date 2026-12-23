@@ -89,7 +89,7 @@ BlockColor stepColor(StepBlock s) => switch (s) {
   IfStep() => BlockColor.logic,
   LeafStep() => switch (s.kind) {
     StepKind.set || StepKind.bubble => BlockColor.device,
-    StepKind.delay => BlockColor.time,
+    StepKind.delay || StepKind.timerStart || StepKind.timerReset || StepKind.timerStop => BlockColor.time,
     StepKind.scene => BlockColor.scene,
     StepKind.notify || StepKind.log => BlockColor.note,
     StepKind.unknown => BlockColor.unknown,
@@ -215,6 +215,9 @@ class BlockScene {
   final fields = <PlacedField>[];
   final slots = <PlacedSlot>[];
   final gaps = <PlacedGap>[];
+
+  /// Miejsce na kolejny stos („Kolejne „Kiedy””); null = nie ma go na ekranie.
+  Rect? addStack;
   double _alpha = 1;
 
   void paint(Canvas canvas) {
@@ -575,10 +578,10 @@ class BlockLayouter {
     final hint = _t(ref.key == 'else' ? 'nic nie rób' : 'puste', color: BlockPalette.light.muted);
     final hintW = hint.width + 58;
     return _Box(
-      items.isEmpty ? (ref.owner == null ? 0 : hintW) : items.fold(0, (m, i) => math.max(m, i.lay.w)),
-      items.isEmpty ? (ref.owner == null ? 0 : _head) : items.fold(0, (m, i) => m + i.lay.h),
+      items.isEmpty ? (isHat(ref.owner) ? 0 : hintW) : items.fold(0, (m, i) => math.max(m, i.lay.w)),
+      items.isEmpty ? (isHat(ref.owner) ? 0 : _head) : items.fold(0, (m, i) => m + i.lay.h),
       (x, y, s) {
-        if (items.isEmpty && ref.owner != null) {
+        if (items.isEmpty && !isHat(ref.owner)) {
           final muted = s.colors.muted;
           s._path(
             blockPath(hintW, const [_head]).shift(Offset(x, y)),
@@ -606,7 +609,7 @@ class BlockLayouter {
     final path = blockPath(w, [h], hat: true), icon = _icon(BlockPalette.icons[BlockColor.event]!);
     return _Box(w, h, (x, y, s) {
       final at = path.shift(Offset(x, y));
-      final ids = {hatId, for (final e in doc.when) e.id};
+      final ids = {doc.hat, for (final e in doc.when) e.id};
       final mark = [for (final id in ids) s._outline(id)].nonNulls.firstOrNull;
       s
         .._path(
@@ -615,7 +618,7 @@ class BlockLayouter {
           stroke: mark ?? BlockPalette.stroke(BlockColor.event),
           width: mark == null ? 1.2 : 3,
         )
-        ..bodies.add((id: hatId, path: at, rect: Rect.fromLTWH(x, y, w, h)))
+        ..bodies.add((id: doc.hat, path: at, rect: Rect.fromLTWH(x, y, w, h)))
         .._text(icon, x + 12, y + 26);
       f.place(x + _left, y + (h - f.h) / 2, s);
     });
@@ -623,10 +626,31 @@ class BlockLayouter {
 
   /// Cała reguła: „Kiedy” i kroki pod nim.
   Lay rule(double max) {
-    final top = hat(max), body = _list(doc.then, mainList, max);
+    final top = hat(max), body = _list(doc.then, doc.mainRef, max);
     return _Box(math.max(top.w, body.w), top.h + body.h + blockTab, (x, y, s) {
       top.place(x, y, s);
       body.place(x, y + top.h, s);
+    });
+  }
+
+  /// Przerywany zarys kolejnego „Kiedy”; [hot] - podniesione zdarzenie trafi właśnie tu.
+  Lay nextStack({bool hot = false}) {
+    const h = 46.0;
+    final words = hot ? 'upuść: osobne „Kiedy”' : 'dodaj kolejne „Kiedy”';
+    final w = math.max(_t(words).width, _t('dodaj kolejne „Kiedy”').width) + 58;
+    return _Box(w, h, (x, y, s) {
+      final color = hot ? s.colors.selection : s.colors.muted;
+      s
+        .._path(
+          blockPath(w, const [h], hat: true).shift(Offset(x, y)),
+          fill: color.withValues(alpha: 0.1),
+          stroke: color,
+          width: hot ? 3 : 1.4,
+          dashed: !hot,
+        )
+        .._text(_t('+', bold: true, color: color), x + 18, y + h / 2 + 1)
+        .._text(_t(words, color: color), x + _left, y + h / 2 + 1)
+        ..addStack = Rect.fromLTWH(x, y, w, h);
     });
   }
 
@@ -676,6 +700,24 @@ class BlockPiecePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(BlockPiecePainter old) => old.lay != lay || old.colors != colors || old.scale != scale;
+}
+
+/// Odstęp między stosami (z miejscem na ząbek).
+const stackGap = 30.0;
+
+/// Stosy jeden pod drugim, na końcu miejsce na kolejny ([next]).
+Lay stackLays(List<Lay> stacks, Lay? next) {
+  final all = [...stacks, ?next];
+  return _Box(all.fold(0, (m, l) => math.max(m, l.w)), all.fold(0.0, (m, l) => m + l.h) + stackGap * (all.length - 1), (
+    x,
+    y,
+    s,
+  ) {
+    for (final l in all) {
+      l.place(x, y, s);
+      y += l.h + stackGap;
+    }
+  });
 }
 
 /// Układ klocka [b] spoza reguły (półka, przeciąganie): slot i zdarzenia szukane są w nim samym.

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../blocks/block_automation.dart';
 import '../blocks/block_catalog.dart';
 import '../blocks/block_drafts.dart';
 import '../blocks/block_editor_screen.dart';
+import '../blocks/block_sheets.dart' show pickOption;
 import '../controllers/device_controller.dart';
 import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
@@ -114,6 +116,7 @@ String describeTrigger(DeviceHub hub, Json j) {
   }
   if (j['device'] != null) return 'gdy ${_stateText(hub, j)}';
   if (j['scene'] is String) return 'po scenie „${hub.scene(j['scene'] as String)?.name ?? j['scene']}”';
+  if (j['timer'] is String) return 'gdy timer „${j['timer']}” skończy odliczać';
   return '$j';
 }
 
@@ -163,6 +166,11 @@ String describeAction(DeviceHub hub, Json j) {
     return 'powiadomienie ($level): ${j['notify']}';
   }
   if (j['log'] is String) return 'dziennik: ${j['log']}';
+  if (j['timer'] is String) {
+    if (j['start'] is num) return 'uruchom timer „${j['timer']}” na ${j['start']} s';
+    if (j['reset'] == true) return 'zresetuj timer „${j['timer']}”';
+    if (j['cancel'] == true) return 'zatrzymaj timer „${j['timer']}”';
+  }
   return '$j';
 }
 
@@ -215,18 +223,19 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
 
   void _snack(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
 
-  Future<void> _save(Automation a) => _saveAll([a]);
-
   /// Po błędzie lista i tak się odświeża: reguły zapisane przed nim już są w hubie.
   Future<void> _saveAll(List<Automation> rules) async {
+    var done = 0;
+    String partly(String m) => rules.length == 1 ? m : '$m Zapisane: $done z ${rules.length}.';
     try {
       for (final a in rules) {
         await _service.save(a);
+        done++;
       }
     } on HubInvalidException catch (e) {
-      _snack(e.message);
+      _snack(partly(e.message));
     } on ThermostatException catch (e) {
-      _snack(e.message);
+      _snack(partly(e.message));
     }
     if (mounted) _reload();
   }
@@ -274,14 +283,15 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     );
   }
 
-  /// Edytor z puzli; [draft] = szkic nowej reguły.
-  Future<void> _edit({Automation? a, String? draft, AutomationsInfo? info}) async {
+  /// Edytor z puzli; [stacks] = stosy automatyki, [draft] = szkic nowej reguły.
+  Future<void> _edit({List<Automation> stacks = const [], String? draft, AutomationsInfo? info}) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => BlockEditorScreen(
           hub: widget.hub,
           service: _service,
-          initial: a,
+          initial: stacks.firstOrNull,
+          more: stacks.skip(1).toList(),
           draftId: draft,
           info: info ?? const AutomationsInfo(),
           drafts: _drafts,
@@ -304,25 +314,45 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     if (mounted) setState(() => _draftRules = d);
   }
 
-  Future<void> _menu(Automation a, String action) async {
+  Future<void> _menu(List<Automation> stacks, String action) async {
+    final a = stacks.first;
+    var gone = 0;
     try {
       switch (action) {
         case 'run':
-          await _service.run(a.id);
+          final id = stacks.length == 1
+              ? a.id
+              : await pickOption<String>(context, 'Który stos uruchomić?', [
+                  for (final s in stacks) (value: s.id, label: _stackText(s), note: null),
+                ]);
+          if (id == null) return;
+          await _service.run(id);
           _snack('Uruchomiono „${a.name}”.');
         case 'form':
           if (await _form(context, a) != true) return;
           await _drafts.put(a.id, null);
           _reload();
         case 'delete':
-          await _service.remove(a.id);
+          for (final s in stacks) {
+            await _service.remove(s.id);
+            gone++;
+          }
           await _drafts.put(a.id, null);
           _reload();
       }
     } on ThermostatException catch (e) {
-      _snack(e.message);
+      final group = action == 'delete' && stacks.length > 1;
+      _snack(group ? '${e.message} Usunięte stosy: $gone z ${stacks.length}.' : e.message);
+      if (action == 'delete' && stacks.length > 1 && mounted) _reload();
     }
   }
+
+  String _stackText(Automation a, {bool off = false}) => [
+    // Po nieudanym zapisie stosy jednej automatyki mogą się różnić.
+    if (off) 'wyłączony',
+    ...a.when.map((t) => describeTrigger(widget.hub, t)),
+    if (a.then.isNotEmpty) '→ ${describeAction(widget.hub, a.then.first)}${a.then.length > 1 ? '…' : ''}',
+  ].join(' · ');
 
   Future<void> _log() async {
     List<HubLogEntry> entries;
@@ -430,29 +460,41 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                     'po 2 godzinach wyłącz.',
                   ),
                 ),
-              for (final a in info.items)
+              for (final stacks in groupRules(info.items))
                 ListTile(
-                  key: Key('automation-${a.id}'),
+                  key: Key('automation-${stacks.first.id}'),
                   leading: Switch(
-                    value: a.enabled,
-                    onChanged: (v) => _save(a.copyWith(enabled: v)),
+                    value: stacks.any((a) => a.enabled),
+                    onChanged: (v) => _saveAll([for (final a in stacks) a.copyWith(enabled: v)]),
                   ),
-                  title: Text(a.name),
-                  subtitle: Text(
-                    [
-                      if (_draftRules.containsKey(a.id)) 'Szkic niezapisanych zmian',
-                      ...a.when.map((t) => describeTrigger(widget.hub, t)),
-                      if (a.then.isNotEmpty)
-                        '→ ${describeAction(widget.hub, a.then.first)}${a.then.length > 1 ? '…' : ''}',
-                    ].join(' · '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () => _edit(a: a, info: info),
+                  title: Text(stacks.first.name),
+                  subtitle: stacks.length == 1
+                      ? Text(
+                          [
+                            if (_draftRules.containsKey(stacks.first.id)) 'Szkic niezapisanych zmian',
+                            _stackText(stacks.first),
+                          ].join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (_draftRules.containsKey(stacks.first.id)) const Text('Szkic niezapisanych zmian'),
+                            for (final a in stacks)
+                              Text(
+                                _stackText(a, off: !a.enabled && stacks.any((x) => x.enabled)),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
+                  onTap: () => _edit(stacks: stacks, info: info),
                   trailing: PopupMenuButton<String>(
-                    onSelected: (v) => _menu(a, v),
+                    onSelected: (v) => _menu(stacks, v),
                     itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
+                      // Formularz zna tylko jeden stos.
+                      if (stacks.length == 1) const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
                       if (_service.isLocal) const PopupMenuItem(value: 'run', child: Text('Uruchom teraz')),
                       const PopupMenuItem(value: 'delete', child: Text('Usuń')),
                     ],

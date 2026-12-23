@@ -321,6 +321,7 @@ class Automation {
     List<Json>? conditions,
     List<Json>? then,
     String? mode,
+    Json? extra,
   }) => Automation(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -331,9 +332,15 @@ class Automation {
     mode: mode ?? this.mode,
     updatedAt: updatedAt,
     owner: owner,
-    extra: extra,
+    extra: extra ?? this.extra,
     omitted: omitted,
   );
+
+  /// Automatyka z kilku stosów to kilka reguł o wspólnym [group] (dopisuje je aplikacja, hub tylko przechowuje).
+  String? get group => extra['group'] is String && extra['group'] != '' ? extra['group'] as String : null;
+
+  /// Który to stos w grupie.
+  int get order => extra['order'] is num ? (extra['order'] as num).toInt() : 0;
 
   static const _known = {'name', 'enabled', 'when', 'if', 'then', 'updatedAt', 'owner'};
 

@@ -27,6 +27,9 @@ enum FieldKind {
   level,
   text,
   bubble,
+
+  /// Nazwa timera.
+  timer,
   mode,
   join,
 }
@@ -143,6 +146,9 @@ class BlockText {
     kind: FieldKind.scene,
   ), unset: scene == '');
 
+  FieldToken _timer(int id, Object? name) =>
+      FieldToken(name == '' ? 'nazwij…' : '$name', (block: id, kind: FieldKind.timer), unset: name == '');
+
   /// Jedno zdarzenie „Kiedy”.
   List<Token> event(EventBlock w) {
     final j = w.json, id = w.id;
@@ -178,6 +184,8 @@ class BlockText {
         ];
       case EventKind.scene:
         return [const WordToken('ruszy scena'), _scene(id, j['scene'])];
+      case EventKind.timer:
+        return [const WordToken('timer'), _timer(id, j['timer']), const WordToken('skończy odliczać')];
       case EventKind.unknown:
         return const [UnknownToken('nieznane zdarzenie')];
     }
@@ -194,7 +202,7 @@ class BlockText {
     if (doc.restart) ...[
       const BreakToken(),
       const WordToken('gdy już trwa:'),
-      const FieldToken(restartText, (block: hatId, kind: FieldKind.mode)),
+      FieldToken(restartText, (block: doc.hat, kind: FieldKind.mode)),
     ],
   ];
 
@@ -286,6 +294,17 @@ class BlockText {
         ];
       case StepKind.delay:
         return [const WordToken('czekaj'), field(durationText(j['delay'] as num), FieldKind.delay)];
+      case StepKind.timerStart:
+        return [
+          const WordToken('uruchom timer'),
+          _timer(id, j['timer']),
+          const WordToken('na'),
+          field(durationText(j['start'] as num), FieldKind.delay),
+        ];
+      case StepKind.timerReset:
+        return [const WordToken('zresetuj timer'), _timer(id, j['timer'])];
+      case StepKind.timerStop:
+        return [const WordToken('zatrzymaj timer'), _timer(id, j['timer'])];
       case StepKind.scene:
         return [const WordToken('uruchom scenę'), _scene(id, j['scene'])];
       case StepKind.notify:
