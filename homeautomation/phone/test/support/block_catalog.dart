@@ -296,7 +296,11 @@ class EditorBench {
 /// Prawdziwe kroje do zrzutów (z pamięci podręcznej Fluttera).
 Future<void> loadShotFonts() async {
   final dir = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
-  Future<ByteData> font(String f) async => ByteData.sublistView(await File('$dir/$f').readAsBytes());
+  // Zależnie od systemu pliki nazywają się `roboto-regular.ttf` albo `Roboto-Regular.ttf`, a Linux to rozróżnia.
+  final files = {
+    for (final f in Directory(dir).listSync().whereType<File>()) f.uri.pathSegments.last.toLowerCase(): f,
+  };
+  Future<ByteData> font(String f) async => ByteData.sublistView(await files[f]!.readAsBytes());
   final roboto = FontLoader('Roboto');
   for (final f in ['roboto-regular.ttf', 'roboto-medium.ttf', 'roboto-bold.ttf']) {
     roboto.addFont(font(f));
