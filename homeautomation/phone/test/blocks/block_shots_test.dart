@@ -251,6 +251,45 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('menu bloku: okno 990×690 i telefon', (tester) async {
+    const sunset = {
+      'name': 'Lampa o zachodzie',
+      'when': [
+        {'sun': 'sunset'},
+      ],
+      'then': <Object>[],
+    };
+    Offset hat(BlockEditorScreenState s) =>
+        tester.getTopLeft(find.byKey(const Key('blockCanvas'))) + s.scene.bodies.first.rect.topLeft;
+    var s = await open(tester, sunset, size: const Size(990, 690));
+    await tester.tapAt(hat(s) + const Offset(9, 26));
+    await tester.pumpAndSettle();
+    await save(tester, 'okno990-zaznaczony');
+    await tester.tapAt(hat(s) + const Offset(40, 30), buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    await save(tester, 'okno990-menu');
+    await tester.tapAt(const Offset(980, 5));
+    await tester.pumpAndSettle();
+    final g = await tester.startGesture(hat(s) + const Offset(9, 26), kind: PointerDeviceKind.mouse);
+    await g.moveBy(const Offset(-30, 40));
+    await tester.pump();
+    await g.moveTo(const Offset(250, 330));
+    await tester.pump();
+    await tester.pump();
+    await save(tester, 'okno990-kosz');
+    await g.up();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+
+    s = await open(tester, ruleExamples['hol']);
+    s.selectForTest(s.scene.bodies.last.id);
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-pasek');
+    await tester.tap(find.byKey(const Key('blockActions')));
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-menu');
+  });
+
   // ---- sceny
 
   Future<BlockEditorScreenState> openScene(

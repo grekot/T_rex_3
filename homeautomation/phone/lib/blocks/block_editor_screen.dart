@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -80,6 +81,9 @@ class _DragState {
 
   bool get fresh => before == null;
 }
+
+/// Czynność na zaznaczonym bloku: pasek pod płótnem, boczna kolumna i menu. [run] null = teraz niedostępna.
+typedef _Action = ({String id, String label, VoidCallback? run, IconData icon, bool delete});
 
 class BlockEditorScreen extends StatefulWidget {
   const BlockEditorScreen({
@@ -299,6 +303,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   @override
   void dispose() {
+    _browserMenu(over: false, open: false);
     _messageTimer?.cancel();
     _trialTimer?.cancel();
     _scrollTimer?.cancel();
@@ -545,14 +550,12 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   // ---------------------------------------------------------------------------------------------- pasek czynności
 
-  List<({Key key, String label, VoidCallback run, IconData icon})> _actions() {
+  static _Action _action(String id, String label, IconData icon, VoidCallback? run, {bool delete = false}) =>
+      (id: id, label: label, run: run, icon: icon, delete: delete);
+
+  List<_Action> _actions() {
     if (_trialAt >= 0) return const [];
-    ({Key key, String label, VoidCallback run, IconData icon}) a(
-      String key,
-      String label,
-      IconData i,
-      VoidCallback f,
-    ) => (key: Key('block-$key'), label: label, run: f, icon: i);
+    const a = _action;
     final stack = _stack;
     final mode = a(
       'mode',
@@ -571,11 +574,18 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
       return [
         mode,
-        if (stack.when.length > 1)
-          a('clear', 'Usuń zdarzenia', Icons.delete_outline, () => _mutate(() => stack.when.clear())),
         if (stack != doc.stacks.first) a('up', 'Stos wyżej', Icons.arrow_upward, () => shift(true)),
         if (stack != doc.stacks.last) a('down', 'Stos niżej', Icons.arrow_downward, () => shift(false)),
-        if (doc.stacks.length > 1) a('stack', 'Usuń cały stos', Icons.delete_sweep_outlined, () => _removeStack(stack)),
+        if (stack.when.isNotEmpty)
+          a(
+            'clear',
+            stack.when.length == 1 ? 'Usuń zdarzenie' : 'Usuń wszystkie zdarzenia',
+            Icons.delete_outline,
+            () => _mutate(() => stack.when.clear()),
+            delete: true,
+          ),
+        if (doc.stacks.length > 1)
+          a('stack', 'Usuń cały stos', Icons.delete_sweep_outlined, () => _removeStack(stack), delete: true),
       ];
     }
     final b = doc.find(_sel);
@@ -583,15 +593,15 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       doc.remove(b!.id);
       _sel = b is EventBlock ? stack.hat : null;
     });
-    final delete = a('delete', 'Usuń', Icons.delete_outline, remove);
+    final delete = a('delete', 'Usuń', Icons.delete_outline, remove, delete: true);
     switch (b) {
       case null:
         return const [];
       case EventBlock():
         return [
           if (b.kind == EventKind.state || b.kind == EventKind.number) ?_heldAction(b, b.json['for']),
-          a('delete', 'Usuń zdarzenie', Icons.delete_outline, remove),
           mode,
+          a('delete', 'Usuń zdarzenie', Icons.delete_outline, remove, delete: true),
         ];
       case StepBlock():
         return [
@@ -655,7 +665,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     if (p != null && mounted && doc.find(b.id) != null) _setOther(b, ValueBlock(p.device.id, p.point.key));
   }
 
-  ({Key key, String label, VoidCallback run, IconData icon})? _heldAction(Block b, Object? now) {
+  _Action? _heldAction(Block b, Object? now) {
     if (now is num && now > 0) return null;
     if (b is CondBlock) {
       // „przez …” w warunku działa tylko w warunku całej reguły (albo gdy hub zna `condFor`).
@@ -663,11 +673,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       _setHeld(trial.find(b.id)!, 60);
       if (trial.problems(features: _features).any((p) => p.block == b.id && p.slot == null)) return null;
     }
-    return (
-      key: const Key('block-held'),
-      label: 'Dodaj „przez …”',
-      icon: Icons.hourglass_empty,
-      run: () => _mutate(() => _setHeld(doc.find(b.id)!, 60)),
+    return _action(
+      'held',
+      'Dodaj „przez …”',
+      Icons.hourglass_empty,
+      () => _mutate(() => _setHeld(doc.find(b.id)!, 60)),
     );
   }
 
@@ -713,13 +723,79 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   void _deleteSelected() {
     if (_drag != null) return;
-    if (isHat(_sel) && doc.stacks.length > 1) return _removeStack(_stack);
+    if (isHat(_sel)) {
+      if (doc.stacks.length > 1) return _removeStack(_stack);
+      return _mutate(() => _stack.when.clear());
+    }
     final b = doc.find(_sel);
     if (b == null) return;
     _mutate(() {
       doc.remove(b.id);
       _sel = null;
     });
+  }
+
+  // ---------------------------------------------------------------------------------------------- menu podręczne
+
+  /// Prawy przycisk myszy: na bloku jego czynności, na pustym tle cofanie i nowy stos.
+  Future<void> _contextMenu(Offset global) async {
+    if (_drag != null) return;
+    _focus.requestFocus();
+    final p = _toCanvas(global), id = scene.fieldAt(p)?.ref.block ?? scene.bodyAt(p);
+    _select(id);
+    await _showActions(global & Size.zero, id == null ? _canvasActions : _actions);
+  }
+
+  List<_Action> _canvasActions() => [
+    _action('undo', 'Cofnij', Icons.undo, _undo.isEmpty ? null : () => _step(_undo, _redo)),
+    _action('redo', 'Ponów', Icons.redo, _redo.isEmpty ? null : () => _step(_redo, _undo)),
+    if (!_isScene && doc.stacks.every((s) => s.when.isNotEmpty))
+      _action('add', 'Dodaj kolejne „Kiedy”', Icons.add, _addStack),
+  ];
+
+  /// Menu przy [at] (współrzędne globalne).
+  Future<void> _showActions(Rect at, List<_Action> Function() actions) async {
+    final now = actions();
+    if (now.isEmpty) return;
+    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox, cs = Theme.of(context).colorScheme;
+    _browserMenu(open: true);
+    final id = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(overlay.globalToLocal(at.topLeft) & at.size, Offset.zero & overlay.size),
+      items: [
+        for (final a in now)
+          PopupMenuItem(
+            key: Key('blockDo-${a.id}'),
+            value: a.id,
+            enabled: a.run != null,
+            child: Row(
+              children: [
+                Icon(a.icon, size: 20, color: a.delete ? cs.error : null),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Text(a.label, style: a.delete ? TextStyle(color: cs.error) : null),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (!mounted) return;
+    _browserMenu(open: false);
+    // Reguła mogła się zmienić pod otwartym menu (np. wczytał się szkic), więc czynność bierzemy na nowo.
+    actions().where((a) => a.id == id).firstOrNull?.run?.call();
+  }
+
+  bool _overBlocks = false, _menuOpen = false, _browserOff = false;
+
+  /// Na stronie nad blokami i przy otwartym menu nie ma menu przeglądarki; w oknach z polami tekstowymi zostaje.
+  void _browserMenu({bool? over, bool? open}) {
+    _overBlocks = over ?? _overBlocks;
+    _menuOpen = open ?? _menuOpen;
+    final off = _overBlocks || _menuOpen;
+    if (!kIsWeb || off == _browserOff) return;
+    _browserOff = off;
+    unawaited(off ? BrowserContextMenu.disableContextMenu() : BrowserContextMenu.enableContextMenu());
   }
 
   Future<void> _pickMode(int hat) async {
@@ -1154,12 +1230,18 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   Drag? _liftFromCanvas(Offset global) {
     if (_drag != null) return null;
-    final p = _toCanvas(global), id = scene.bodyAt(p), b = doc.find(id);
-    if (b == null || b is EventBlock) return null;
+    final p = _toCanvas(global), id = scene.bodyAt(p), b = isHat(id) ? _eventAt(p, id!) : doc.find(id);
+    if (b == null) return null;
     final before = doc.clone();
     final rect = scene.bodies.lastWhere((x) => x.id == id).rect;
     doc.remove(b.id);
     return _lift(b, (p - rect.topLeft) * _scale, global, before);
+  }
+
+  /// Zdarzenie pod palcem: gdy „Kiedy” ma ich kilka, to, którego pole się chwyta.
+  EventBlock? _eventAt(Offset p, int hat) {
+    final events = doc.stackOf(hat)!.when, field = scene.fieldAt(p)?.ref.block;
+    return events.length == 1 ? events.single : events.where((e) => e.id == field).firstOrNull;
   }
 
   Drag? _liftFromShelf(ShelfItem item, Offset global, Offset local) =>
@@ -1300,13 +1382,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   /// „Kiedy”, nad którym jest zdarzenie; puste czeka na nie gdziekolwiek. null = osobny stos.
   int? _hatFor(_DragState d) {
-    final empty = doc.stacks.where((s) => s.when.isEmpty).firstOrNull;
-    if (empty != null) return empty.hat;
     final finger = _toCanvas(d.at);
     for (final b in scene.bodies) {
       if (isHat(b.id) && b.rect.inflate(14).contains(finger)) return b.id;
     }
-    return null;
+    return doc.stacks.where((s) => s.when.isEmpty).firstOrNull?.hat;
   }
 
   void _dragTo(Offset global) {
@@ -1338,6 +1418,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           case ValueBlock() when d.slot != null:
             doc.setSlot(d.slot!, b);
             _sel = b.id;
+          case EventBlock() when d.overHat != null && d.overHat == d.before?.stackOf(b.id)?.hat:
+            // Wraca do swojego „Kiedy”, na to samo miejsce.
+            placed = false;
           case EventBlock() when d.overHat != null:
             doc.stackOf(d.overHat)!.when.add(b);
             _sel = b.id;
@@ -1699,7 +1782,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       gestures: {
         TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
           TapGestureRecognizer.new,
-          (r) => r.onTapUp = (t) => _tap(t.globalPosition),
+          (r) => r
+            ..onTapUp = ((t) => _tap(t.globalPosition))
+            ..onSecondaryTapUp = ((t) => unawaited(_contextMenu(t.globalPosition))),
         ),
         ..._lifting(_liftFromCanvas),
       },
@@ -1909,19 +1994,37 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               : 'Puste miejsce: wybierz warunek albo operator.');
     if (actions.isEmpty && hint == null) return const SizedBox.shrink();
     final cs = Theme.of(context).colorScheme;
+    Widget button(_Action a, {bool filled = false, bool short = false}) => Padding(
+      padding: const EdgeInsets.all(3),
+      child: OutlinedButton.icon(
+        key: Key('block-${a.id}'),
+        onPressed: a.run,
+        icon: Icon(a.icon, size: 18),
+        label: Text(
+          short ? 'Usuń' : a.label,
+          semanticsLabel: a.label,
+          maxLines: column ? null : 1,
+          overflow: column ? null : TextOverflow.ellipsis,
+        ),
+        style: OutlinedButton.styleFrom(
+          alignment: column ? Alignment.centerLeft : null,
+          foregroundColor: filled
+              ? cs.onErrorContainer
+              : a.delete
+              ? cs.error
+              : null,
+          backgroundColor: filled ? cs.errorContainer : null,
+          side: filled ? BorderSide.none : null,
+          padding: column ? null : const EdgeInsets.symmetric(horizontal: 14),
+        ),
+      ),
+    );
+    // Na pasku usuwanie jest zawsze widoczne, z lewej; reszta się przewija, a całość jest też pod „⋯”.
+    final first = column ? null : actions.where((a) => a.delete).firstOrNull;
     final buttons = [
       if (hint != null) Padding(padding: const EdgeInsets.all(8), child: Text(hint)),
       for (final a in actions)
-        Padding(
-          padding: const EdgeInsets.all(3),
-          child: OutlinedButton.icon(
-            key: a.key,
-            onPressed: a.run,
-            icon: Icon(a.icon, size: 18),
-            label: Text(a.label),
-            style: column ? OutlinedButton.styleFrom(alignment: Alignment.centerLeft) : null,
-          ),
-        ),
+        if (a != first) button(a),
     ];
     return column
         ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: buttons)
@@ -1931,11 +2034,40 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               color: cs.surfaceContainerHigh,
               border: Border(top: BorderSide(color: cs.outlineVariant)),
             ),
-            child: SingleChildScrollView(
-              key: const Key('blockTools'),
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              child: Row(children: buttons),
+            child: LayoutBuilder(
+              builder: (_, box) => Row(
+                children: [
+                  // „Kiedy” ma i zdarzenie, i cały stos; na wąskim ekranie „Usuń” to zdarzenie.
+                  if (first != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(7, 3, 0, 3),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: box.maxWidth * 0.55),
+                        child: button(first, filled: true, short: box.maxWidth < 500),
+                      ),
+                    ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      key: const Key('blockTools'),
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.fromLTRB(first == null ? 7 : 0, 3, 7, 3),
+                      child: Row(children: buttons),
+                    ),
+                  ),
+                  if (actions.length > 1)
+                    Builder(
+                      builder: (context) => IconButton(
+                        key: const Key('blockActions'),
+                        tooltip: 'Wszystkie czynności',
+                        icon: const Icon(Icons.more_horiz),
+                        onPressed: () {
+                          final b = context.findRenderObject()! as RenderBox;
+                          unawaited(_showActions(b.localToGlobal(Offset.zero) & b.size, _actions));
+                        },
+                      ),
+                    ),
+                ],
+              ),
             ),
           );
   }
@@ -2102,7 +2234,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           Text('Zaznaczony blok', style: theme.textTheme.titleSmall),
           const SizedBox(height: 6),
           if (_sel == null && _slot == null)
-            const Text('Kliknij blok, żeby go zmienić. Nowe bloki przeciągnij z lewej albo kliknij.')
+            const Text(
+              'Kliknij blok, żeby go zmienić albo usunąć; prawy przycisk otwiera menu. '
+              'Nowe bloki przeciągnij z lewej albo kliknij.',
+            )
           else if (b != null)
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_sentence(b))),
           _toolbar(column: true),
@@ -2217,47 +2352,51 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
                 ),
               ],
             ),
-            body: LayoutBuilder(
-              builder: (context, box) {
-                final wide = box.maxWidth >= blockWideWidth, side = box.maxWidth >= 1120;
-                final canvas = Expanded(
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: KeyedSubtree(
-                          key: _viewport,
-                          child: LayoutBuilder(builder: (_, b) => _canvasView(b)),
-                        ),
-                      ),
-                      if (_message != null) _messageCard(bottom: wide),
-                    ],
-                  ),
-                );
-                final middle = Column(children: [..._notes(), canvas, if (!side) _toolbar()]);
-                if (!wide) {
-                  // Półka jak w makiecie, na niskim ekranie trochę niższa.
-                  final shelf = (size.height * 0.31).clamp(170.0, 238.0);
-                  return SafeArea(
-                    top: false,
-                    child: Column(
+            body: MouseRegion(
+              onEnter: (_) => _browserMenu(over: true),
+              onExit: (_) => _browserMenu(over: false),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final wide = box.maxWidth >= blockWideWidth, side = box.maxWidth >= 1120;
+                  final canvas = Expanded(
+                    child: Stack(
                       children: [
-                        Expanded(child: middle),
-                        const Divider(height: 1),
-                        SizedBox(height: shelf, child: _shelf(wide: false)),
+                        Positioned.fill(
+                          child: KeyedSubtree(
+                            key: _viewport,
+                            child: LayoutBuilder(builder: (_, b) => _canvasView(b)),
+                          ),
+                        ),
+                        if (_message != null) _messageCard(bottom: wide),
                       ],
                     ),
                   );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(width: 400, child: _shelf(wide: true)),
-                    const VerticalDivider(width: 1),
-                    Expanded(child: middle),
-                    if (side) ...[const VerticalDivider(width: 1), SizedBox(width: 300, child: _side())],
-                  ],
-                );
-              },
+                  final middle = Column(children: [..._notes(), canvas, if (!side) _toolbar()]);
+                  if (!wide) {
+                    // Półka jak w makiecie, na niskim ekranie trochę niższa.
+                    final shelf = (size.height * 0.31).clamp(170.0, 238.0);
+                    return SafeArea(
+                      top: false,
+                      child: Column(
+                        children: [
+                          Expanded(child: middle),
+                          const Divider(height: 1),
+                          SizedBox(height: shelf, child: _shelf(wide: false)),
+                        ],
+                      ),
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(width: 400, child: _shelf(wide: true)),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: middle),
+                      if (side) ...[const VerticalDivider(width: 1), SizedBox(width: 300, child: _side())],
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

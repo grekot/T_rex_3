@@ -401,7 +401,9 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   Dotknięcie „i” zmienia je na „lub”. Najwyżej 2 poziomy „jeżeli” i „powtórz” razem, 5 poziomów operatorów. W domu
   warunki w próbie ▶ liczy hub (`POST /api/automations/test`, też niczym nie steruje), a telefon tylko wtedy, gdy hub
   nie odpowie albo jest starszy. Szerokie
-  okno: półka z lewej, po prawej zaznaczony blok i przebieg próby, Delete, Ctrl+Z / Ctrl+Y.
+  okno: półka z lewej, po prawej zaznaczony blok i przebieg próby, Delete, Ctrl+Z / Ctrl+Y. Czynności bloku (usuń,
+  powiel…): prawy przycisk myszy, a bez bocznej kolumny pasek pod regułą z „Usuń” i „⋯” (w telefonie to samo).
+  „Kiedy” usuwa się jak każdy blok, także przeciągając do kosza; pusty czeka na nowe zdarzenie.
   Automatyka może mieć kilka stosów, każdy z własnym „Kiedy”. W hubie to osobne reguły o wspólnym `group` (id pierwszej)
   i `order`; aplikacja pokazuje je jako jedną pozycję i zapisuje tylko zmienione. Formularz ich nie edytuje.
   Timer (gdy hub ma `timer` w `blocks`): kroki `{"timer":nazwa,"start":s}`, `"reset":true`, `"cancel":true` i zdarzenie

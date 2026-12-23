@@ -580,4 +580,192 @@ void main() {
     expect(e.doc.changed, isFalse);
     handle.dispose();
   });
+
+  group('usuwanie i menu bloku', () {
+    const sunset = {
+      'name': 'Lampa',
+      'when': [
+        {'sun': 'sunset'},
+      ],
+      'then': [
+        {
+          'device': 'switch4-hol',
+          'set': {'on1': true},
+        },
+      ],
+    };
+    const onlySunset = {
+      'name': 'Lampa',
+      'when': [
+        {'sun': 'sunset'},
+      ],
+      'then': <Object>[],
+    };
+
+    Future<void> right(_Ed e, Offset at) async {
+      await e.t.tapAt(at, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+      await e.t.pumpAndSettle();
+    }
+
+    /// Lewy brzeg „Kiedy”, obok pól.
+    Offset hat(_Ed e, [int id = hatId]) =>
+        e.at(e.s.scene.bodies.firstWhere((b) => b.id == id).rect.topLeft + const Offset(9, 26));
+
+    List<String> menu(WidgetTester t) => [
+      for (final w in t.widgetList(find.byWidgetPredicate((w) => w is PopupMenuItem<String>)))
+        '${(w as PopupMenuItem<String>).value}${w.enabled ? '' : ' -'}',
+    ];
+
+    for (final size in const [Size(990, 690), Size(1360, 800)]) {
+      testWidgets('prawy przycisk, okno ${size.width.round()}: „Kiedy” z jednym zdarzeniem da się usunąć', (t) async {
+        final e = await _open(t, rule: onlySunset, size: size);
+        await right(e, hat(e));
+        expect(menu(t), ['mode', 'clear']);
+        await t.tap(find.byKey(const Key('blockDo-clear')));
+        await t.pumpAndSettle();
+        expect(e.doc.when, isEmpty);
+        // Pole zdarzenia też należy do „Kiedy”.
+        await e.keys(LogicalKeyboardKey.keyZ, ctrl: true);
+        await right(e, e.at(e.s.scene.fields.first.rect.center));
+        expect(menu(t), ['mode', 'delete']);
+        await t.tap(find.byKey(const Key('blockDo-delete')));
+        await t.pumpAndSettle();
+        expect(e.doc.when, isEmpty);
+      });
+    }
+
+    testWidgets('prawy przycisk: krok, warunek, operator i pomiar mają swoje czynności; tło cofa', (t) async {
+      final e = await _open(t, rule: ruleExamples['hol'], size: const Size(990, 690), blocks: const {'any', 'not'});
+      final before = '${e.json}';
+      final branch = e.doc.then.whereType<IfStep>().firstOrNull;
+      for (final b in e.s.scene.bodies.where((b) => !isHat(b.id)).toList()) {
+        await right(e, e.at(b.rect.topLeft + const Offset(9, 20)));
+        expect(menu(t), contains('delete'), reason: '$b');
+        await t.tapAt(const Offset(985, 5));
+        await t.pumpAndSettle();
+        expect(menu(t), isEmpty);
+      }
+      expect(branch, isNotNull);
+      await right(e, e.grab(branch!));
+      await t.tap(find.byKey(const Key('blockDo-delete')));
+      await t.pumpAndSettle();
+      expect(e.doc.then, isEmpty);
+      final empty = Offset(t.getSize(find.byKey(const Key('blockCanvas'))).width - 8, 400);
+      await right(e, e.at(empty));
+      expect(menu(t), ['undo', 'redo -', 'add']);
+      await t.tap(find.byKey(const Key('blockDo-undo')));
+      await t.pumpAndSettle();
+      expect('${e.json}', before);
+      await right(e, e.at(empty));
+      expect(menu(t), ['undo -', 'redo', 'add']);
+      await t.tap(find.byKey(const Key('blockDo-add')));
+      await t.pumpAndSettle();
+      expect(e.s.doc.stacks, hasLength(2));
+      // Dwa stosy: osobno zdarzenie i cały stos.
+      await right(e, hat(e));
+      expect(menu(t), ['mode', 'down', 'clear', 'stack']);
+      await t.tap(find.byKey(const Key('blockDo-stack')));
+      await t.pumpAndSettle();
+      expect(e.s.doc.stacks, hasLength(1));
+      await t.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('Delete i Backspace: całe „Kiedy” z jednym zdarzeniem; kilka stosów usuwa stos', (t) async {
+      for (final key in [LogicalKeyboardKey.delete, LogicalKeyboardKey.backspace]) {
+        final e = await _open(t, rule: sunset, size: const Size(990, 690));
+        await e.tapAt(hat(e));
+        await e.keys(key);
+        expect(e.doc.when, isEmpty);
+        expect(e.doc.then, hasLength(1));
+        // Puste „Kiedy” zostaje na nowe zdarzenie.
+        await e.keys(key);
+        expect(e.s.doc.stacks, hasLength(1));
+        await t.pumpWidget(const SizedBox());
+      }
+      final bench = EditorBench(stacks: [for (final (id, j) in twoStacks) Automation.fromJson(id, j)]);
+      addTearDown(bench.hub.dispose);
+      final e = await _open(t, bench: bench, size: const Size(990, 690));
+      await e.tapAt(hat(e));
+      await e.keys(LogicalKeyboardKey.delete);
+      expect(e.s.doc.stacks, hasLength(1));
+      await t.pump(const Duration(seconds: 4));
+    });
+
+    for (final size in const [Size(990, 690), Size(360, 740)]) {
+      testWidgets('okno ${size.width.round()}: „Usuń” widać od razu, reszta też pod „⋯”', (t) async {
+        final e = await _open(t, rule: sunset, size: size, blocks: const {'skip'});
+        final screen = Offset.zero & size;
+        bool visible(String key) {
+          final f = find.byKey(Key(key));
+          return f.evaluate().isNotEmpty &&
+              screen.contains(t.getTopLeft(f)) &&
+              screen.contains(t.getBottomRight(f) - const Offset(1, 1));
+        }
+
+        await e.tapAt(hat(e));
+        expect(visible('block-clear'), isTrue);
+        await e.tapAt(e.grab(e.doc.then.single));
+        expect(visible('block-delete'), isTrue);
+        expect(visible('blockActions'), isTrue);
+        await t.tap(find.byKey(const Key('blockActions')));
+        await t.pumpAndSettle();
+        expect(menu(t), ['copy', 'skip', 'delete']);
+        expect(visible('blockDo-delete'), isTrue);
+        await t.tap(find.byKey(const Key('blockDo-delete')));
+        await t.pumpAndSettle();
+        expect(e.doc.then, isEmpty);
+      });
+    }
+
+    testWidgets('pasek przy dużych literach mieści się w telefonie', (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(t.platformDispatcher.clearAllTestValues);
+      final e = await _open(t, rule: sunset, size: const Size(360, 740));
+      await e.tapAt(e.at(const Offset(21, 40) * 1.6));
+      expect(t.takeException(), isNull);
+      expect(find.byKey(const Key('block-clear')), findsOneWidget);
+    });
+
+    testWidgets('„Kiedy” przeciąga się do kosza; upuszczone na regule wraca, obok innych zaczyna stos', (t) async {
+      for (final (size, kind) in const [
+        (Size(990, 690), PointerDeviceKind.mouse),
+        (Size(390, 844), PointerDeviceKind.touch),
+      ]) {
+        final e = await _open(t, rule: sunset, size: size);
+        await e.drag(hat(e), hat(e) + const Offset(60, 90), kind: kind);
+        expect(e.s.doc.changed, isFalse, reason: 'jedyne zdarzenie wraca na miejsce');
+        final bin = t.getCenter(find.byKey(const Key('shelf-0')));
+        final g = await t.startGesture(hat(e), kind: kind);
+        await t.pump(blockLiftDelay + const Duration(milliseconds: 20));
+        await g.moveTo(Offset.lerp(hat(e), bin, 0.5)!);
+        await t.pump();
+        await g.moveTo(bin);
+        await t.pump();
+        expect(find.byKey(const Key('blockBin')), findsOneWidget);
+        await g.up();
+        await t.pumpAndSettle();
+        expect(e.doc.when, isEmpty);
+        await t.pumpWidget(const SizedBox());
+      }
+
+      final e = await _open(
+        t,
+        rule: const {
+          'name': 'Dwa zdarzenia',
+          'when': [
+            {'sun': 'sunset'},
+            {'time': '22:00'},
+          ],
+          'then': <Object>[],
+        },
+        size: const Size(990, 690),
+      );
+      final first = e.doc.when.first;
+      final from = e.at(e.s.scene.fields.firstWhere((f) => f.ref.block == first.id).rect.center);
+      await e.drag(from, hat(e) + const Offset(40, 0), kind: PointerDeviceKind.mouse);
+      expect(e.s.doc.changed, isFalse, reason: 'to samo „Kiedy”: kolejność zostaje');
+      await e.drag(from, e.at(e.s.scene.addStack!.center), kind: PointerDeviceKind.mouse);
+      expect([for (final s in e.s.doc.stacks) s.when.length], [1, 1]);
+    });
+  });
 }
