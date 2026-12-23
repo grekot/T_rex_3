@@ -83,8 +83,7 @@ void main() {
       expect(fake.on, isTrue);
 
       c.setLevel(30);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      expect(fake.level, 30);
+      await until(() => fake.level == 30, 'jasność w urządzeniu');
 
       final bad = await c.sendJson({'level': 140});
       expect(bad.errors, {'level': 'range'});

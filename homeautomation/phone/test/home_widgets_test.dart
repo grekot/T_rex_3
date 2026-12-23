@@ -206,10 +206,10 @@ void main() {
 
   tearDown(() => runtime.dispose());
 
-  /// Chwila na połączenia i rysowanie; na wolnym komputerze dłużej - aż zniknie „Łączenie…” (najwyżej ok. 1 s).
+  /// Chwila na połączenia i rysowanie; na wolnym komputerze dłużej - aż zniknie „Łączenie…” (najwyżej ok. 20 s).
   Future<void> settle() async {
     await Future<void>.delayed(const Duration(milliseconds: 30));
-    for (var i = 0; i < 50 && (renders.isEmpty || jsonEncode(renders.last).contains('Łączenie')); i++) {
+    for (var i = 0; i < 1000 && (renders.isEmpty || jsonEncode(renders.last).contains('Łączenie')); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
   }

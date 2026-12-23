@@ -30,10 +30,9 @@ class _NoDiscovery extends ThermostatDiscovery {
   Stream<List<DiscoveredThermostat>> watch() => const Stream.empty();
 }
 
-/// Hub w chmurze: Set z `firmwareUrl` uruchamia [onFirmware], inne Set - [onSet].
+/// Hub w chmurze: Set z `firmwareUrl` przyjmuje, inne Set - [onSet].
 class _CloudHub implements DeviceConnection<Json, Json> {
   final sent = <Json>[];
-  void Function(Json values)? onFirmware;
   SetResult Function(Json values) onSet = (_) => const SetResult(ok: true);
 
   @override
@@ -61,11 +60,7 @@ class _CloudHub implements DeviceConnection<Json, Json> {
   @override
   Future<SetResult> sendSet(Json values) async {
     sent.add(values);
-    if (values.containsKey('firmwareUrl')) {
-      onFirmware?.call(values);
-      return const SetResult(ok: true);
-    }
-    return onSet(values);
+    return values.containsKey('firmwareUrl') ? const SetResult(ok: true) : onSet(values);
   }
 
   @override
@@ -136,19 +131,27 @@ void main() {
         cache: MemoryTextCache(),
       ),
       cloudPoll: const Duration(milliseconds: 10),
-      timeout: const Duration(seconds: 5),
+      timeout: patient,
     );
   });
 
   tearDown(() => hub.dispose());
 
-  /// Urządzenie po Set pisze kolejne stany `ota` (PUT całego obiektu).
-  void script(List<Json> steps) => conn.onFirmware = (_) async {
-    for (final s in steps) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      cloud.set('homes/h1/devices/hub1/ota', s);
+  /// Aktualizacja z chmury: urządzenie zapisuje kolejny stan `ota` (PUT całego obiektu) dopiero, gdy aplikacja
+  /// pokaże poprzedni - żaden nie przepada na zajętym komputerze.
+  Future<List<UpdateProgress>> run(Stream<UpdateProgress> update, List<Json> ota) async {
+    final shown = <UpdateProgress>[];
+    var next = 0;
+    await for (final p in update) {
+      shown.add(p);
+      final seen = next == 0
+          ? p.phase == UpdatePhase.waiting
+          : p.phase == UpdatePhase.downloading && p.percent == ota[next - 1]['progress'];
+      if (seen && next < ota.length) cloud.set('homes/h1/devices/hub1/ota', ota[next++]);
     }
-  };
+    expect(next, ota.length, reason: 'aplikacja pokazała wszystkie stany');
+    return shown;
+  }
 
   test('z chmury w dwóch krokach: najpierw wersja pośrednia, postęp z ota, potem wydanie', () async {
     final m = await updates.manifest();
@@ -157,12 +160,11 @@ void main() {
     var check = checkUpdate(m, fw: t.fw, fwId: t.fwId);
     expect((check.status, check.twoSteps, check.step!.version), (UpdateStatus.available, true, '1.3.0'));
 
-    script([
+    final steps = await run(updates.update(t, check.step!), [
       {'state': 'running', 'progress': 0, 'version': '1.3.0', 'ts': 2},
       {'state': 'running', 'progress': 50, 'version': '1.3.0', 'ts': 3},
       {'state': 'done', 'version': '1.3.0', 'ts': 4},
     ]);
-    final steps = await updates.update(t, check.step!).toList();
     expect(conn.sent.last, {
       'firmwareUrl': 'https://ha-firmware.web.app/fw/hub-n16r8-1.3.0.bin',
       'firmwareSha256': _sha,
@@ -181,18 +183,16 @@ void main() {
     final t = (await updates.targets()).single;
     final r = m.releases['hub-n16r8']!;
 
-    script([
+    final failed = (await run(updates.update(t, r), [
       {'state': 'running', 'progress': 0, 'version': '1.4.0', 'ts': 2},
       {'state': 'failed', 'error': 'sha256', 'version': '1.4.0', 'ts': 3},
-    ]);
-    final failed = await updates.update(t, r).last;
+    ])).last;
     expect(failed.phase, UpdatePhase.failed);
     expect(failed.label, contains('Suma pobranego pliku'));
 
-    script([
+    final back = (await run(updates.update(t, r), [
       {'state': 'rolledBack', 'error': 'boot', 'version': '1.0.0', 'ts': 5},
-    ]);
-    final back = await updates.update(t, r).last;
+    ])).last;
     expect(back.phase, UpdatePhase.failed);
     expect(back.label, contains('nie wystartowała'));
   });
