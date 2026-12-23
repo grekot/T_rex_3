@@ -1,0 +1,272 @@
+// Wymyślony dom do testów edytora puzli i zrzutów.
+
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:homeautomation/app.dart';
+import 'package:homeautomation/blocks/block_catalog.dart';
+import 'package:homeautomation/blocks/block_drafts.dart';
+import 'package:homeautomation/blocks/block_editor_screen.dart';
+import 'package:homeautomation/controllers/device_controller.dart';
+import 'package:homeautomation/controllers/device_hub.dart';
+import 'package:homeautomation/data/automation_store.dart';
+import 'package:homeautomation/data/cloud_access.dart';
+import 'package:homeautomation/data/connection_manager.dart';
+import 'package:homeautomation/data/dashboard_store.dart';
+import 'package:homeautomation/data/device_store.dart';
+import 'package:homeautomation/data/discovery.dart';
+import 'package:homeautomation/data/hub_api.dart';
+import 'package:homeautomation/models/home.dart';
+import 'package:homeautomation/models/describe.dart';
+import 'package:homeautomation/models/device_type.dart';
+import 'package:homeautomation/models/hub.dart';
+import 'package:homeautomation/models/json_utils.dart';
+import 'package:homeautomation/models/light.dart';
+import 'package:homeautomation/data/pairing.dart';
+import 'package:homeautomation/data/room_store.dart';
+import 'package:homeautomation/models/room.dart';
+import 'package:homeautomation/provisioning/ble_transport.dart';
+import 'package:homeautomation/provisioning/provisioner.dart';
+import 'package:homeautomation/services.dart';
+import 'package:homeautomation/ui/automations_screen.dart';
+
+DataPoint _p(String key, String name, PointKind kind, {String? unit, int? decimals, List<String> options = const []}) =>
+    DataPoint(
+      key: key,
+      name: name,
+      kind: kind,
+      unit: unit,
+      decimals: decimals,
+      min: key == 'target' ? 5 : null,
+      max: key == 'target' ? 30 : null,
+      step: key == 'target' ? 0.5 : null,
+      options: options,
+      access: AccessLevel.control,
+    );
+
+BlockCatalog testCatalog() => BlockCatalog(
+  scenes: const [(id: 'wieczor', name: 'Wieczór'), (id: 'wychodze', name: 'Wychodzę')],
+  devices: [
+    CatalogDevice(
+      id: 'switch4-hol',
+      name: 'Przekaźniki w holu',
+      type: DeviceType.onOff,
+      typeLabel: 'Przełącznik',
+      inputKinds: const {'in1': InputKind.button, 'in3': InputKind.motion},
+      points: [
+        _p('on1', 'Światło w holu', PointKind.switchKind),
+        _p('on2', 'Kinkiet', PointKind.switchKind),
+        _p('in1', 'Przycisk przy drzwiach', PointKind.status),
+        _p('in3', 'Czujka w holu', PointKind.status),
+      ],
+      state: () => {'on1': false, 'on2': true, 'in1': false, 'in3': true},
+    ),
+    CatalogDevice(
+      id: 'sonoff-salon',
+      name: 'Lampa w salonie',
+      type: DeviceType.onOff,
+      typeLabel: 'Włącznik',
+      points: [_p('on', 'Włączone', PointKind.switchKind)],
+      state: () => {'on': false},
+    ),
+    CatalogDevice(
+      id: 'ble-okno',
+      name: 'Okno w kuchni',
+      type: DeviceType.sensor,
+      typeLabel: 'Czujnik Bluetooth',
+      points: [_p('window', 'Okno', PointKind.status)],
+      state: () => {'window': true},
+    ),
+    CatalogDevice(
+      id: 'ble-salon',
+      name: 'Czujnik w salonie',
+      type: DeviceType.sensor,
+      typeLabel: 'Czujnik Bluetooth',
+      points: [
+        _p('temp', 'Temperatura', PointKind.sensor, unit: '°C', decimals: 1),
+        _p('hum', 'Wilgotność', PointKind.sensor, unit: '%', decimals: 0),
+      ],
+      state: () => {'temp': 22.4, 'hum': 48},
+    ),
+    CatalogDevice(
+      id: 'ble-przycisk',
+      name: 'Przycisk przy łóżku',
+      type: DeviceType.sensor,
+      typeLabel: 'Czujnik Bluetooth',
+      points: [_p('btn1', 'Przycisk', PointKind.button)],
+    ),
+    CatalogDevice(
+      id: 'termostat-dol',
+      name: 'Termostat na dole',
+      type: DeviceType.thermostat,
+      typeLabel: 'Termostat',
+      points: [
+        _p('target', 'Nastawa', PointKind.setpoint, unit: '°C', decimals: 1),
+        _p('mode', 'Tryb', PointKind.select, options: const ['auto', 'manual', 'off']),
+      ],
+      state: () => {'target': 21.0, 'mode': 'auto'},
+    ),
+    const CatalogDevice(
+      id: 'zegar-biurko',
+      name: 'Zegar na biurku',
+      type: DeviceType.clock,
+      typeLabel: 'Zegar',
+      hasBubbles: true,
+    ),
+    CatalogDevice(
+      id: 'hub-dom',
+      name: 'Hub',
+      type: DeviceType.hub,
+      typeLabel: 'Hub',
+      points: [_p('weather.temp', 'Temperatura na dworze', PointKind.sensor, unit: '°C', decimals: 1)],
+      state: () => {
+        'weather': {'temp': 6.5},
+      },
+    ),
+  ],
+);
+
+/// Teksty lokalne w pamięci.
+class MemCache implements TextCache {
+  final items = <String, String>{};
+
+  @override
+  Future<String?> get(String key) async => items[key];
+
+  @override
+  Future<void> set(String key, String value) async => items[key] = value;
+}
+
+/// Hub w pamięci: zapisuje to, co dostał; [reject] - problemy zwracane przy zapisie.
+class MemRules extends HubAutomations {
+  MemRules(DeviceController<Object?, Object?> hub) : super(hub: hub);
+
+  final saved = <Automation>[];
+  final ran = <String>[];
+  List<String> reject = const [];
+
+  @override
+  bool get isLocal => true;
+
+  @override
+  Future<AutomationsInfo> load() async => AutomationsInfo(items: saved);
+
+  @override
+  Future<void> save(Automation a) async {
+    if (reject.isNotEmpty) throw HubInvalidException(reject);
+    saved.add(a);
+  }
+
+  @override
+  Future<void> run(String id) async => ran.add(id);
+}
+
+class _NoDiscovery extends ThermostatDiscovery {
+  @override
+  Stream<List<DiscoveredThermostat>> watch() => const Stream.empty();
+}
+
+class _NoBle extends ProvisioningBackend {
+  @override
+  bool get supported => false;
+  @override
+  Stream<List<ProvCandidate>> scan() => const Stream.empty();
+  @override
+  Future<ProvTransport> connect(ProvCandidate candidate) => throw UnimplementedError();
+}
+
+class _NoRooms extends RoomStore {
+  @override
+  Stream<List<Room>> watch() => Stream.value(const []);
+  @override
+  Future<void> save(Room room) async {}
+  @override
+  Future<void> remove(String roomId) async {}
+}
+
+/// Edytor na wymyślonym domu.
+class EditorBench {
+  EditorBench({this.initial, this.blocks = const {}, this.openForm, this.draftId}) {
+    hub = DeviceHub(store: _store, manager: _manager, cloud: NoCloudAccess());
+    rules = MemRules(
+      DeviceController(
+        device: const PairedDevice(id: 'hub-dom', name: 'Hub', type: DeviceType.hub),
+        manager: _manager,
+        codec: rawCodec,
+      ),
+    );
+  }
+
+  final Json? initial;
+  final Set<String> blocks;
+  final String? draftId;
+  final Future<bool?> Function(BuildContext, Automation)? openForm;
+  final cache = MemCache();
+  late final RuleDrafts drafts = RuleDrafts('dom', cache: cache);
+  final _store = MemoryDeviceStore();
+  late final _manager = ConnectionManager(store: _store, discovery: _NoDiscovery());
+  late final DeviceHub hub;
+  late final MemRules rules;
+
+  /// Wynik ekranu po zamknięciu.
+  final results = <bool?>[];
+
+  /// Lista automatyk tego domu.
+  Widget list() => Services(
+    store: _store,
+    discovery: _NoDiscovery(),
+    manager: _manager,
+    pairing: PairingService(store: _store),
+    cloud: NoCloudAccess(),
+    provisioning: _NoBle(),
+    rooms: _NoRooms(),
+    child: TermostatApp(
+      home: AutomationsScreen(hub: hub, controller: rules.hub, service: rules, drafts: drafts),
+    ),
+  );
+
+  Widget app({Key? shot}) => RepaintBoundary(
+    key: shot,
+    child: TermostatApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () async => results.add(
+                await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => BlockEditorScreen(
+                      hub: hub,
+                      service: rules,
+                      initial: initial == null ? null : Automation.fromJson('regula', initial!),
+                      draftId: draftId,
+                      info: AutomationsInfo(blocks: blocks, sunrise: '06:41', sunset: '16:32'),
+                      catalog: testCatalog(),
+                      drafts: drafts,
+                      openForm: openForm,
+                      now: DateTime(2026, 1, 5, 19, 30),
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('otwórz'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Prawdziwe kroje do zrzutów (z pamięci podręcznej Fluttera).
+Future<void> loadShotFonts() async {
+  final dir = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+  Future<ByteData> font(String f) async => ByteData.sublistView(await File('$dir/$f').readAsBytes());
+  final roboto = FontLoader('Roboto');
+  for (final f in ['roboto-regular.ttf', 'roboto-medium.ttf', 'roboto-bold.ttf']) {
+    roboto.addFont(font(f));
+  }
+  await roboto.load();
+  await (FontLoader('MaterialIcons')..addFont(font('materialicons-regular.otf'))).load();
+}

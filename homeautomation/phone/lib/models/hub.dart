@@ -284,6 +284,8 @@ class Automation {
     this.mode = 'single',
     this.updatedAt,
     this.owner,
+    this.extra = const {},
+    this.omitted = const {},
   });
 
   final String id;
@@ -304,7 +306,15 @@ class Automation {
   /// Urządzenie, z którego ekranu automatykę utworzono (np. „Przyciski zdalne” zegara, ARCHITEKTURA 4.5).
   final String? owner;
 
+  /// Pola najwyższego poziomu, których ta wersja nie zna (np. z nowszej aplikacji) - zapisują się bez zmian.
+  /// Jawne `"mode":"single"` też tu zostaje, żeby zapis bez zmian dał ten sam dokument.
+  final Json extra;
+
+  /// Pola (`enabled`, `if`), których w dokumencie nie było - z domyślną wartością dalej się ich nie dopisuje.
+  final Set<String> omitted;
+
   Automation copyWith({
+    String? id,
     String? name,
     bool? enabled,
     List<Json>? when,
@@ -312,7 +322,7 @@ class Automation {
     List<Json>? then,
     String? mode,
   }) => Automation(
-    id: id,
+    id: id ?? this.id,
     name: name ?? this.name,
     enabled: enabled ?? this.enabled,
     when: when ?? this.when,
@@ -321,7 +331,11 @@ class Automation {
     mode: mode ?? this.mode,
     updatedAt: updatedAt,
     owner: owner,
+    extra: extra,
+    omitted: omitted,
   );
+
+  static const _known = {'name', 'enabled', 'when', 'if', 'then', 'updatedAt', 'owner'};
 
   static List<Json> _list(Object? v) => [
     for (final x in (v is List ? v : const []))
@@ -338,13 +352,22 @@ class Automation {
     mode: asString(j['mode'], 'mode', 'single'),
     updatedAt: j['updatedAt'] is num ? (j['updatedAt'] as num).toInt() : null,
     owner: j['owner'] is String ? j['owner'] as String : null,
+    extra: {
+      for (final e in j.entries)
+        if (!_known.contains(e.key)) e.key: e.value,
+    }..removeWhere((k, v) => k == 'mode' && v != 'single'),
+    omitted: {
+      for (final k in const ['enabled', 'if'])
+        if (!j.containsKey(k)) k,
+    },
   );
 
   Json toJson({int? updatedAt}) => {
+    ...extra,
     'name': name,
-    'enabled': enabled,
+    if (!enabled || !omitted.contains('enabled')) 'enabled': enabled,
     'when': when,
-    'if': conditions,
+    if (conditions.isNotEmpty || !omitted.contains('if')) 'if': conditions,
     'then': then,
     if (mode != 'single') 'mode': mode,
     'updatedAt': ?(updatedAt ?? this.updatedAt),
@@ -352,9 +375,16 @@ class Automation {
   };
 }
 
+/// Lista `blocks` z `GET /api/automations` albo ze State huba (poza domem).
+Set<String> hubBlocks(Json? j) => {
+  for (final b in (j?['blocks'] is List ? j!['blocks'] as List : const []))
+    if (b is String) b,
+};
+
 /// `GET /api/automations` - wpisy i diagnostyka huba.
 class AutomationsInfo {
   const AutomationsInfo({
+    this.blocks = const {},
     this.items = const [],
     this.problems = const [],
     this.sunrise,
@@ -362,6 +392,9 @@ class AutomationsInfo {
     this.timeKnown = true,
     this.pendingSync = 0,
   });
+
+  /// Bloki spoza podstawowego zestawu, które ten hub wykonuje (`any`, `not`, `wait`…); starszy hub ich nie podaje.
+  final Set<String> blocks;
 
   final List<Automation> items;
 
@@ -375,6 +408,7 @@ class AutomationsInfo {
   factory AutomationsInfo.fromJson(Json j) {
     final items = asObjectOrNull(j['items'], 'items') ?? const {};
     return AutomationsInfo(
+      blocks: hubBlocks(j),
       items: [
         for (final e in items.entries)
           if (e.value is Map) Automation.fromJson(e.key, (e.value as Map).cast<String, dynamic>()),

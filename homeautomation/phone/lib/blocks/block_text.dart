@@ -1,0 +1,329 @@
+// Treść bloków: z czego składa się zdanie na klocku (słowa, pola do dotknięcia, gniazda). Bez rysowania.
+
+import '../models/clock.dart';
+import '../models/describe.dart';
+import '../models/json_utils.dart';
+import 'block_catalog.dart';
+import 'block_model.dart';
+
+/// Pole na bloku; mówi edytorowi, co zmienić po dotknięciu.
+enum FieldKind {
+  /// Urządzenie i punkt (wejście, stan, pomiar, wyjście).
+  place,
+  press,
+  value,
+  op,
+  number,
+  time,
+  timeFrom,
+  timeTo,
+  days,
+  sun,
+  offset,
+  held,
+  scene,
+  verb,
+  delay,
+  level,
+  text,
+  bubble,
+  mode,
+  join,
+}
+
+typedef FieldRef = ({int block, FieldKind kind});
+
+/// Kawałek treści bloku.
+sealed class Token {
+  const Token();
+}
+
+/// Zwykłe słowa.
+class WordToken extends Token {
+  const WordToken(this.text);
+
+  final String text;
+}
+
+/// Białe pole z wartością; [flat] - pole operatora „i” bez strzałki; [round] - liczba w owalu.
+class FieldToken extends Token {
+  const FieldToken(this.text, this.ref, {this.flat = false, this.round = false, this.unset = false});
+
+  final String text;
+  final FieldRef ref;
+  final bool flat;
+  final bool round;
+
+  /// Jeszcze nie wybrano.
+  final bool unset;
+}
+
+/// Gniazdo na warunek albo pomiar.
+class SlotToken extends Token {
+  const SlotToken(this.ref);
+
+  final SlotRef ref;
+}
+
+/// Przerywany kafel z podpowiedzią (pusty „Kiedy”).
+class HintToken extends Token {
+  const HintToken(this.text);
+
+  final String text;
+}
+
+/// Szary kafel z nieznaną treścią.
+class UnknownToken extends Token {
+  const UnknownToken(this.text);
+
+  final String text;
+}
+
+/// Nowy wiersz.
+class BreakToken extends Token {
+  const BreakToken();
+}
+
+const restartText = 'zacznij od nowa';
+const singleText = 'nie przeszkadzaj';
+
+const levelNames = {'info': 'informację', 'warning': 'ostrzeżenie', 'alarm': 'alarm'};
+
+String _sunOffset(int o) {
+  if (o == 0) return 'dokładnie z';
+  final a = o.abs();
+  final t = a == 60 ? 'godzinę' : (a % 60 == 0 ? '${a ~/ 60} godz.' : '$a min');
+  return '$t ${o < 0 ? 'przed' : 'po'}';
+}
+
+class BlockText {
+  const BlockText(this.catalog);
+
+  final BlockCatalog catalog;
+
+  FieldToken _place(int id, Object? device, Object? point) {
+    final unset = device == '' || point == '';
+    return FieldToken(unset ? 'wybierz…' : catalog.placeName(device, '$point'), (
+      block: id,
+      kind: FieldKind.place,
+    ), unset: unset);
+  }
+
+  List<Token> _state(int id, Json j, {bool event = false}) {
+    final op = opOf(j)!, v = j[op];
+    final point = '${j['point']}';
+    final held = j['for'] is num && (j['for'] as num) > 0;
+    final choice = v is String;
+    return [
+      _place(id, j['device'], point),
+      if (choice || op == 'ne') FieldToken(op == 'ne' ? 'nie jest' : 'jest', (block: id, kind: FieldKind.op)),
+      FieldToken(
+        op == 'ne' && v is bool
+            ? '„${catalog.stateValue(j['device'], point, v)}”'
+            : catalog.stateValue(j['device'], point, v, event: event && !held),
+        (block: id, kind: FieldKind.value),
+      ),
+      ..._held(id, j['for']),
+    ];
+  }
+
+  List<Token> _held(int id, Object? v) => [
+    if (v is num && v > 0) ...[
+      const WordToken('przez'),
+      FieldToken(durationText(v), (block: id, kind: FieldKind.held)),
+    ],
+  ];
+
+  List<Token> _days(int id, Json j) => [
+    if (j['days'] != null) FieldToken(daysText(j['days']), (block: id, kind: FieldKind.days)),
+  ];
+
+  FieldToken _scene(int id, Object? scene) => FieldToken(scene == '' ? 'wybierz…' : catalog.sceneName(scene), (
+    block: id,
+    kind: FieldKind.scene,
+  ), unset: scene == '');
+
+  /// Jedno zdarzenie „Kiedy”.
+  List<Token> event(EventBlock w) {
+    final j = w.json, id = w.id;
+    switch (w.kind) {
+      case EventKind.input:
+        final input = '${j[w.inputKey]}';
+        return [
+          _place(id, j['device'], input),
+          FieldToken(catalog.pressName(j['device'], input, j['press']), (block: id, kind: FieldKind.press)),
+        ];
+      case EventKind.time:
+        return [
+          const WordToken('jest godzina'),
+          FieldToken('${j['time']}', (block: id, kind: FieldKind.time)),
+          FieldToken(daysText(j['days']), (block: id, kind: FieldKind.days)),
+        ];
+      case EventKind.sun:
+        final o = j['offset'] as int? ?? 0, set = j['sun'] == 'sunset';
+        return [
+          FieldToken(_sunOffset(o), (block: id, kind: FieldKind.offset)),
+          FieldToken('${set ? 'zach' : 'wsch'}${o > 0 ? 'odzie' : 'odem'} słońca', (block: id, kind: FieldKind.sun)),
+          ..._days(id, j),
+        ];
+      case EventKind.state:
+        return _state(id, j, event: true);
+      case EventKind.number:
+        final op = opOf(j)!;
+        return [
+          _place(id, j['device'], j['point']),
+          FieldToken(opSigns[op]!, (block: id, kind: FieldKind.op)),
+          FieldToken(catalog.number(j['device'], '${j['point']}', j[op] as num), (block: id, kind: FieldKind.number)),
+          ..._held(id, j['for']),
+        ];
+      case EventKind.scene:
+        return [const WordToken('ruszy scena'), _scene(id, j['scene'])];
+      case EventKind.unknown:
+        return const [UnknownToken('nieznane zdarzenie')];
+    }
+  }
+
+  /// „Kiedy” ze wszystkimi zdarzeniami.
+  List<Token> hat(RuleDoc doc) => [
+    const WordToken('kiedy'),
+    if (doc.when.isEmpty) const HintToken('wybierz blok „Kiedy”'),
+    for (final (i, w) in doc.when.indexed) ...[
+      if (i > 0) ...[const BreakToken(), const WordToken('albo')],
+      ...event(w),
+    ],
+    if (doc.restart) ...[
+      const BreakToken(),
+      const WordToken('gdy już trwa:'),
+      const FieldToken(restartText, (block: hatId, kind: FieldKind.mode)),
+    ],
+  ];
+
+  List<Token> cond(CondBlock c) {
+    final id = c.id;
+    switch (c) {
+      case AndCond():
+        return [
+          SlotToken((owner: id, key: 'a')),
+          FieldToken('i', (block: id, kind: FieldKind.join), flat: true),
+          SlotToken((owner: id, key: 'b')),
+        ];
+      case CmpCond():
+        return [
+          SlotToken((owner: id, key: 'left')),
+          FieldToken(opSigns[c.op]!, (block: id, kind: FieldKind.op)),
+          FieldToken(c.left == null ? numberText(c.right) : catalog.number(c.left!.device, c.left!.point, c.right), (
+            block: id,
+            kind: FieldKind.number,
+          ), round: true),
+          ..._held(id, c.rest['for']),
+        ];
+      case LeafCond():
+        final j = c.json;
+        switch (c.kind) {
+          case LeafKind.sun:
+            return [
+              const WordToken('jest'),
+              FieldToken(j['sun'] == 'night' ? 'po zmroku' : 'dzień', (block: id, kind: FieldKind.sun)),
+            ];
+          case LeafKind.window:
+            final t = '${j['time']}'.split('-');
+            return [
+              const WordToken('jest między'),
+              FieldToken(t.first, (block: id, kind: FieldKind.timeFrom)),
+              const WordToken('a'),
+              FieldToken(t.last, (block: id, kind: FieldKind.timeTo)),
+              ..._days(id, j),
+            ];
+          case LeafKind.days:
+            return [const WordToken('dzień to'), ..._days(id, j)];
+          case LeafKind.state:
+            return _state(id, j);
+          case LeafKind.unknown:
+            return const [WordToken('nieznany warunek')];
+        }
+    }
+  }
+
+  List<Token> value(ValueBlock v) => [_place(v.id, v.device, v.point)];
+
+  /// Wartość do ustawienia słowami: „21,5 °C”, „AUTO”.
+  String setValue(Object? device, SetTarget t) => switch (t.value) {
+    final num v => catalog.number(device, t.key, v),
+    final v => catalog.stateValue(device, t.key, v),
+  };
+
+  static String verb(SetTarget t) => t.toggle ? 'przełącz' : (t.value == true ? 'włącz' : 'wyłącz');
+
+  List<Token> step(StepBlock s) {
+    final id = s.id;
+    if (s is IfStep) return [const WordToken('jeżeli'), SlotToken((owner: id, key: 'if')), const WordToken('to')];
+    final j = (s as LeafStep).json;
+    FieldToken field(String text, FieldKind kind) =>
+        FieldToken(text.isEmpty ? 'wpisz…' : text, (block: id, kind: kind), unset: text.isEmpty);
+    switch (s.kind) {
+      case StepKind.set:
+        final device = j['device'], t = setTarget(j['set']);
+        if (device == '') {
+          return [
+            if (t != null) field(verb(t), FieldKind.verb),
+            FieldToken('wybierz…', (block: id, kind: FieldKind.place), unset: true),
+          ];
+        }
+        if (t == null) {
+          final keys = (j['set'] as Map).keys.join(', ');
+          return [const WordToken('ustaw'), field(catalog.deviceName(device), FieldKind.place), UnknownToken(keys)];
+        }
+        final p = catalog.point(device, t.key), place = field(catalog.placeName(device, t.key), FieldKind.place);
+        if (p.kind == PointKind.action) return [const WordToken('uruchom'), place];
+        if (isSwitchTarget(p, t)) return [field(verb(t), FieldKind.verb), place];
+        return [const WordToken('ustaw'), place, const WordToken('na'), field(setValue(device, t), FieldKind.value)];
+      case StepKind.bubble:
+        final b = (j['set'] as Map)['bubble'] as Map;
+        return [
+          const WordToken('dymek na'),
+          field(catalog.deviceName(j['device']), FieldKind.place),
+          field(clockBubbleText(b), FieldKind.bubble),
+        ];
+      case StepKind.delay:
+        return [const WordToken('czekaj'), field(durationText(j['delay'] as num), FieldKind.delay)];
+      case StepKind.scene:
+        return [const WordToken('uruchom scenę'), _scene(id, j['scene'])];
+      case StepKind.notify:
+        return [
+          const WordToken('wyślij'),
+          field(levelNames[j['level']] ?? levelNames['info']!, FieldKind.level),
+          field('${j['notify']}', FieldKind.text),
+        ];
+      case StepKind.log:
+        return [const WordToken('zapisz w dzienniku'), field('${j['log']}', FieldKind.text)];
+      case StepKind.unknown:
+        return const [WordToken('nieznany blok')];
+    }
+  }
+
+  /// Zdanie jednym ciągiem (czytnik ekranu, dziennik próby).
+  String sentence(RuleDoc doc, Block b) {
+    String join(List<Token> t) => t
+        .map(
+          (x) => switch (x) {
+            WordToken(:final text) ||
+            FieldToken(:final text) ||
+            HintToken(:final text) ||
+            UnknownToken(:final text) => text,
+            SlotToken(:final ref) => switch (doc.slotValue(ref)) {
+              null => 'puste miejsce',
+              final v => sentence(doc, v),
+            },
+            BreakToken() => '',
+          },
+        )
+        .where((s) => s.isNotEmpty)
+        .join(' ');
+    return join(switch (b) {
+      EventBlock() => event(b),
+      CondBlock() => cond(b),
+      ValueBlock() => value(b),
+      StepBlock() => step(b),
+    });
+  }
+}

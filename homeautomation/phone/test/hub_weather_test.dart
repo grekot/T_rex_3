@@ -29,6 +29,8 @@ import 'package:homeautomation/provisioning/ble_transport.dart';
 import 'package:homeautomation/provisioning/provisioner.dart';
 import 'package:homeautomation/services.dart';
 import 'package:homeautomation/ui/automations_screen.dart';
+
+import 'support/rule_form.dart';
 import 'package:homeautomation/ui/dashboard_tiles.dart';
 import 'package:homeautomation/ui/hub_screen.dart';
 import 'package:homeautomation/ui/hub_warnings_screen.dart';
@@ -365,8 +367,7 @@ void main() {
       _app(store, hub, AutomationsScreen(hub: hub, controller: hub.controller('hub1')!, service: service)),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('newAutomation')));
-    await tester.pumpAndSettle();
+    await openRuleForm(tester, 'newAutomation');
     await tester.enterText(find.byKey(const Key('automationName')), 'Mróz');
     await tester.tap(find.byKey(const Key('addTrigger')));
     await tester.pumpAndSettle();
@@ -470,8 +471,7 @@ void main() {
       _app(store, hub, AutomationsScreen(hub: hub, controller: hub.controller('hub1')!, service: service)),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('newAutomation')));
-    await tester.pumpAndSettle();
+    await openRuleForm(tester, 'newAutomation');
     await tester.tap(find.byKey(const Key('addTrigger')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Stan urządzenia').last);
@@ -618,14 +618,17 @@ void main() {
     expect((d.frost, d.frostBelow, d.rain, d.rainMm, d.rainDryH), (true, 0.0, true, 0.1, 2));
     expect([validTeryt(''), validTeryt('1261'), validTeryt('126'), validTeryt('12a1')], [true, true, false, false]);
     expect(hubHasWarnings({'name': 'Hub'}), isFalse);
-    expect(hubHasWarnings({'today': {'enabled': true}}), isTrue);
+    expect(
+      hubHasWarnings({
+        'today': {'enabled': true},
+      }),
+      isTrue,
+    );
   });
 
   final warningsList = find.descendant(of: find.byType(HubWarningsScreen), matching: find.byType(Scrollable)).first;
 
-  testWidgets('ekran huba: ostrzeżenia, alert i dzień liturgiczny; ustawienia - alerty, TERYT, dzień', (
-    tester,
-  ) async {
+  testWidgets('ekran huba: ostrzeżenia, alert i dzień liturgiczny; ustawienia - alerty, TERYT, dzień', (tester) async {
     final now = DateTime.now();
     int unix(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
     final (hub, conn, store) = await _hub(

@@ -1,0 +1,412 @@
+{
+  "about": "Wspólne przykłady automatyzacji i scen dla testów huba i aplikacji (docs/API.md pkt 11 „Bloki automatyzacji”). Dane umowne. stage: 1 = hub 0.3.60 i starsze, 2 = nowe bloki; blocks = nazwy, które hub musi podać w swojej liście „blocks”.",
+  "valid": [
+    {
+      "name": "światło w holu po zmroku, gaśnie po ruchu",
+      "stage": 1,
+      "blocks": [],
+      "rule": {
+        "name": "Światło w holu po zmroku",
+        "enabled": true,
+        "mode": "restart",
+        "when": [{"device": "switch4-hol", "point": "in3", "eq": true}],
+        "if": [{"sun": "night"}],
+        "then": [
+          {"device": "switch4-hol", "set": {"on1": true}},
+          {"delay": 120},
+          {"device": "switch4-hol", "set": {"on1": false}}
+        ]
+      }
+    },
+    {
+      "name": "przycisk przy łóżku, jeżeli i w przeciwnym razie",
+      "stage": 1,
+      "blocks": [],
+      "rule": {
+        "name": "Przycisk przy łóżku",
+        "enabled": true,
+        "when": [{"device": "ble-przycisk", "button": "btn1", "press": "short"}],
+        "if": [],
+        "then": [
+          {
+            "if": [{"sun": "night"}],
+            "then": [{"scene": "wieczor"}],
+            "else": [{"device": "sonoff-salon", "set": {"toggle": true}}]
+          }
+        ]
+      }
+    },
+    {
+      "name": "wszystkie wyzwalacze, warunki i kroki z etapu 1",
+      "stage": 1,
+      "blocks": [],
+      "rule": {
+        "name": "Przegląd bloków",
+        "enabled": false,
+        "mode": "single",
+        "when": [
+          {"time": "06:30", "days": [1, 2, 3, 4, 5]},
+          {"sun": "sunset", "offset": -15},
+          {"device": "czujnik-taras", "point": "outdoor.temp", "lt": 0, "for": 600},
+          {"device": "switch4-hol", "input": "in1", "press": "double"},
+          {"scene": "wieczor"}
+        ],
+        "if": [
+          {"time": "22:00-06:00", "days": [5, 6]},
+          {"days": [1, 2, 3, 4, 5, 6, 7]},
+          {"sun": "day"},
+          {"device": "czujnik-salon", "point": "temp", "gte": 19.5, "for": 300}
+        ],
+        "then": [
+          {"device": "termostat-dom", "set": {"target": 21.5}},
+          {"delay": 0.5},
+          {"scene": "wieczor"},
+          {"notify": "Dobranoc", "level": "warning"},
+          {"log": "wykonane"},
+          {"device": "zegar-salon", "set": {"bubble": {"id": "noc", "text": "Dobranoc", "ttl": 60}}}
+        ]
+      }
+    },
+    {
+      "name": "jeżeli w jeżeli (największe dozwolone zagnieżdżenie)",
+      "stage": 1,
+      "blocks": [],
+      "rule": {
+        "name": "Dwa poziomy",
+        "when": [{"device": "switch4-hol", "input": "in1"}],
+        "then": [
+          {
+            "if": [{"device": "switch4-hol", "point": "on1", "eq": false}],
+            "then": [{"device": "switch4-hol", "set": {"on1": true}}],
+            "else": [
+              {"if": [{"sun": "night"}], "then": [{"device": "switch4-hol", "set": {"on1": false}}]}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lub, czekaj aż",
+      "stage": 2,
+      "blocks": ["any", "wait"],
+      "rule": {
+        "name": "Światło w holu, dokładniej",
+        "enabled": true,
+        "when": [{"device": "switch4-hol", "point": "in3", "eq": true}],
+        "if": [{"any": [{"sun": "night"}, {"device": "hub-dom", "point": "weather.rain3h", "gt": 0}]}],
+        "then": [
+          {"device": "switch4-hol", "set": {"on1": true}},
+          {"wait": [{"device": "switch4-hol", "point": "in3", "eq": false}], "for": 120, "timeout": 1800},
+          {"device": "switch4-hol", "set": {"on1": false}}
+        ]
+      }
+    },
+    {
+      "name": "porównanie dwóch pomiarów i nie",
+      "stage": 2,
+      "blocks": ["cmpPoint", "not"],
+      "rule": {
+        "name": "Otwórz okno",
+        "enabled": true,
+        "when": [{"time": "20:00"}],
+        "if": [
+          {"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-salon", "point": "temp"}},
+          {"not": {"device": "czujnik-okno", "point": "window", "eq": true}}
+        ],
+        "then": [{"notify": "Na dworze jest chłodniej, otwórz okno", "level": "info"}]
+      }
+    },
+    {
+      "name": "zagnieżdżone operatory: i w lub, nie z lub",
+      "stage": 2,
+      "blocks": ["any", "all", "not"],
+      "rule": {
+        "name": "Rolety",
+        "enabled": true,
+        "when": [{"sun": "sunset"}],
+        "if": [
+          {
+            "any": [
+              {"all": [{"days": [6, 7]}, {"time": "18:00-23:00"}]},
+              {"not": {"any": [
+                {"device": "czujnik-salon", "point": "motion", "eq": true},
+                {"device": "czujnik-taras", "point": "temp", "gt": 25}
+              ]}}
+            ]
+          }
+        ],
+        "then": [{"device": "rolety-salon", "set": {"on": false}}]
+      }
+    },
+    {
+      "name": "przez N minut w kroku jeżeli",
+      "stage": 2,
+      "blocks": ["condFor"],
+      "rule": {
+        "name": "Pusty salon",
+        "enabled": true,
+        "when": [{"time": "23:00"}],
+        "then": [
+          {
+            "if": [{"device": "czujnik-salon", "point": "motion", "eq": false, "for": 900}],
+            "then": [{"device": "sonoff-salon", "set": {"on": false}}],
+            "else": [{"log": "ktoś jest w salonie"}]
+          }
+        ]
+      }
+    },
+    {
+      "name": "powtórz, zakończ, pomiń",
+      "stage": 2,
+      "blocks": ["repeat", "stop", "skip"],
+      "rule": {
+        "name": "Mrugnij trzy razy",
+        "enabled": true,
+        "when": [{"device": "ble-przycisk", "input": "btn1", "press": "long"}],
+        "then": [
+          {
+            "repeat": 3,
+            "do": [
+              {"device": "sonoff-salon", "set": {"toggle": true}},
+              {"delay": 1},
+              {"if": [{"sun": "day"}], "then": [{"stop": true}]}
+            ]
+          },
+          {"skip": {"notify": "Mrugnięte", "level": "info"}},
+          {"skip": {"if": [{"sun": "night"}], "then": [{"skip": {"scene": "wieczor"}}]}}
+        ]
+      }
+    },
+    {
+      "name": "najgłębsza dozwolona reguła: dwa bloki, czekaj aż i pięć operatorów",
+      "stage": 2,
+      "blocks": ["any", "all", "wait", "repeat", "skip", "cmpPoint"],
+      "rule": {
+        "name": "Najgłębsza",
+        "enabled": true,
+        "when": [{"time": "12:00"}],
+        "then": [
+          {"skip": {"repeat": 2, "do": [
+            {"skip": {"if": [{"sun": "day"}], "then": [
+              {"skip": {
+                "wait": [{"any": [{"all": [{"any": [{"all": [{"any": [
+                  {"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-salon", "point": "temp"}},
+                  {"sun": "day"}
+                ]}]}]}]}]}],
+                "timeout": 60
+              }}
+            ]}}
+          ]}}
+        ]
+      }
+    },
+    {
+      "name": "scena: czekaj aż i zakończ (kończy tylko tę scenę)",
+      "stage": 2,
+      "blocks": ["wait", "stop"],
+      "scene": {
+        "name": "Wychodzę",
+        "actions": [
+          {"device": "sonoff-salon", "set": {"on": false}},
+          {"wait": [{"device": "czujnik-drzwi", "point": "door", "eq": false}], "timeout": 300},
+          {"if": [{"device": "czujnik-salon", "point": "motion", "eq": true}], "then": [{"stop": true}]},
+          {"device": "termostat-dom", "set": {"target": 18}}
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "nieznany krok",
+      "problems": ["then[1] unknown"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [{"log": "a"}, {"teleport": 5}, {"log": "b"}]
+      }
+    },
+    {
+      "name": "nieznany krok głębiej i w scenie",
+      "problems": ["actions[0].then[0].do[1] unknown"],
+      "scene": {
+        "actions": [{"if": [{"sun": "day"}], "then": [{"repeat": 2, "do": [{"log": "a"}, {"teleport": 5}]}]}]
+      }
+    },
+    {
+      "name": "nieznany warunek w operatorze",
+      "problems": ["if[0].any[1] unknown"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "if": [{"any": [{"sun": "day"}, {"moon": "full"}]}],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "puste operatory",
+      "problems": ["if[0] any: brak warunkow", "if[1] all: brak warunkow", "if[2] not: brak warunku"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "if": [{"any": []}, {"all": []}, {"not": {}}],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "szósty poziom operatorów",
+      "problems": ["if[0].not.not.not.not.not not: za gleboko (max 5)"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "if": [{"not": {"not": {"not": {"not": {"not": {"not": {"sun": "day"}}}}}}}],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "porównanie z pomiarem bez punktu",
+      "problems": ["if[0] op"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "if": [{"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-salon"}}],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "porównanie dwóch pomiarów w wyzwalaczu (tylko w warunkach)",
+      "problems": ["when[0] op", "brak wyzwalaczy"],
+      "rule": {
+        "when": [{"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-salon", "point": "temp"}}],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "czekaj aż: bez warunków, bez limitu czasu, za długo, for dłuższe niż timeout",
+      "problems": [
+        "then[0] wait: brak warunkow",
+        "then[1] wait: timeout",
+        "then[2] wait: timeout",
+        "then[3] wait: for",
+        "then[4].wait[0] point"
+      ],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"wait": [], "timeout": 60},
+          {"wait": [{"sun": "day"}]},
+          {"wait": [{"sun": "day"}], "timeout": 86401},
+          {"wait": [{"sun": "day"}], "for": 61, "timeout": 60},
+          {"wait": [{"device": "czujnik-salon", "eq": 1}], "timeout": 60}
+        ]
+      }
+    },
+    {
+      "name": "powtórz: zła liczba, brak kroków",
+      "problems": ["then[0] repeat: liczba 2-100", "then[1] repeat: liczba 2-100", "then[2] repeat: brak akcji"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"repeat": 1, "do": [{"log": "a"}]},
+          {"repeat": 101, "do": [{"log": "a"}]},
+          {"repeat": 5, "do": []}
+        ]
+      }
+    },
+    {
+      "name": "trzeci poziom bloków jeżeli i powtórz",
+      "problems": ["then[0].then[0].do[0] if: za gleboko (max 2)"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"if": [{"sun": "day"}], "then": [
+            {"repeat": 2, "do": [
+              {"if": [{"sun": "day"}], "then": [{"log": "a"}]}
+            ]}
+          ]}
+        ]
+      }
+    },
+    {
+      "name": "zakończ i pomiń: zła treść",
+      "problems": ["then[0] stop", "then[1] skip", "then[2] skip", "then[3].skip unknown"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"stop": false},
+          {"skip": true},
+          {"skip": {"skip": {"log": "a"}}},
+          {"skip": {"teleport": 5}}
+        ]
+      }
+    },
+    {
+      "name": "znane kroki ze złą treścią",
+      "problems": ["then[0] set", "then[1] delay", "then[2] delay", "then[3] scene", "then[4] notify", "then[5] log"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"device": "sonoff-salon"},
+          {"delay": 86401},
+          {"delay": "5"},
+          {"scene": 1},
+          {"notify": 1},
+          {"log": 1}
+        ]
+      }
+    },
+    {
+      "name": "jeżeli: bez warunków i bez kroków",
+      "problems": ["then[0] if: brak warunkow", "then[1] if: brak akcji"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"if": [], "then": [{"log": "a"}]},
+          {"if": [{"sun": "day"}], "then": []}
+        ]
+      }
+    },
+    {
+      "name": "bez wyzwalaczy",
+      "problems": ["brak wyzwalaczy"],
+      "rule": {"when": [], "then": [{"log": "a"}]}
+    },
+    {
+      "name": "bez akcji",
+      "problems": ["brak akcji"],
+      "rule": {"when": [{"time": "07:00"}], "then": []}
+    }
+  ],
+  "eval": {
+    "about": "Wynik warunku w podanej chwili: true, false albo null (brak danych). Warunek spełnia tylko true. Stan null = urządzenie bez łączności.",
+    "now": {"date": "2026-12-23", "wday": 3, "time": "18:30", "night": true},
+    "location": {"lat": 52.0, "lon": 19.0},
+    "states": {
+      "czujnik-taras": {"temp": 3.5, "door": false},
+      "czujnik-salon": {"temp": 21.0, "motion": false, "mode": "auto"},
+      "czujnik-okno": null
+    },
+    "cases": [
+      {"cond": {"device": "czujnik-salon", "point": "temp", "gt": 20}, "result": true},
+      {"cond": {"device": "czujnik-salon", "point": "temp", "lt": 20}, "result": false},
+      {"cond": {"device": "czujnik-okno", "point": "window", "eq": true}, "result": null},
+      {"cond": {"device": "czujnik-okno", "point": "window", "ne": true}, "result": null},
+      {"cond": {"device": "czujnik-salon", "point": "brak", "eq": 1}, "result": null},
+      {"cond": {"sun": "night"}, "result": true},
+      {"cond": {"time": "18:00-19:00"}, "result": true},
+      {"cond": {"time": "22:00-06:00"}, "result": false},
+      {"cond": {"days": [6, 7]}, "result": false},
+      {"cond": {"not": {"days": [6, 7]}}, "result": true},
+      {"cond": {"not": {"device": "czujnik-salon", "point": "temp", "gt": 20}}, "result": false},
+      {"cond": {"not": {"device": "czujnik-okno", "point": "window", "eq": true}}, "result": null},
+      {"cond": {"not": {"not": {"device": "czujnik-okno", "point": "window", "eq": true}}}, "result": null},
+      {"cond": {"any": [{"device": "czujnik-okno", "point": "window", "eq": true}, {"sun": "night"}]}, "result": true},
+      {"cond": {"any": [{"device": "czujnik-okno", "point": "window", "eq": true}, {"sun": "day"}]}, "result": null},
+      {"cond": {"any": [{"days": [1]}, {"sun": "day"}]}, "result": false},
+      {"cond": {"all": [{"device": "czujnik-okno", "point": "window", "eq": true}, {"sun": "night"}]}, "result": null},
+      {"cond": {"all": [{"device": "czujnik-okno", "point": "window", "eq": true}, {"sun": "day"}]}, "result": false},
+      {"cond": {"not": {"all": [{"device": "czujnik-okno", "point": "window", "eq": true}, {"sun": "day"}]}}, "result": true},
+      {"cond": {"not": {"any": [{"device": "czujnik-okno", "point": "window", "eq": true}, {"sun": "day"}]}}, "result": null},
+      {"cond": {"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-salon", "point": "temp"}}, "result": true},
+      {"cond": {"device": "czujnik-taras", "point": "temp", "gte": {"device": "czujnik-salon", "point": "temp"}}, "result": false},
+      {"cond": {"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-okno", "point": "temp"}}, "result": null},
+      {"cond": {"device": "czujnik-taras", "point": "door", "eq": {"device": "czujnik-salon", "point": "motion"}}, "result": null},
+      {"cond": {"not": {"device": "czujnik-salon", "point": "mode", "gt": 5}}, "result": null},
+      {"cond": {"not": {"device": "czujnik-salon", "point": "mode", "eq": "off"}}, "result": true}
+    ]
+  }
+}

@@ -1,0 +1,142 @@
+// Zrzuty edytora puzli do obejrzenia: flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>
+// Bez SHOTS tylko sprawdza, że widoki rysują się bez błędów i nie wychodzą poza ekran.
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:homeautomation/blocks/block_editor_screen.dart';
+import 'package:homeautomation/blocks/block_text.dart';
+import 'package:homeautomation/models/json_utils.dart';
+
+import '../support/block_catalog.dart';
+import '../support/block_rules.dart';
+
+const _dir = String.fromEnvironment('SHOTS');
+const _shot = Key('zrzut');
+
+void main() {
+  setUpAll(loadShotFonts);
+
+  Future<BlockEditorScreenState> open(
+    WidgetTester tester,
+    Json? rule, {
+    Size size = const Size(390, 844),
+    bool dark = false,
+    double text = 1,
+    Set<String> blocks = const {},
+  }) async {
+    tester.view.physicalSize = size * 2;
+    tester.view.devicePixelRatio = 2;
+    tester.platformDispatcher.platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light;
+    tester.platformDispatcher.textScaleFactorTestValue = text;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearAllTestValues();
+    });
+    final bench = EditorBench(initial: rule, blocks: blocks);
+    addTearDown(bench.hub.dispose);
+    await tester.pumpWidget(bench.app(shot: _shot));
+    await tester.tap(find.text('otwórz'));
+    await tester.pumpAndSettle();
+    return tester.state(find.byType(BlockEditorScreen));
+  }
+
+  Future<void> save(WidgetTester tester, String name) async {
+    if (_dir.isEmpty) return;
+    // Cienie jak w aplikacji (testy rysują je domyślnie jako czarne ramki).
+    debugDisableShadows = false;
+    for (final e in find.byWidgetPredicate((w) => w is RenderObjectWidget).evaluate()) {
+      e.renderObject?.markNeedsPaint();
+    }
+    await tester.pump();
+    final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(_shot));
+    await tester.runAsync(() async {
+      final image = await box.toImage(pixelRatio: 2);
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      await File('$_dir/$name.png').writeAsBytes(png!.buffer.asUint8List());
+    });
+    debugDisableShadows = true;
+  }
+
+  testWidgets('telefon', (tester) async {
+    final s = await open(tester, ruleExamples['hol']);
+    await save(tester, 'telefon-regula');
+    s.selectForTest(s.scene.bodies[2].id);
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-zaznaczony');
+    final place = s.scene.fields.lastWhere((f) => f.ref.kind == FieldKind.place).ref;
+    unawaited(s.editField(place));
+    await tester.pumpAndSettle();
+    await save(tester, 'telefon-wybor');
+  });
+
+  testWidgets('telefon, ciemny, przycisk przy łóżku', (tester) async {
+    await open(tester, ruleExamples['przycisk'], dark: true);
+    await save(tester, 'telefon-ciemny');
+  });
+
+  testWidgets('telefon, wszystkie bloki', (tester) async {
+    await open(tester, ruleExamples['wszystko'], size: const Size(390, 1800));
+    await save(tester, 'telefon-wszystko');
+  });
+
+  testWidgets('telefon, duże litery', (tester) async {
+    await open(tester, ruleExamples['hol'], text: 1.4);
+    await save(tester, 'telefon-duze-litery');
+  });
+
+  testWidgets('nowa reguła', (tester) async {
+    await open(tester, null);
+    await save(tester, 'telefon-nowa');
+  });
+
+  testWidgets('przeciąganie z półki i do kosza', (tester) async {
+    final s = await open(tester, ruleExamples['hol']);
+    final from = tester.getCenter(find.byKey(const Key('shelf-1')));
+    final g = await tester.startGesture(from);
+    await tester.pump(const Duration(milliseconds: 300));
+    await g.moveTo(const Offset(150, 260));
+    await tester.pump();
+    await tester.pump();
+    await save(tester, 'telefon-przeciaganie');
+    await g.up();
+    await tester.pumpAndSettle();
+    final step = s.scene.bodies.last.rect;
+    final canvas = tester.getTopLeft(find.byKey(const Key('blockCanvas')));
+    final h = await tester.startGesture(canvas + step.topLeft + const Offset(20, 14));
+    await tester.pump(const Duration(milliseconds: 300));
+    await h.moveTo(const Offset(180, 740));
+    await tester.pump();
+    await tester.pump();
+    await save(tester, 'telefon-kosz');
+    await h.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Windows', (tester) async {
+    await open(tester, ruleExamples['przycisk'], size: const Size(1360, 800));
+    await tester.tap(find.byKey(const Key('block-trial')));
+    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pump(const Duration(milliseconds: 100));
+    await save(tester, 'windows-proba');
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 4));
+    final g = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('shelf-1'))),
+      kind: PointerDeviceKind.mouse,
+    );
+    await g.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await g.moveTo(const Offset(560, 330));
+    await tester.pump();
+    await tester.pump();
+    await save(tester, 'windows-przeciaganie');
+    await g.up();
+    await tester.pumpAndSettle();
+  });
+}

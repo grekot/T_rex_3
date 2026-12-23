@@ -25,6 +25,8 @@ import 'package:homeautomation/provisioning/provisioner.dart';
 import 'package:homeautomation/services.dart';
 import 'package:homeautomation/ui/automations_screen.dart';
 
+import 'support/rule_form.dart';
+
 class _NoDiscovery extends ThermostatDiscovery {
   @override
   Stream<List<DiscoveredThermostat>> watch() => const Stream.empty();
@@ -104,8 +106,7 @@ void main() {
     expect(find.textContaining('wschód 06:41'), findsOneWidget);
 
     Future<void> build(String name) async {
-      await tester.tap(find.byKey(const Key('newAutomation')));
-      await tester.pumpAndSettle();
+      await openRuleForm(tester, 'newAutomation');
       await tester.enterText(find.byKey(const Key('automationName')), name);
       await tester.tap(find.byKey(const Key('addTrigger')));
       await tester.pumpAndSettle();
@@ -132,7 +133,10 @@ void main() {
     service.reject = 'Zła';
     await build('Zła');
     expect(find.byKey(const Key('automationProblem')), findsOneWidget, reason: 'zostaje w edytorze z problemem');
-    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    // Formularz, a pod nim puzle.
+    tester.state<NavigatorState>(find.byType(Navigator))
+      ..pop()
+      ..pop();
     await tester.pumpAndSettle();
 
     await build('Zmrok');
@@ -193,8 +197,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tester.tap(find.byKey(const Key('newAutomation')));
-    await tester.pumpAndSettle();
+    await openRuleForm(tester, 'newAutomation');
     await tester.enterText(find.byKey(const Key('automationName')), 'Światło');
     await menu(const Key('addTrigger'), 'Wschód / zachód słońca');
     await tester.tap(find.byKey(const Key('sunOk')));
@@ -303,8 +306,7 @@ void main() {
     await tester.pumpAndSettle();
     expect((service.items['ruch']!.enabled, service.items['ruch']!.mode), (false, 'restart'));
 
-    await tester.tap(find.byKey(const Key('automation-ruch')));
-    await tester.pumpAndSettle();
+    await openRuleForm(tester, 'automation-ruch');
     for (final press in ['wciśnięcie / zwarcie', 'puszczenie / rozwarcie', 'zmiana stanu']) {
       expect(find.textContaining('$press: wej-1'), findsOneWidget);
     }
@@ -324,8 +326,7 @@ void main() {
       {'delay': 0.5},
     ]);
 
-    await tester.tap(find.byKey(const Key('automation-ruch')));
-    await tester.pumpAndSettle();
+    await openRuleForm(tester, 'automation-ruch');
     await tester.scrollUntilVisible(
       find.byKey(const Key('automationRestart')),
       200,

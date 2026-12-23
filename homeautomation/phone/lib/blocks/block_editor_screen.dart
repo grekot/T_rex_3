@@ -1,0 +1,1825 @@
+// Edytor automatyki z puzli (plan AUTOMATYZACJE-PUZLE.md pkt 3): płótno z regułą, półka z klockami, próba, zapis.
+// Telefon: półka na dole, klocek podnosi się po przytrzymaniu. Szerokie okno: półka z lewej, mysz przeciąga od razu.
+
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
+
+import '../controllers/device_hub.dart';
+import '../data/automation_store.dart';
+import '../data/errors.dart';
+import '../data/hub_api.dart';
+import '../models/clock.dart';
+import '../models/describe.dart';
+import '../models/hub.dart';
+import '../models/json_utils.dart';
+import '../models/output_schedule.dart';
+import '../ui/clock_bubble.dart' show showBubbleDialog;
+import '../ui/widgets.dart' show showTextInputDialog;
+import 'block_catalog.dart';
+import 'block_drafts.dart';
+import 'block_layout.dart';
+import 'block_model.dart';
+import 'block_sheets.dart';
+import 'block_shelf.dart';
+import 'block_text.dart';
+import 'block_trial.dart';
+
+/// Tyle trzyma się klocek palcem, zanim się podniesie (krócej = przewijanie).
+const blockLiftDelay = Duration(milliseconds: 260);
+
+const _newRuleName = 'Nowa reguła';
+
+/// Margines reguły na płótnie i miejsce pod nią.
+const _padX = 12.0, _padTop = 14.0, _padBottom = 80.0;
+
+enum _DragKind { step, cond, value, event }
+
+class _DragState {
+  _DragState({required this.block, required this.kind, required this.grab, required this.at, this.before});
+
+  final Block block;
+  final _DragKind kind;
+
+  /// Punkt chwycenia względem rogu klocka (piksele ekranu).
+  final Offset grab;
+
+  /// Palec (współrzędne globalne).
+  Offset at;
+
+  /// Reguła sprzed podniesienia; null = klocek z półki.
+  final RuleDoc? before;
+
+  /// Miejsca liczone raz, na regule bez podniesionego klocka.
+  List<PlacedGap> gaps = const [];
+  List<PlacedSlot> slots = const [];
+  GapRef? gap;
+  SlotRef? slot;
+  bool overHat = false;
+  bool overBin = false;
+
+  bool get fresh => before == null;
+}
+
+class BlockEditorScreen extends StatefulWidget {
+  const BlockEditorScreen({
+    super.key,
+    required this.hub,
+    required this.service,
+    this.initial,
+    this.draftId,
+    this.info = const AutomationsInfo(),
+    this.catalog,
+    this.drafts,
+    this.openForm,
+    this.trialStep = const Duration(milliseconds: 1100),
+    this.now,
+  });
+
+  final DeviceHub hub;
+  final HubAutomations service;
+
+  /// Reguła z huba; null = nowa.
+  final Automation? initial;
+
+  /// Szkic nowej reguły do otwarcia.
+  final String? draftId;
+
+  /// Lista z huba: `blocks`, wschód i zachód, pozostałe reguły (podpowiedzi id dymków).
+  final AutomationsInfo info;
+
+  /// Do testów i podglądu; normalnie z [hub].
+  final BlockCatalog? catalog;
+  final RuleDrafts? drafts;
+
+  /// „Edytuj w formularzu”; zwraca true, gdy formularz zapisał regułę.
+  final Future<bool?> Function(BuildContext context, Automation rule)? openForm;
+
+  final Duration trialStep;
+  final DateTime? now;
+
+  @override
+  State<BlockEditorScreen> createState() => BlockEditorScreenState();
+}
+
+@visibleForTesting
+class BlockEditorScreenState extends State<BlockEditorScreen> {
+  late RuleDoc doc = widget.initial == null ? RuleDoc.empty(name: _newRuleName) : RuleDoc.of(widget.initial!);
+  final _undo = <RuleDoc>[];
+  final _redo = <RuleDoc>[];
+
+  late BlockCatalog _catalog = widget.catalog ?? BlockCatalog.now(widget.hub);
+  late BlockText _text = BlockText(_catalog);
+  List<ShelfGroup>? _groups;
+  int _group = 1;
+
+  int? _sel;
+  SlotRef? _slot;
+
+  /// Bloki wskazane przez sprawdzanie albo przez hub.
+  Set<int> _marked = const {};
+  List<String> _hubProblems = const [];
+
+  late final RuleDrafts _drafts = widget.drafts ?? RuleDrafts(widget.hub.homeId);
+  late final String _draftId = widget.initial?.id ?? widget.draftId ?? RuleDrafts.newKey();
+  bool _fromDraft = false;
+  bool _saving = false;
+
+  String? _message;
+  Timer? _messageTimer;
+
+  // próba
+  List<TrialStep> _trial = const [];
+  int _trialAt = -1;
+  Timer? _trialTimer;
+
+  // przeciąganie
+  _DragState? _drag;
+  OverlayEntry? _fly;
+  Timer? _scrollTimer;
+
+  final _focus = FocusNode(debugLabel: 'puzle');
+  final _canvas = GlobalKey();
+  final _viewport = GlobalKey();
+  final _bin = GlobalKey();
+  final _scroll = ScrollController();
+
+  /// Ostatni układ i szerokość, dla której powstał.
+  @visibleForTesting
+  BlockScene scene = BlockScene();
+  double _width = 360;
+  double _scale = 1;
+  TextStyle _font = const TextStyle();
+
+  Set<String> get _features {
+    for (final h in widget.hub.hubs) {
+      final fromState = hubBlocks(h.stateJson);
+      if (fromState.isNotEmpty) return {...widget.info.blocks, ...fromState};
+    }
+    return widget.info.blocks;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_openDraft());
+    if (widget.catalog == null) unawaited(_loadCatalog());
+  }
+
+  Future<void> _loadCatalog() async {
+    final c = await BlockCatalog.load(widget.hub);
+    if (!mounted) return;
+    setState(() => _useCatalog(c));
+  }
+
+  void _useCatalog(BlockCatalog c) {
+    _catalog = c;
+    _text = BlockText(c);
+    _groups = null;
+  }
+
+  Future<void> _openDraft() async {
+    final j = (await _drafts.load())[_draftId];
+    if (j == null || !mounted || _undo.isNotEmpty) return;
+    final d = RuleDoc.fromDraft(j, doc.source);
+    if (!d.changed) return;
+    setState(() {
+      doc = d;
+      _fromDraft = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _messageTimer?.cancel();
+    _trialTimer?.cancel();
+    _scrollTimer?.cancel();
+    _fly?.remove();
+    _focus.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------------------------------------------- zmiany i historia
+
+  void _mutate(VoidCallback change) {
+    final before = doc.clone();
+    setState(() {
+      _stopTrial();
+      change();
+      _commit(before);
+    });
+  }
+
+  /// Po zmianie: historia, szkic; oznaczone kłopoty już nieaktualne.
+  void _commit(RuleDoc before) {
+    if (_same(before, doc)) return;
+    _undo.add(before);
+    if (_undo.length > 100) _undo.removeAt(0);
+    _redo.clear();
+    _changed();
+  }
+
+  static bool _same(RuleDoc a, RuleDoc b) => '${a.toDraft()}' == '${b.toDraft()}';
+
+  void _changed() {
+    _marked = const {};
+    _hubProblems = const [];
+    if (doc.find(_sel) == null && _sel != hatId) _sel = null;
+    if (_slot != null && (doc.find(_slot!.owner) == null || doc.slotValue(_slot!) != null)) _slot = null;
+    unawaited(_drafts.put(_draftId, doc.changed ? doc.toDraft() : null));
+  }
+
+  void _step(List<RuleDoc> from, List<RuleDoc> to) {
+    if (from.isEmpty || _drag != null) return;
+    setState(() {
+      _stopTrial();
+      to.add(doc);
+      doc = from.removeLast();
+      _changed();
+    });
+  }
+
+  void _select(int? id, {SlotRef? slot}) => setState(() {
+    _stopTrial();
+    _sel = id;
+    _slot = slot;
+    if (slot != null && _groupList[_group].color != BlockColor.op) {
+      _group = _groupList.indexWhere((g) => g.color == BlockColor.cond);
+    }
+  });
+
+  void _say(String text, [Duration time = const Duration(milliseconds: 3200)]) {
+    _messageTimer?.cancel();
+    setState(() => _message = text);
+    _messageTimer = Timer(time, () => setState(() => _message = null));
+  }
+
+  List<ShelfGroup> get _groupList => _groups ??= shelfGroups(_catalog, features: _features);
+
+  // ---------------------------------------------------------------------------------------------- dotykanie półki
+
+  @visibleForTesting
+  void selectForTest(int id) => _select(id);
+
+  @visibleForTesting
+  void addFromShelf(ShelfItem item) => _add(item.create());
+
+  /// Wstawia klocek bez przeciągania: przy zaznaczonym bloku albo w pierwsze pasujące miejsce.
+  void _add(Block b) {
+    switch (b) {
+      case EventBlock():
+        _mutate(() {
+          doc.when.add(b);
+          _sel = b.id;
+          _slot = null;
+        });
+      case StepBlock():
+        final gap = _gapFor(b);
+        if (gap == null) return _say('Tu ten blok już się nie zmieści: „jeżeli” może być na dwóch poziomach.');
+        _mutate(() {
+          doc.listOf(gap.list).insert(gap.index, b);
+          _sel = b.id;
+          _slot = null;
+        });
+        _reveal(b.id);
+      case CondBlock():
+        final slot = _slotFor(value: false);
+        if (slot == null) return _say('Najpierw dodaj albo dotknij blok „jeżeli”.');
+        _putCond(slot, b);
+      case ValueBlock():
+        final slot = _slotFor(value: true);
+        if (slot == null) return _say('Pomiar pasuje do porównania, np. „… > 20”. Dodaj je z grupy Operatory.');
+        _mutate(() {
+          doc.setSlot(slot, b);
+          _sel = b.id;
+          _slot = null;
+        });
+    }
+  }
+
+  void _putCond(SlotRef slot, CondBlock b) {
+    var joined = false;
+    _mutate(() {
+      joined = doc.putCond(slot, b);
+      final hole = b.hole;
+      _sel = hole == null ? b.id : null;
+      _slot = hole == null ? null : (owner: b.id, key: hole);
+    });
+    if (joined) _say('Połączone słowem „i”: muszą być spełnione oba warunki.');
+  }
+
+  /// Za zaznaczonym blokiem; puste „jeżeli” przyjmuje do środka. Bez zaznaczenia - na końcu.
+  GapRef? _gapFor(StepBlock b) {
+    final sel = doc.find(_sel);
+    final place = sel is StepBlock ? doc.place(sel.id) : null;
+    final tries = <GapRef>[
+      if (sel is IfStep && sel.then.isEmpty) (list: (owner: sel.id, key: 'then'), index: 0),
+      if (sel is IfStep && (sel.otherwise?.isEmpty ?? false)) (list: (owner: sel.id, key: 'else'), index: 0),
+      if (place != null) (list: place.list, index: place.index + 1),
+      (list: mainList, index: doc.then.length),
+    ];
+    return tries.where((g) => doc.canInsert(g, b)).firstOrNull;
+  }
+
+  SlotRef? _slotFor({required bool value}) {
+    final slots = doc.slots.where((s) => RuleDoc.isValueSlot(s) == value);
+    if (_slot != null && slots.contains(_slot)) return _slot;
+    final sel = doc.find(_sel);
+    if (sel is IfStep && !value) return (owner: sel.id, key: 'if');
+    if (sel is CmpCond && value) return (owner: sel.id, key: 'left');
+    if (sel is ValueBlock == value && sel is! StepBlock && sel != null) {
+      final own = doc.slotOf(sel.id);
+      if (own != null) return own;
+    }
+    return slots.where((s) => doc.slotValue(s) == null).firstOrNull;
+  }
+
+  // ---------------------------------------------------------------------------------------------- pasek czynności
+
+  List<({Key key, String label, VoidCallback run, IconData icon})> _actions() {
+    if (_trialAt >= 0) return const [];
+    ({Key key, String label, VoidCallback run, IconData icon}) a(
+      String key,
+      String label,
+      IconData i,
+      VoidCallback f,
+    ) => (key: Key('block-$key'), label: label, run: f, icon: i);
+    if (_sel == hatId) {
+      return [
+        a('mode', 'Gdy już trwa: ${doc.restart ? restartText : singleText}', Icons.sync, _pickMode),
+        if (doc.when.length > 1) a('clear', 'Usuń zdarzenia', Icons.delete_outline, () => _mutate(doc.when.clear)),
+      ];
+    }
+    final b = doc.find(_sel);
+    void remove() => _mutate(() {
+      doc.remove(b!.id);
+      _sel = b is EventBlock ? hatId : null;
+    });
+    final delete = a('delete', 'Usuń', Icons.delete_outline, remove);
+    switch (b) {
+      case null:
+        return const [];
+      case EventBlock():
+        return [
+          if (b.kind == EventKind.state || b.kind == EventKind.number) ?_heldAction(b, b.json['for']),
+          a('delete', 'Usuń zdarzenie', Icons.delete_outline, remove),
+          a('mode', 'Gdy już trwa: ${doc.restart ? restartText : singleText}', Icons.sync, _pickMode),
+        ];
+      case StepBlock():
+        return [
+          if (b is IfStep)
+            b.otherwise == null
+                ? a('else', 'Dodaj „w przeciwnym razie”', Icons.alt_route, () => _toggleElse(b))
+                : a('else', 'Bez „w przeciwnym razie”', Icons.alt_route, () => _toggleElse(b)),
+          if (doc.canMove(b.id, up: true))
+            a('up', 'Wyżej', Icons.arrow_upward, () {
+              _mutate(() => doc.move(b.id, up: true));
+              _reveal(b.id);
+            }),
+          if (doc.canMove(b.id, up: false))
+            a('down', 'Niżej', Icons.arrow_downward, () {
+              _mutate(() => doc.move(b.id, up: false));
+              _reveal(b.id);
+            }),
+          a('copy', 'Powiel', Icons.copy, () => _duplicate(b)),
+          delete,
+        ];
+      case ValueBlock():
+        return [delete];
+      case CondBlock():
+        return [
+          a('and', '… i …', Icons.add_link, () {
+            final slot = doc.slotOf(b.id)!;
+            _putCond(slot, AndCond(null, null));
+          }),
+          if (b is AndCond)
+            a(
+              'first',
+              'Zostaw pierwszy',
+              Icons.filter_1,
+              () => _mutate(() => doc.setSlot(doc.slotOf(b.id)!, b.a ?? b.b)),
+            ),
+          if (b is! AndCond && !(b is LeafCond && b.kind != LeafKind.state)) ?_heldAction(b, condFor(b)),
+          delete,
+        ];
+    }
+  }
+
+  ({Key key, String label, VoidCallback run, IconData icon})? _heldAction(Block b, Object? now) {
+    if (now is num && now > 0) return null;
+    if (b is CondBlock) {
+      // „przez …” w warunku działa tylko w warunku całej reguły (albo gdy hub zna `condFor`).
+      final trial = doc.clone();
+      _setHeld(trial.find(b.id)!, 60);
+      if (trial.problems(features: _features).any((p) => p.block == b.id && p.slot == null)) return null;
+    }
+    return (
+      key: const Key('block-held'),
+      label: 'Dodaj „przez …”',
+      icon: Icons.hourglass_empty,
+      run: () => _mutate(() => _setHeld(doc.find(b.id)!, 60)),
+    );
+  }
+
+  static void _setHeld(Block b, num seconds) {
+    final j = switch (b) {
+      EventBlock(:final json) || LeafCond(:final json) => json,
+      final CmpCond c => c.rest = {...c.rest},
+      _ => null,
+    };
+    if (seconds > 0) {
+      j?['for'] = seconds;
+    } else {
+      j?.remove('for');
+    }
+  }
+
+  Future<void> _toggleElse(IfStep b) async {
+    if (b.otherwise?.isNotEmpty ?? false) {
+      final ok = await _confirm(
+        'Usunąć „w przeciwnym razie”?',
+        'Bloki w tej części też znikną. Możesz to cofnąć.',
+        'Usuń',
+      );
+      if (!ok) return;
+    }
+    _mutate(() {
+      final now = doc.find(b.id)! as IfStep;
+      now.otherwise = now.otherwise == null ? [] : null;
+    });
+    if (doc.ifDepth > maxIfDepth) {
+      _step(_undo, _redo);
+      _redo.clear();
+      setState(() {});
+      _say('Za głęboko: w środku są już dwa poziomy „jeżeli”.');
+    }
+  }
+
+  void _duplicate(StepBlock b) {
+    final copy = b.clone(fresh: true), at = doc.place(b.id)!;
+    final gap = (list: at.list, index: at.index + 1);
+    if (!doc.canInsert(gap, copy)) return _say('Drugi taki blok już się tu nie zmieści.');
+    _mutate(() {
+      doc.listOf(gap.list).insert(gap.index, copy);
+      _sel = copy.id;
+    });
+    _reveal(copy.id);
+  }
+
+  void _deleteSelected() {
+    final b = doc.find(_sel);
+    if (b == null || _drag != null) return;
+    _mutate(() {
+      doc.remove(b.id);
+      _sel = null;
+    });
+  }
+
+  Future<void> _pickMode() async {
+    final v = await pickOption<String>(context, 'Gdy reguła już trwa', const [
+      (value: 'single', label: singleText, note: 'Kolejne zdarzenie nic nie zmienia, reguła kończy swoje.'),
+      (value: 'restart', label: restartText, note: 'Np. każdy ruch liczy czas świecenia od początku.'),
+    ], selected: doc.mode);
+    if (v != null && v != doc.mode) _mutate(() => doc.mode = v);
+  }
+
+  Future<bool> _confirm(String title, String body, String yes) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
+            FilledButton(key: const Key('blockConfirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(yes)),
+          ],
+        ),
+      ) ??
+      false;
+
+  // ---------------------------------------------------------------------------------------------- pola na blokach
+
+  void _tap(Offset global) {
+    _focus.requestFocus();
+    final p = _toCanvas(global);
+    final field = scene.fieldAt(p);
+    if (field != null) return unawaited(editField(field.ref));
+    final hole = scene.slots.reversed.where((s) => s.rect.contains(p) && doc.slotValue(s.ref) == null).firstOrNull;
+    if (hole != null) return _select(null, slot: hole.ref);
+    _select(scene.bodyAt(p));
+  }
+
+  /// Zmiana pola dotkniętego na bloku.
+  @visibleForTesting
+  Future<void> editField(FieldRef f) async {
+    if (f.kind == FieldKind.mode) {
+      _select(hatId);
+      return _pickMode();
+    }
+    final b = doc.find(f.block);
+    if (b == null) return;
+    _select(b.id);
+    void set(void Function(Block b) change) {
+      if (!mounted) return;
+      _mutate(() {
+        final now = doc.find(f.block);
+        if (now != null) change(now);
+      });
+    }
+
+    switch (f.kind) {
+      case FieldKind.mode:
+        return;
+      case FieldKind.join:
+        return _say('„i” znaczy: muszą być spełnione oba warunki.');
+      case FieldKind.place:
+        final change = await _pickPlace(b);
+        if (change != null) set(change);
+      case FieldKind.held:
+        final now = switch (b) {
+          final EventBlock e => e.json['for'],
+          final CondBlock c => condFor(c),
+          _ => null,
+        };
+        final v = await pickDuration(
+          context,
+          'Jak długo ma trwać',
+          now is num ? now : 60,
+          none: 'od razu, bez czekania',
+          whole: true,
+        );
+        if (v != null) set((x) => _setHeld(x, v));
+      default:
+        final json = switch (b) {
+          final EventBlock e => e.json,
+          final LeafCond c => c.json,
+          final LeafStep s => s.json,
+          _ => null,
+        };
+        if (b is CmpCond) {
+          if (f.kind == FieldKind.op) {
+            final v = await _pickOp(b.op, 1);
+            if (v != null) set((x) => (x as CmpCond).op = v);
+          } else if (f.kind == FieldKind.number) {
+            final v = await _pickValueNumber(b.left?.device, b.left?.point, b.right);
+            if (v != null) set((x) => (x as CmpCond).right = v);
+          }
+          return;
+        }
+        if (json == null) return;
+        final change = await _editJson(f.kind, b, json);
+        if (change != null) {
+          set(
+            (x) => change(switch (x) {
+              EventBlock(:final json) || LeafCond(:final json) || LeafStep(:final json) => json,
+              _ => <String, dynamic>{},
+            }),
+          );
+        }
+    }
+  }
+
+  Future<String?> _pickOp(String now, Object? value) => pickOption<String>(context, 'Porównanie', [
+    for (final o in opsFor(value))
+      (value: o, label: value is num ? '${opSigns[o]}  ${opNames[o]}' : (o == 'eq' ? 'jest' : 'nie jest'), note: null),
+  ], selected: now);
+
+  Future<num?> _pickValueNumber(String? device, String? point, num now, {bool limits = false}) {
+    final p = device == null || point == null || point.isEmpty ? null : _catalog.point(device, point);
+    return pickNumber(
+      context,
+      p?.name ?? 'Wartość',
+      now,
+      format: (v) => p == null ? numberText(v) : _catalog.number(device, point!, v),
+      min: limits ? p?.min : null,
+      max: limits ? p?.max : null,
+      step: p?.step ?? (p?.decimals == 1 ? 0.5 : 1),
+    );
+  }
+
+  Future<void Function(Block)?> _pickPlace(Block b) async {
+    final (title, list) = switch (b) {
+      EventBlock(kind: EventKind.input) => ('Czujka albo przycisk', _catalog.inputs),
+      EventBlock(kind: EventKind.number) || ValueBlock() => ('Co mierzyć', _catalog.numbers),
+      EventBlock() || LeafCond() => ('Co sprawdzić', _catalog.states),
+      LeafStep(kind: StepKind.bubble) => ('Zegar', const <CatalogPoint>[]),
+      _ => ('Urządzenie', _catalog.outputs),
+    };
+    if (b is LeafStep && b.kind == StepKind.bubble) {
+      final v = await pickOption<String>(context, title, [
+        for (final c in _catalog.bubbleClocks) (value: c.id, label: c.name, note: null),
+      ], selected: b.json['device'] as String);
+      return v == null ? null : (x) => (x as LeafStep).json['device'] = v;
+    }
+    final json = switch (b) {
+      final EventBlock e => e.json,
+      final LeafCond c => c.json,
+      final LeafStep s => s.json,
+      _ => const <String, dynamic>{},
+    };
+    final target = b is LeafStep ? setTarget(json['set']) : null;
+    final p = await pickPlace(
+      context,
+      title,
+      _catalog,
+      list,
+      device: b is ValueBlock ? b.device : json['device'] as String?,
+      point: switch (b) {
+        final ValueBlock v => v.point,
+        final EventBlock e when e.inputKey != null => json[e.inputKey] as String?,
+        LeafStep() => target?.key,
+        _ => json['point'] as String?,
+      },
+    );
+    if (p == null) return null;
+    final device = p.device.id, key = p.point.key;
+    return (x) {
+      switch (x) {
+        case final ValueBlock v:
+          v
+            ..device = device
+            ..point = key;
+        case final EventBlock e when e.inputKey != null:
+          e.json['device'] = device;
+          e.json[e.inputKey!] = key;
+          final presses = _catalog.presses(device, key);
+          if (!presses.contains(e.json['press'])) e.json['press'] = presses.first;
+        case EventBlock(kind: EventKind.number, :final json):
+          json
+            ..['device'] = device
+            ..['point'] = key;
+        case EventBlock(:final json) || LeafCond(:final json):
+          final op = opOf(json) ?? 'eq', old = json[op], fresh = defaultStateValue(p.point);
+          json
+            ..['device'] = device
+            ..['point'] = key;
+          if (old.runtimeType != fresh.runtimeType || (old is String && !p.point.options.contains(old))) {
+            replaceOp(json, op, fresh);
+          }
+        case LeafStep(:final json):
+          final t = target;
+          final on = p.point.kind == PointKind.switchKind;
+          final keep = on && t != null && isSwitchTarget(_catalog.point(json['device'], t.key), t);
+          json['device'] = device;
+          json['set'] = setJson(
+            keep
+                ? (key: key, value: t.toggle ? true : t.value, toggle: t.toggle && canToggle(key))
+                : (key: key, value: defaultSetValue(p.point), toggle: false),
+          );
+        default:
+      }
+    };
+  }
+
+  /// Zmiana prostego pola [kind] w JSON-ie bloku; null = anulowano.
+  Future<void Function(Json)?> _editJson(FieldKind kind, Block b, Json j) async {
+    Future<void Function(Json)?> put(String key, Future<Object?> value) async {
+      final v = await value;
+      return v == null ? null : (x) => x[key] = v;
+    }
+
+    switch (kind) {
+      case FieldKind.press:
+        final input = '${j[(b as EventBlock).inputKey]}';
+        return put(
+          'press',
+          pickOption<String>(context, 'Zdarzenie', [
+            for (final p in _catalog.presses(j['device'], input))
+              (value: p, label: _catalog.pressName(j['device'], input, p), note: null),
+          ], selected: '${j['press'] ?? 'short'}'),
+        );
+      case FieldKind.time:
+        return put('time', pickTime(context, 'Godzina', '${j['time']}'));
+      case FieldKind.timeFrom || FieldKind.timeTo:
+        final t = '${j['time']}'.split('-'), from = kind == FieldKind.timeFrom;
+        final v = await pickTime(context, from ? 'Od' : 'Do', from ? t.first : t.last);
+        if (v == null) return null;
+        if (v == (from ? t.last : t.first)) {
+          _say('Początek i koniec muszą się różnić.');
+          return null;
+        }
+        return (x) => x['time'] = from ? '$v-${t.last}' : '${t.first}-$v';
+      case FieldKind.days:
+        final v = await pickDays(context, j['days']);
+        // W „Kiedy” i przy godzinach brak `days` znaczy codziennie; warunek „dzień to” potrzebuje listy.
+        final own = b is LeafCond && b.kind == LeafKind.days;
+        return v == null ? null : (x) => v.length == 7 && !own ? x.remove('days') : x['days'] = v;
+      case FieldKind.sun:
+        return put(
+          'sun',
+          b is EventBlock
+              ? pickOption<String>(context, 'Słońce', const [
+                  (value: 'sunset', label: 'zachód słońca', note: null),
+                  (value: 'sunrise', label: 'wschód słońca', note: null),
+                ], selected: '${j['sun']}')
+              : pickOption<String>(context, 'Pora dnia', const [
+                  (value: 'night', label: 'po zmroku', note: 'od zachodu do wschodu słońca'),
+                  (value: 'day', label: 'dzień', note: 'od wschodu do zachodu słońca'),
+                ], selected: '${j['sun']}'),
+        );
+      case FieldKind.offset:
+        final v = await pickSunOffset(context, j['offset'] as int? ?? 0);
+        return v == null ? null : (x) => v == 0 ? x.remove('offset') : x['offset'] = v;
+      case FieldKind.op:
+        final now = opOf(j)!;
+        final v = await _pickOp(now, j[now]);
+        return v == null ? null : (x) => replaceOp(x, v, x[now]);
+      case FieldKind.number:
+        final op = opOf(j)!;
+        final v = await _pickValueNumber('${j['device']}', '${j['point']}', j[op] as num);
+        return v == null ? null : (x) => x[op] = v;
+      case FieldKind.scene:
+        return put(
+          'scene',
+          _catalog.scenes.isEmpty
+              ? Future(() {
+                  _say('Nie ma jeszcze scen. Dodasz je na ekranie Sceny.');
+                  return null;
+                })
+              : pickOption<String>(context, 'Scena', [
+                  for (final s in _catalog.scenes) (value: s.id, label: s.name, note: null),
+                ], selected: '${j['scene']}'),
+        );
+      case FieldKind.verb:
+        final t = setTarget(j['set'])!;
+        final v = await pickOption<String>(context, 'Co zrobić', [
+          (value: 'on', label: 'włącz', note: null),
+          (value: 'off', label: 'wyłącz', note: null),
+          if (canToggle(t.key)) (value: 'toggle', label: 'przełącz', note: 'włączone wyłączy, wyłączone włączy'),
+        ], selected: t.toggle ? 'toggle' : (t.value == true ? 'on' : 'off'));
+        return v == null ? null : (x) => x['set'] = setJson((key: t.key, value: v != 'off', toggle: v == 'toggle'));
+      case FieldKind.value when b is LeafStep:
+        final t = setTarget(j['set'])!, p = _catalog.point(j['device'], t.key);
+        final v = await _pickSetValue('${j['device']}', p, t.value);
+        return v == null ? null : (x) => x['set'] = setJson((key: t.key, value: v, toggle: false));
+      case FieldKind.value:
+        final op = opOf(j)!;
+        final v = await _pickStateValue(
+          '${j['device']}',
+          '${j['point']}',
+          j[op],
+          event: b is EventBlock && j['for'] == null,
+        );
+        return v == null ? null : (x) => x[op] = v;
+      case FieldKind.delay:
+        return put('delay', pickDuration(context, 'Ile czekać', j['delay'] as num));
+      case FieldKind.level:
+        return put(
+          'level',
+          pickOption<String>(context, 'Co wysłać', [
+            for (final e in levelNames.entries) (value: e.key, label: e.value, note: null),
+          ], selected: '${j['level'] ?? 'info'}'),
+        );
+      case FieldKind.text:
+        final log = j.containsKey('log') && j['log'] is String;
+        return put(
+          log ? 'log' : 'notify',
+          pickText(
+            context,
+            log ? 'Wpis w dzienniku' : 'Treść wiadomości',
+            '${j[log ? 'log' : 'notify']}',
+            maxLength: log ? 60 : 80,
+          ),
+        );
+      case FieldKind.bubble:
+        final device = '${j['device']}';
+        final v = await showBubbleDialog(
+          context,
+          initial: ((j['set'] as Map)['bubble'] as Map).cast<String, dynamic>(),
+          automation: true,
+          ids: _bubbleIds(device),
+        );
+        return v == null ? null : (x) => x['set'] = {...x['set'] as Map, 'bubble': v};
+      case FieldKind.place || FieldKind.held || FieldKind.mode || FieldKind.join:
+        return null;
+    }
+  }
+
+  /// Wartość do ustawienia: opcja, liczba w zakresie albo tekst.
+  Future<Object?> _pickSetValue(String device, DataPoint p, Object? now) {
+    if (p.kind == PointKind.select) {
+      return pickOption<String>(context, p.name, [
+        for (final o in p.options) (value: o, label: _catalog.stateValue(null, p.key, o), note: null),
+      ], selected: '$now');
+    }
+    if (now is num) return _pickValueNumber(device, p.key, now, limits: true);
+    return pickText(context, p.name, '${now ?? ''}');
+  }
+
+  /// Wartość, do której reguła porównuje stan.
+  Future<Object?> _pickStateValue(String device, String key, Object? now, {required bool event}) {
+    final p = _catalog.point(device, key);
+    if (now is bool) {
+      return pickOption<bool>(context, 'Stan', [
+        for (final x in const [true, false])
+          (value: x, label: _catalog.stateValue(device, key, x, event: event), note: null),
+      ], selected: now);
+    }
+    if (p.options.isNotEmpty) {
+      return pickOption<String>(context, p.name, [
+        for (final o in p.options) (value: o, label: _catalog.stateValue(null, key, o), note: null),
+      ], selected: '$now');
+    }
+    final reply = key == 'bubbleReply';
+    return pickText(
+      context,
+      reply ? 'Id dymku, na który ktoś odpowie' : p.name,
+      '$now',
+      maxLength: 24,
+      hints: reply ? _bubbleIds(device) : const [],
+      error: reply ? (t) => t == 'msg' ? null : clockBubbleIdError(t) : null,
+    );
+  }
+
+  Set<String> _bubbleIds(String device) => clockBubbleIds([
+    for (final s in doc.then) s.toJson(),
+    for (final a in widget.info.items)
+      if (a.id != widget.initial?.id) ...a.then,
+  ], device);
+
+  // ---------------------------------------------------------------------------------------------- przeciąganie
+
+  Offset _toCanvas(Offset global) {
+    final box = _canvas.currentContext!.findRenderObject()! as RenderBox;
+    return box.globalToLocal(global) / _scale;
+  }
+
+  Rect? _rectOf(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    return box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  Drag? _liftFromCanvas(Offset global) {
+    if (_drag != null) return null;
+    final p = _toCanvas(global), id = scene.bodyAt(p), b = doc.find(id);
+    if (b == null || b is EventBlock) return null;
+    final before = doc.clone();
+    final rect = scene.bodies.lastWhere((x) => x.id == id).rect;
+    doc.remove(b.id);
+    return _lift(b, (p - rect.topLeft) * _scale, global, before);
+  }
+
+  Drag? _liftFromShelf(ShelfItem item, Offset global, Offset local) =>
+      _drag != null ? null : _lift(item.create(), local, global, null);
+
+  Drag _lift(Block b, Offset grab, Offset global, RuleDoc? before) {
+    final d = _DragState(
+      block: b,
+      kind: switch (b) {
+        StepBlock() => _DragKind.step,
+        CondBlock() => _DragKind.cond,
+        ValueBlock() => _DragKind.value,
+        EventBlock() => _DragKind.event,
+      },
+      grab: Offset(grab.dx.clamp(0, 60 * _scale), grab.dy.clamp(0, 34 * _scale)),
+      at: global,
+      before: before,
+    );
+    // Miejsca liczone na regule bez podniesionego klocka i bez podglądu.
+    final still = _layout(null, null).$1;
+    d
+      ..gaps = [
+        if (b is StepBlock)
+          for (final g in still.gaps)
+            if (doc.canInsert(g.ref, b)) g,
+      ]
+      ..slots = still.slots;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _stopTrial();
+      _message = null;
+      _sel = null;
+      _slot = null;
+      _drag = d;
+    });
+    _fly = OverlayEntry(builder: _flying);
+    Overlay.of(context).insert(_fly!);
+    _scrollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) => _autoScroll());
+    _aim();
+    return _BlockDrag(this);
+  }
+
+  Widget _flying(BuildContext context) {
+    final d = _drag;
+    if (d == null) return const SizedBox.shrink();
+    final overlay = Overlay.of(this.context).context.findRenderObject()! as RenderBox;
+    final at = overlay.globalToLocal(d.at - d.grab);
+    final painter = BlockPiecePainter(
+      layoutPiece(d.block, _text, _font, 340),
+      colors: BlockPalette.of(this.context),
+      scale: _scale,
+      lifted: true,
+    );
+    return Positioned(
+      left: at.dx - 2 * _scale,
+      top: at.dy - 2 * _scale,
+      child: IgnorePointer(
+        child: Transform.rotate(
+          angle: -0.026,
+          alignment: Alignment.topLeft,
+          child: CustomPaint(size: painter.size, painter: painter),
+        ),
+      ),
+    );
+  }
+
+  void _autoScroll() {
+    final d = _drag, view = _rectOf(_viewport);
+    if (d == null || view == null || !_scroll.hasClients || !view.inflate(20).contains(d.at)) return;
+    final by = d.at.dy > view.bottom - 40 ? 8.0 : (d.at.dy < view.top + 40 ? -8.0 : 0.0);
+    final to = (_scroll.offset + by).clamp(0.0, _scroll.position.maxScrollExtent);
+    if (by == 0 || to == _scroll.offset) return;
+    _scroll.jumpTo(to);
+    _aim();
+  }
+
+  /// Gdzie klocek trafi, gdy puścić go teraz.
+  void _aim() {
+    final d = _drag!;
+    final view = _rectOf(_viewport)!;
+    final inside = Rect.fromLTRB(view.left - 40, view.top - 30, view.right + 40, view.bottom).contains(d.at);
+    final bin = !inside && !d.fresh && (_rectOf(_bin)?.contains(d.at) ?? false);
+    GapRef? gap;
+    SlotRef? slot;
+    if (inside) {
+      switch (d.kind) {
+        case _DragKind.event:
+          break;
+        case _DragKind.step:
+          final p = _toCanvas(d.at - d.grab);
+          var best = double.infinity;
+          for (final g in d.gaps) {
+            final dist = (g.at.dy - p.dy).abs() + (g.at.dx - p.dx).abs() * 0.8;
+            if (dist < best) {
+              best = dist;
+              gap = g.ref;
+            }
+          }
+        case _DragKind.cond || _DragKind.value:
+          final p = _toCanvas(d.at);
+          var best = double.infinity;
+          for (final s in d.slots) {
+            if (RuleDoc.isValueSlot(s.ref) != (d.kind == _DragKind.value)) continue;
+            final r = s.rect;
+            final near = Offset(p.dx.clamp(r.left, r.right), p.dy.clamp(r.top, r.bottom));
+            final away = (near - p).distance;
+            // Z bliska wygrywa puste i mniejsze (głębsze) gniazdo.
+            final dist = away + (doc.slotValue(s.ref) == null ? 0 : 7) + r.width * r.height / 1e5;
+            if (away < 34 && dist < best) {
+              best = dist;
+              slot = s.ref;
+            }
+          }
+      }
+    }
+    final hat = inside && d.kind == _DragKind.event;
+    if (gap != d.gap || slot != d.slot || bin != d.overBin || hat != d.overHat) {
+      if (gap != null || slot != null || hat) HapticFeedback.selectionClick();
+      setState(() {
+        d
+          ..gap = gap
+          ..slot = slot
+          ..overBin = bin
+          ..overHat = hat;
+      });
+    }
+    _fly?.markNeedsBuild();
+  }
+
+  void _dragTo(Offset global) {
+    if (_drag == null) return;
+    _drag!.at = global;
+    _aim();
+  }
+
+  void _drop({bool cancel = false}) {
+    final d = _drag;
+    if (d == null || !mounted) return;
+    _scrollTimer?.cancel();
+    _fly?.remove();
+    _fly = null;
+    var joined = false;
+    setState(() {
+      _drag = null;
+      final before = d.before ?? doc.clone(), b = d.block;
+      var placed = !cancel;
+      if (!cancel) {
+        switch (b) {
+          case StepBlock() when d.gap != null:
+            doc.listOf(d.gap!.list).insert(d.gap!.index, b);
+            _sel = b.id;
+          case CondBlock() when d.slot != null:
+            joined = doc.putCond(d.slot!, b);
+            _sel = b.hole == null ? b.id : null;
+            _slot = b.hole == null ? null : (owner: b.id, key: b.hole!);
+          case ValueBlock() when d.slot != null:
+            doc.setSlot(d.slot!, b);
+            _sel = b.id;
+          case EventBlock() when d.overHat:
+            doc.when.add(b);
+            _sel = b.id;
+          default:
+            placed = d.overBin;
+        }
+      }
+      if (placed) {
+        _commit(before);
+      } else if (!d.fresh) {
+        // Puszczony poza miejscami: wraca tam, skąd był.
+        doc = d.before!;
+      }
+    });
+    if (joined) _say('Połączone słowem „i”: muszą być spełnione oba warunki.');
+  }
+
+  // ---------------------------------------------------------------------------------------------- próba
+
+  void _stopTrial() {
+    _trialTimer?.cancel();
+    if (_trialAt >= 0) _message = null;
+    _trialAt = -1;
+  }
+
+  void _toggleTrial() {
+    if (_trialAt >= 0) return setState(_stopTrial);
+    _messageTimer?.cancel();
+    final env = TrialEnv.live(_catalog, sunrise: widget.info.sunrise, sunset: widget.info.sunset, now: widget.now);
+    setState(() {
+      _sel = null;
+      _slot = null;
+      _trial = runTrial(doc, _text, env);
+    });
+    _trialNext();
+  }
+
+  void _trialNext() {
+    if (_trialAt + 1 >= _trial.length) {
+      setState(_stopTrial);
+      return _say('Koniec próby. Żadne urządzenie nie zostało ruszone.');
+    }
+    setState(() {
+      _trialAt++;
+      _message = _trial[_trialAt].text;
+    });
+    _reveal(_trial[_trialAt].block);
+    _trialTimer = Timer(widget.trialStep, _trialNext);
+  }
+
+  /// Przewija płótno tak, żeby blok było widać.
+  void _reveal(int id) => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    final r = scene.bodies.where((b) => b.id == id).firstOrNull?.rect;
+    if (r == null) return;
+    final top = r.top * _scale - 12, bottom = (r.top + 60) * _scale + 24, view = _scroll.position.viewportDimension;
+    final now = _scroll.offset;
+    final to = top < now ? top : (bottom > now + view ? bottom - view : now);
+    if (to == now) return;
+    final max = _scroll.position.maxScrollExtent;
+    MediaQuery.disableAnimationsOf(context)
+        ? _scroll.jumpTo(to.clamp(0, max))
+        : unawaited(
+            _scroll.animateTo(to.clamp(0, max), duration: const Duration(milliseconds: 200), curve: Curves.easeOut),
+          );
+  });
+
+  // ---------------------------------------------------------------------------------------------- zapis i wyjście
+
+  Future<void> _rename() async {
+    final t = await showTextInputDialog(
+      context,
+      title: 'Nazwa',
+      initial: doc.name == _newRuleName ? '' : doc.name,
+      hint: 'np. Taras o zmroku',
+      maxLength: 40,
+      fieldKey: const Key('blockName'),
+    );
+    if (t != null && mounted) _mutate(() => doc.name = t);
+  }
+
+  bool get _isNew => widget.initial == null;
+
+  /// Pokazuje pierwszy kłopot; true = reguła kompletna.
+  bool _complete() {
+    final problems = doc.problems(features: _features);
+    if (problems.isEmpty) return true;
+    final p = problems.first;
+    _select(p.slot == null ? p.block : null, slot: p.slot);
+    setState(() {
+      _marked = {for (final x in problems) ?x.block};
+      if (p.block == hatId) _group = 0;
+    });
+    if (p.block != null) _reveal(p.block!);
+    _say(p.text, const Duration(seconds: 5));
+    return false;
+  }
+
+  Future<void> _save() async {
+    if (!_complete()) return;
+    if (doc.name.trim().isEmpty || doc.name == _newRuleName) {
+      await _rename();
+      if (!mounted || doc.name == _newRuleName) return;
+    }
+    final navigator = Navigator.of(context);
+    setState(() {
+      _saving = true;
+      _stopTrial();
+      _hubProblems = const [];
+    });
+    try {
+      await widget.service.save(doc.toAutomation(id: _isNew ? hubDocId(doc.name) : null));
+      await _drafts.put(_draftId, null);
+      navigator.pop(true);
+    } on HubInvalidException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _hubProblems = e.problems;
+        _marked = {for (final p in e.problems) ?doc.blockOfHubProblem(p)};
+      });
+      if (_marked.isNotEmpty) _reveal(_marked.first);
+    } on ThermostatException catch (e) {
+      if (mounted) setState(() => _hubProblems = [e.message]);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _leave() async {
+    final navigator = Navigator.of(context);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nie zapisano zmian'),
+        content: const Text(
+          'Szkic zostanie w tym urządzeniu i wrócisz do niego z listy automatyk. Hub go nie zobaczy.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('blockDiscard'),
+            onPressed: () => Navigator.pop(ctx, 'discard'),
+            child: const Text('Odrzuć zmiany'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Wróć')),
+          FilledButton(
+            key: const Key('blockKeepDraft'),
+            onPressed: () => Navigator.pop(ctx, 'keep'),
+            child: const Text('Zostaw szkic'),
+          ),
+        ],
+      ),
+    );
+    if (v == null) return;
+    await _drafts.put(_draftId, v == 'keep' ? doc.toDraft() : null);
+    navigator.pop(false);
+  }
+
+  Future<void> _menu(String v) async {
+    switch (v) {
+      case 'rename':
+        await _rename();
+      case 'enabled':
+        _mutate(() => doc.enabled = !doc.enabled);
+      case 'mode':
+        await _pickMode();
+      case 'form':
+        // Formularz nie zna pustych miejsc.
+        if (doc.problems(features: _features).any((p) => p.slot != null)) {
+          _complete();
+          return;
+        }
+        // Nowa reguła dostanie id od nazwy wpisanej w formularzu.
+        final rule = doc.toAutomation(id: _isNew ? '' : null);
+        final navigator = Navigator.of(context);
+        final saved = await widget.openForm!(context, doc.name == _newRuleName ? rule.copyWith(name: '') : rule);
+        if (saved != true) return;
+        await _drafts.put(_draftId, null);
+        navigator.pop(true);
+      case 'run':
+        final ok = await _confirm(
+          'Uruchomić naprawdę?',
+          'Hub wykona bloki tej reguły od razu i ruszy prawdziwe urządzenia. Nie sprawdzi przy tym '
+              '${doc.ruleIf == null ? '„Kiedy”' : '„Kiedy” ani warunku pierwszego „jeżeli”'}.',
+          'Uruchom',
+        );
+        if (!ok) return;
+        try {
+          await widget.service.run(widget.initial!.id);
+          if (mounted) _say('Hub uruchomił regułę.');
+        } on ThermostatException catch (e) {
+          if (mounted) _say(e.message);
+        }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- wygląd
+
+  (BlockScene, Size) _layout(StepBlock? ghost, GapRef? at) {
+    final lay = BlockLayouter(doc: doc, text: _text, font: _font, ghost: ghost, ghostAt: at).rule(_width);
+    final s = BlockScene(
+      colors: BlockPalette.of(context),
+      marks: BlockMarks(
+        selected: _sel,
+        selectedSlot: _slot,
+        running: _trialAt >= 0 ? _trial[_trialAt].block : (_drag?.overHat ?? false ? hatId : null),
+        hotSlot: _drag?.slot,
+        problems: _marked,
+      ),
+    );
+    lay.place(_padX, _padTop, s);
+    return (s, Size(lay.w + _padX * 2, lay.h + _padTop + _padBottom));
+  }
+
+  Widget _canvasView(BoxConstraints box) {
+    // Na szerokim oknie wiersze nie ciągną się przez cały ekran.
+    _width = (box.maxWidth / _scale - _padX * 2).clamp(240.0, 620.0);
+    final d = _drag;
+    final step = d?.gap == null ? null : d!.block as StepBlock;
+    final (s, size) = _layout(step, d?.gap);
+    scene = s;
+    final colors = BlockPalette.of(context);
+    final w = size.width * _scale, h = size.height * _scale;
+    final canvas = Size(w > box.maxWidth ? w : box.maxWidth, h > box.maxHeight ? h : box.maxHeight);
+    final view = RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+          TapGestureRecognizer.new,
+          (r) => r.onTapUp = (t) => _tap(t.globalPosition),
+        ),
+        ..._lifting(_liftFromCanvas),
+      },
+      child: CustomPaint(key: _canvas, size: canvas, painter: _CanvasPainter(s, _scale, colors, _semantics(s))),
+    );
+    // Mysz nie przewija przeciąganiem (przeciąga klocki); przewija kółko i pasek.
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(dragDevices: _fingers),
+      child: Scrollbar(
+        controller: _scroll,
+        child: SingleChildScrollView(
+          key: const Key('blockCanvas'),
+          controller: _scroll,
+          child: canvas.width > box.maxWidth
+              ? SingleChildScrollView(scrollDirection: Axis.horizontal, primary: false, child: view)
+              : view,
+        ),
+      ),
+    );
+  }
+
+  static const _fingers = {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.unknown,
+  };
+
+  /// Palec podnosi klocek po przytrzymaniu, mysz od razu.
+  static Map<Type, GestureRecognizerFactory> _lifting(Drag? Function(Offset global) start) => {
+    DelayedMultiDragGestureRecognizer: GestureRecognizerFactoryWithHandlers<DelayedMultiDragGestureRecognizer>(
+      () => DelayedMultiDragGestureRecognizer(delay: blockLiftDelay, supportedDevices: _fingers),
+      (r) => r.onStart = start,
+    ),
+    ImmediateMultiDragGestureRecognizer: GestureRecognizerFactoryWithHandlers<ImmediateMultiDragGestureRecognizer>(
+      () => ImmediateMultiDragGestureRecognizer(supportedDevices: {PointerDeviceKind.mouse}),
+      (r) => r.onStart = start,
+    ),
+  };
+
+  /// Czytnik ekranu: bloki, pola i puste miejsca jako przyciski.
+  List<CustomPainterSemantics> _semantics(BlockScene s) {
+    CustomPainterSemantics node(Rect r, String label, VoidCallback onTap, {bool selected = false}) =>
+        CustomPainterSemantics(
+          rect: Rect.fromLTRB(r.left * _scale, r.top * _scale, r.right * _scale, r.bottom * _scale),
+          properties: SemanticsProperties(
+            label: label,
+            button: true,
+            selected: selected,
+            textDirection: TextDirection.ltr,
+            onTap: onTap,
+          ),
+        );
+    return [
+      for (final b in s.bodies)
+        node(
+          b.rect,
+          b.id == hatId
+              ? 'Kiedy: ${doc.when.isEmpty ? 'puste' : doc.when.map((w) => _text.sentence(doc, w)).join(', albo ')}'
+              : _text.sentence(doc, doc.find(b.id)!),
+          () => _select(b.id),
+          selected: _sel == b.id,
+        ),
+      for (final f in s.fields) node(f.rect, 'Zmień: ${_fieldLabel(f.ref)}', () => unawaited(editField(f.ref))),
+      for (final h in s.slots)
+        if (doc.slotValue(h.ref) == null)
+          node(
+            h.rect,
+            RuleDoc.isValueSlot(h.ref) ? 'Puste miejsce na pomiar' : 'Puste miejsce na warunek',
+            () => _select(null, slot: h.ref),
+          ),
+    ];
+  }
+
+  String _fieldLabel(FieldRef f) {
+    final b = doc.find(f.block);
+    final tokens = switch (b) {
+      EventBlock() => _text.event(b),
+      CondBlock() => _text.cond(b),
+      ValueBlock() => _text.value(b),
+      StepBlock() => _text.step(b),
+      null => _text.hat(doc),
+    };
+    return tokens.whereType<FieldToken>().where((t) => t.ref == f).firstOrNull?.text ?? '';
+  }
+
+  /// Paski nad płótnem: skąd reguła, ostrzeżenia, błędy z huba.
+  List<Widget> _notes() {
+    final cs = Theme.of(context).colorScheme;
+    Widget note(String text, {IconData icon = Icons.info_outline, bool error = false, Widget? action, Key? key}) =>
+        Container(
+          key: key,
+          color: error ? cs.errorContainer : cs.secondaryContainer,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: error ? cs.onErrorContainer : cs.onSecondaryContainer),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(text, style: TextStyle(color: error ? cs.onErrorContainer : cs.onSecondaryContainer)),
+              ),
+              ?action,
+            ],
+          ),
+        );
+    final a = widget.initial;
+    final owner = a?.owner;
+    final schedule = a != null && owner == null ? OutputSchedule.from(a) : null;
+    return [
+      for (final p in _hubProblems) note(p, icon: Icons.error_outline, error: true, key: const Key('blockHubProblem')),
+      if (_fromDraft)
+        note(
+          'To szkic z tego urządzenia, hub go jeszcze nie zna.',
+          key: const Key('blockDraftNote'),
+          action: _isNew
+              ? null
+              : TextButton(
+                  onPressed: () {
+                    _mutate(() => doc = RuleDoc.of(doc.source));
+                    setState(() => _fromDraft = false);
+                  },
+                  child: const Text('Wersja z huba'),
+                ),
+        ),
+      if (owner != null) note('Reguła z ekranu urządzenia „${_catalog.deviceName(owner)}”. Tam też ją zmienisz.'),
+      if (schedule != null)
+        note('To harmonogram urządzenia „${_catalog.deviceName(schedule.device)}”. Zmienisz go też na jego ekranie.'),
+      if (doc.restartBreaksDelay)
+        note(
+          'Każde kolejne zdarzenie przerwie odliczanie, nawet gdy warunek „jeżeli” nie będzie spełniony.',
+          icon: Icons.warning_amber,
+          key: const Key('blockRestartNote'),
+        ),
+      if (doc.when.any((w) => clockPressCollides(_catalog.device(w.json['device'])?.config, w.json)))
+        note('$clockRadioPressWarning.', icon: Icons.warning_amber),
+    ];
+  }
+
+  /// Komunikat: w telefonie nad regułą (jak w makiecie), w szerokim oknie na dole, gdzie nic nie zasłania.
+  Widget _messageCard({required bool bottom}) {
+    final cs = Theme.of(context).colorScheme;
+    return Positioned(
+      left: 14,
+      right: 14,
+      top: bottom ? null : 10,
+      bottom: bottom ? 18 : null,
+      child: IgnorePointer(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Semantics(
+              liveRegion: true,
+              child: Material(
+                key: const Key('blockMessage'),
+                color: cs.inverseSurface,
+                elevation: 4,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Text(_message!, style: TextStyle(color: cs.onInverseSurface)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _toolbar({bool column = false}) {
+    final actions = _actions();
+    final hint = _slot == null
+        ? null
+        : (RuleDoc.isValueSlot(_slot!)
+              ? 'Puste miejsce: wybierz pomiar (owal).'
+              : 'Puste miejsce: wybierz warunek albo operator.');
+    if (actions.isEmpty && hint == null) return const SizedBox.shrink();
+    final cs = Theme.of(context).colorScheme;
+    final buttons = [
+      if (hint != null) Padding(padding: const EdgeInsets.all(8), child: Text(hint)),
+      for (final a in actions)
+        Padding(
+          padding: const EdgeInsets.all(3),
+          child: OutlinedButton.icon(
+            key: a.key,
+            onPressed: a.run,
+            icon: Icon(a.icon, size: 18),
+            label: Text(a.label),
+            style: column ? OutlinedButton.styleFrom(alignment: Alignment.centerLeft) : null,
+          ),
+        ),
+    ];
+    return column
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: buttons)
+        : Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHigh,
+              border: Border(top: BorderSide(color: cs.outlineVariant)),
+            ),
+            child: SingleChildScrollView(
+              key: const Key('blockTools'),
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              child: Row(children: buttons),
+            ),
+          );
+  }
+
+  Widget _groupButton(int i, {required bool rail}) {
+    final g = _groupList[i], on = i == _group, cs = Theme.of(context).colorScheme;
+    final fill = BlockPalette.fill(g.color);
+    return Semantics(
+      selected: on,
+      button: true,
+      child: InkWell(
+        key: Key('blockGroup-${g.color.name}'),
+        onTap: () => setState(() => _group = i),
+        child: Container(
+          constraints: BoxConstraints(minWidth: rail ? 84 : 66),
+          padding: const EdgeInsets.fromLTRB(4, 7, 4, 5),
+          decoration: BoxDecoration(
+            border: rail
+                ? Border(left: BorderSide(width: 4, color: on ? fill : Colors.transparent))
+                : Border(bottom: BorderSide(width: 3, color: on ? fill : Colors.transparent)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(8)),
+                child: Icon(BlockPalette.icons[g.color], size: 20, color: BlockPalette.onFill(g.color)),
+              ),
+              const SizedBox(height: 2),
+              Text(g.name, style: TextStyle(fontSize: 12, color: on ? cs.onSurface : cs.onSurfaceVariant)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _shelfList(double width) {
+    final g = _groupList[_group];
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(dragDevices: _fingers),
+      child: ListView(
+        key: PageStorageKey('shelf-${g.color.name}'),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+        children: [for (final (i, item) in g.items.indexed) _shelfPiece(i, item, width - 24)],
+      ),
+    );
+  }
+
+  Widget _shelfPiece(int i, ShelfItem item, double width) {
+    final painter = BlockPiecePainter(
+      layoutPiece(item.block, _text, _font, (width / _scale).clamp(200.0, 340.0)),
+      colors: BlockPalette.of(context),
+      scale: _scale,
+    );
+    final key = GlobalObjectKey(item);
+    final (label, _) = switch (item.block) {
+      final IfStep s => (s.otherwise == null ? 'jeżeli … to' : 'jeżeli … to … w przeciwnym razie', 0),
+      final b => (_text.sentence(RuleDoc.empty(), b), 0),
+    };
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        button: true,
+        label: 'Dodaj: $label',
+        onTap: () => addFromShelf(item),
+        excludeSemantics: true,
+        child: RawGestureDetector(
+          key: Key('shelf-$i'),
+          behavior: HitTestBehavior.opaque,
+          gestures: {
+            TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              TapGestureRecognizer.new,
+              (r) => r.onTap = () => addFromShelf(item),
+            ),
+            ..._lifting(
+              (global) => _liftFromShelf(
+                item,
+                global,
+                (key.currentContext!.findRenderObject()! as RenderBox).globalToLocal(global),
+              ),
+            ),
+          },
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: FittedBox(
+              key: key,
+              fit: BoxFit.scaleDown,
+              child: CustomPaint(size: painter.size, painter: painter),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Półka; w czasie przeciągania klocka z reguły jest koszem.
+  Widget _shelf({required bool wide}) {
+    final cs = Theme.of(context).colorScheme, d = _drag;
+    final bin = d != null && !d.fresh;
+    return Material(
+      color: cs.surface,
+      child: Stack(
+        key: _bin,
+        children: [
+          if (wide)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [for (var i = 0; i < _groupList.length; i++) _groupButton(i, rail: true)],
+                  ),
+                ).constrained(88),
+                const VerticalDivider(width: 1),
+                Expanded(child: LayoutBuilder(builder: (_, b) => _shelfList(b.maxWidth))),
+              ],
+            )
+          else
+            Column(
+              children: [
+                SingleChildScrollView(
+                  key: const Key('blockGroups'),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [for (var i = 0; i < _groupList.length; i++) _groupButton(i, rail: false)]),
+                ),
+                Expanded(child: LayoutBuilder(builder: (_, b) => _shelfList(b.maxWidth))),
+              ],
+            ),
+          if (bin)
+            Positioned.fill(
+              child: ColoredBox(
+                color: BlockPalette.fill(BlockColor.note).withValues(alpha: d.overBin ? 1 : 0.9),
+                child: Center(
+                  child: Text(
+                    'Upuść tutaj, żeby usunąć',
+                    key: const Key('blockBin'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: d.overBin ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Prawa kolumna na szerokim oknie: zaznaczony blok i przebieg próby.
+  Widget _side() {
+    final theme = Theme.of(context), b = doc.find(_sel);
+    return Material(
+      color: theme.colorScheme.surface,
+      child: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Text('Zaznaczony blok', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 6),
+          if (_sel == null && _slot == null)
+            const Text('Kliknij blok, żeby go zmienić. Nowe bloki przeciągnij z lewej albo kliknij.')
+          else if (b != null)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_text.sentence(doc, b))),
+          _toolbar(column: true),
+          const Divider(height: 28),
+          Text('Przebieg próby', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 6),
+          if (_trial.isEmpty) const Text('Próba (▶) pokaże blok po bloku, co by się stało. Niczym nie steruje.'),
+          for (final (i, s) in _trial.indexed)
+            if (_trialAt < 0 || i <= _trialAt)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Text(s.text, style: i == _trialAt ? const TextStyle(fontWeight: FontWeight.w600) : null),
+              ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    _scale = (MediaQuery.textScalerOf(context).scale(15) / 15).clamp(1.0, 1.6);
+    _font = Theme.of(context).textTheme.bodyMedium!;
+    return PopScope(
+      canPop: !doc.changed || _saving,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) unawaited(_leave());
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.delete): _deleteSelected,
+          const SingleActivator(LogicalKeyboardKey.backspace): _deleteSelected,
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () => _step(_undo, _redo),
+          const SingleActivator(LogicalKeyboardKey.keyY, control: true): () => _step(_redo, _undo),
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () => _step(_redo, _undo),
+          if (_sel != null || _slot != null) const SingleActivator(LogicalKeyboardKey.escape): () => _select(null),
+        },
+        child: Focus(
+          focusNode: _focus,
+          autofocus: true,
+          child: Scaffold(
+            resizeToAvoidBottomInset: false,
+            appBar: AppBar(
+              titleSpacing: 0,
+              title: Semantics(
+                button: true,
+                child: InkWell(
+                  key: const Key('blockTitle'),
+                  onTap: _rename,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text(
+                      doc.name.isEmpty ? _newRuleName : doc.name,
+                      style: size.width < blockWideWidth
+                          ? Theme.of(context).textTheme.titleSmall?.copyWith(height: 1.15)
+                          : Theme.of(context).textTheme.titleMedium,
+                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                for (final (key, tip, icon, on) in [
+                  ('undo', 'Cofnij', Icons.undo, _undo.isEmpty ? null : () => _step(_undo, _redo)),
+                  ('redo', 'Ponów', Icons.redo, _redo.isEmpty ? null : () => _step(_redo, _undo)),
+                  (
+                    'trial',
+                    _trialAt >= 0 ? 'Przerwij próbę' : 'Próba (niczym nie steruje)',
+                    _trialAt >= 0 ? Icons.stop : Icons.play_arrow_outlined,
+                    _toggleTrial,
+                  ),
+                ])
+                  IconButton(
+                    key: Key('block-$key'),
+                    tooltip: tip,
+                    visualDensity: const VisualDensity(horizontal: -2),
+                    icon: Icon(icon),
+                    onPressed: on,
+                  ),
+                FilledButton(
+                  key: const Key('blockSave'),
+                  onPressed: _saving ? null : _save,
+                  style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16)),
+                  child: const Text('Zapisz'),
+                ),
+                PopupMenuButton<String>(
+                  key: const Key('blockMenu'),
+                  onSelected: _menu,
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'rename', child: Text('Zmień nazwę')),
+                    CheckedPopupMenuItem(value: 'enabled', checked: doc.enabled, child: const Text('Włączona')),
+                    const PopupMenuItem(value: 'mode', child: Text('Gdy reguła już trwa…')),
+                    if (widget.openForm != null && !doc.hasUnknown)
+                      const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
+                    if (!_isNew && !doc.changed && widget.service.isLocal)
+                      const PopupMenuItem(value: 'run', child: Text('Uruchom naprawdę…')),
+                  ],
+                ),
+              ],
+            ),
+            body: LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth >= blockWideWidth, side = box.maxWidth >= 1120;
+                final canvas = Expanded(
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: KeyedSubtree(
+                          key: _viewport,
+                          child: LayoutBuilder(builder: (_, b) => _canvasView(b)),
+                        ),
+                      ),
+                      if (_message != null) _messageCard(bottom: wide),
+                    ],
+                  ),
+                );
+                final middle = Column(children: [..._notes(), canvas, if (!side) _toolbar()]);
+                if (!wide) {
+                  // Półka jak w makiecie, na niskim ekranie trochę niższa.
+                  final shelf = (size.height * 0.31).clamp(170.0, 238.0);
+                  return SafeArea(
+                    top: false,
+                    child: Column(
+                      children: [
+                        Expanded(child: middle),
+                        const Divider(height: 1),
+                        SizedBox(height: shelf, child: _shelf(wide: false)),
+                      ],
+                    ),
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(width: 400, child: _shelf(wide: true)),
+                    const VerticalDivider(width: 1),
+                    Expanded(child: middle),
+                    if (side) ...[const VerticalDivider(width: 1), SizedBox(width: 300, child: _side())],
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+extension on Widget {
+  Widget constrained(double width) => SizedBox(width: width, child: this);
+}
+
+/// Podniesiony klocek: przekazuje ruch palca edytorowi.
+class _BlockDrag extends Drag {
+  _BlockDrag(this.editor);
+
+  final BlockEditorScreenState editor;
+
+  @override
+  void update(DragUpdateDetails details) => editor._dragTo(details.globalPosition);
+
+  @override
+  void end(DragEndDetails details) => editor._drop();
+
+  @override
+  void cancel() => editor._drop(cancel: true);
+}
+
+class _CanvasPainter extends CustomPainter {
+  _CanvasPainter(this.scene, this.scale, this.colors, this.nodes);
+
+  final BlockScene scene;
+  final double scale;
+  final BlockPalette colors;
+  final List<CustomPainterSemantics> nodes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = colors.work);
+    final dot = Paint()..color = colors.dot;
+    for (var y = 10.0; y < size.height; y += 20) {
+      for (var x = 10.0; x < size.width; x += 20) {
+        canvas.drawCircle(Offset(x, y), 1.2, dot);
+      }
+    }
+    canvas.scale(scale);
+    scene.paint(canvas);
+  }
+
+  @override
+  SemanticsBuilderCallback get semanticsBuilder =>
+      (_) => nodes;
+
+  @override
+  bool shouldRepaint(_CanvasPainter old) => true;
+
+  @override
+  bool shouldRebuildSemantics(_CanvasPainter old) => true;
+}

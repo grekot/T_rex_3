@@ -385,9 +385,16 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   Set huba `timerAdd` / `timerCancel` (`HubTimers`). Timery z State huba (`timers`); hub bez tego pola - opcji nie ma.
 - **Automatyki**: w domu wprost w hubie (`/api/automations`: diagnostyka - pominięte reguły, wschód/zachód, czas;
   „Uruchom teraz”; dziennik), poza domem `homes/{h}/automations/{id}` z `updatedAt` i Set `{"reload":true}`.
-  Edytor: kiedy (godzina z dniami, wschód/zachód z przesunięciem, stan urządzenia z „przez N s”, przycisk / wejście
-  węzła krótko / podwójnie / długo albo od razu `down` / `up` / `change`, po scenie), tylko jeśli (pora, dni, dzień / noc, stan), wtedy (ustaw urządzenie -
-  także „Przełącz” kanału: `toggle` / `toggleN`, przerwa, scena, powiadomienie z wagą, wpis w dzienniku, krok
+  Edytor z puzli (`lib/blocks/`): blok „Kiedy”, pod nim kroki, warunki w sześciokątach, pomiary w owalach. Klocek
+  podnosi się po przytrzymaniu (myszą od razu), dotknięcie klocka na półce dokłada go bez przeciągania; dotknięcie
+  białego pola - wybór z listy urządzeń. Pojedyncze „jeżeli … to” zapisuje się w `if` reguły. Próba ▶ liczy przebieg
+  w telefonie i niczym nie steruje. Niezapisana reguła zostaje jako szkic na tym urządzeniu. Blok, którego aplikacja nie zna, jest
+  szary i zapisuje się bez zmian; bloki spoza podstawowych pokazują się dopiero, gdy hub poda je w `blocks`. Szerokie
+  okno: półka z lewej, po prawej zaznaczony blok i przebieg próby, Delete, Ctrl+Z / Ctrl+Y.
+  „Edytuj w formularzu” (menu reguły) - dawny edytor: kiedy (godzina z dniami, wschód/zachód z przesunięciem, stan
+  urządzenia z „przez N s”, przycisk / wejście węzła krótko / podwójnie / długo albo od razu `down` / `up` / `change`,
+  po scenie), tylko jeśli (pora, dni, dzień / noc, stan), wtedy (ustaw urządzenie - także „Przełącz” kanału:
+  `toggle` / `toggleN`, przerwa, scena, powiadomienie z wagą, wpis w dzienniku, krok
   „Jeśli…”: `{"if":[warunki],"then":[…],"else":[…]}` - warunki jak „tylko jeśli” bez „trwa od”, najwyżej 2 poziomy,
   dotknięcie bloku go edytuje); przerwa także z ułamkiem, tryb „Nowe wyzwolenie liczy od nowa” (`mode: restart`);
   opisy z nazwami kanałów i wejść z modułu; błędną regułę hub odrzuca z listą problemów. „Z szablonu”
@@ -767,7 +774,10 @@ flutter test
   `softap_ui_test.dart`: kreator „Urządzenie bez Bluetootha”.
 - `hub_test.dart`: API huba na atrapie (wykrywanie, dodawanie, sterowanie, `202 pending`, Tuya, automatyki i sceny
   z `updatedAt`, błędna reguła, dziennik, czas), automatyki w domu i przez chmurę (`reload`), przypisanie węzła,
-  powiadomienia; `automations_ui_test.dart`: edytor automatyki (słońce → powiadomienie, odrzucona reguła).
+  powiadomienia; `automations_ui_test.dart`: formularz automatyki (słońce → powiadomienie, odrzucona reguła).
+- `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
+  `support/automatyzacje-przyklady.json`), układ, półka, próba, szkice, dotyk, przeciąganie palcem i myszą, skróty;
+  zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
 - `pc_token_test.dart`: kod komputera i wysyłka tokenów na atrapę `pair_pc.py` (403, 410).
 - `homes_test.dart`: dom, zaproszenie, dołączenie jedną operacją (klucze jak w regułach), wygasły kod, wyjście z domu,
   `deviceIndex` (właściciel / domownik), zmiana i odebranie uprawnień; `_all` i wyjątki; `describe` (klucze z kropką, Set); pulpity (JSON z kontraktu, chmura + kopia
@@ -825,6 +835,9 @@ lib/
                                softap_transport (HTTP w sieci HA_*, łączenie z siecią przez kanał natywny)
   controllers/                 DeviceController (wspólny, poziom dostępu) → ThermostatController, LightController;
                                DeviceHub (urządzenia domu), HomeSession (bieżący dom), field_errors
+  blocks/                      edytor automatyki z puzli: block_model (reguła ↔ bloki, czysty Dart), block_catalog
+                               (urządzenia do wyboru), block_text, block_layout (kształty), block_shelf, block_trial,
+                               block_drafts, block_sheets (wybór wartości), block_editor_screen
   background/                  alarmy (alerts.dart) i WorkManager (alert_worker.dart)
   home_widgets/                widżety na ekranie Androida: widget_cells (stan → kratki), widget_runtime (połączenia,
                                dotknięcia), widget_service (silnik usługi), widget_config (ekran wyboru)

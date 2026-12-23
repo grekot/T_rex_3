@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../blocks/block_catalog.dart';
+import '../blocks/block_drafts.dart';
+import '../blocks/block_editor_screen.dart';
 import '../controllers/device_controller.dart';
 import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
@@ -165,7 +168,7 @@ String describeAction(DeviceHub hub, Json j) {
 
 /// „Automatyki” huba: lista z włącznikiem, diagnostyka (problemy, wschód/zachód, czas), uruchom teraz, dziennik.
 class AutomationsScreen extends StatefulWidget {
-  const AutomationsScreen({super.key, required this.hub, required this.controller, this.service});
+  const AutomationsScreen({super.key, required this.hub, required this.controller, this.service, this.drafts});
 
   final DeviceHub hub;
 
@@ -174,6 +177,7 @@ class AutomationsScreen extends StatefulWidget {
 
   /// Do testów.
   final HubAutomations? service;
+  final RuleDrafts? drafts;
 
   @override
   State<AutomationsScreen> createState() => _AutomationsScreenState();
@@ -182,6 +186,11 @@ class AutomationsScreen extends StatefulWidget {
 class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing {
   late HubAutomations _service;
   Future<AutomationsInfo>? _load;
+  AutomationsInfo? _info;
+
+  /// Niezapisane reguły z edytora puzli (tylko w tym urządzeniu).
+  late final _drafts = widget.drafts ?? RuleDrafts(widget.hub.homeId);
+  Map<String, Json> _draftRules = const {};
 
   @override
   DeviceHub get hub => widget.hub;
@@ -194,12 +203,15 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     _service =
         widget.service ??
         HubAutomations(hub: widget.controller, store: cloud.available ? cloud.store : null, homeId: cloud.homeId);
-    _load = _service.load();
+    _reload();
   }
 
-  void _reload() => setState(() {
-    _load = _service.load();
-  });
+  void _reload() {
+    setState(() {
+      _load = _service.load().then((i) => _info = i);
+    });
+    _loadDrafts();
+  }
 
   void _snack(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
 
@@ -262,13 +274,34 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     );
   }
 
-  Future<void> _edit([Automation? a]) async {
+  /// Edytor z puzli; [draft] = szkic nowej reguły.
+  Future<void> _edit({Automation? a, String? draft, AutomationsInfo? info}) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => AutomationEditorScreen(hub: widget.hub, service: _service, initial: a),
+        builder: (_) => BlockEditorScreen(
+          hub: widget.hub,
+          service: _service,
+          initial: a,
+          draftId: draft,
+          info: info ?? const AutomationsInfo(),
+          drafts: _drafts,
+          openForm: _form,
+        ),
       ),
     );
-    if (saved == true) _reload();
+    if (!mounted) return;
+    saved == true ? _reload() : _loadDrafts();
+  }
+
+  Future<bool?> _form(BuildContext context, Automation a) => Navigator.of(context).push<bool>(
+    MaterialPageRoute(
+      builder: (_) => AutomationEditorScreen(hub: widget.hub, service: _service, initial: a),
+    ),
+  );
+
+  Future<void> _loadDrafts() async {
+    final d = await _drafts.load();
+    if (mounted) setState(() => _draftRules = d);
   }
 
   Future<void> _menu(Automation a, String action) async {
@@ -277,8 +310,13 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
         case 'run':
           await _service.run(a.id);
           _snack('Uruchomiono „${a.name}”.');
+        case 'form':
+          if (await _form(context, a) != true) return;
+          await _drafts.put(a.id, null);
+          _reload();
         case 'delete':
           await _service.remove(a.id);
+          await _drafts.put(a.id, null);
           _reload();
       }
     } on ThermostatException catch (e) {
@@ -318,7 +356,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
       floatingActionButton: FloatingActionButton.extended(
         key: const Key('newAutomation'),
         heroTag: null,
-        onPressed: () => _edit(),
+        onPressed: () => _edit(info: _info),
         icon: const Icon(Icons.add),
         label: const Text('Automatyka'),
       ),
@@ -367,6 +405,23 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                   leading: Icon(Icons.error_outline, color: cs.error),
                   title: Text('Pominięta: $p', style: TextStyle(color: cs.error)),
                 ),
+              for (final d in _draftRules.entries)
+                if (d.key.startsWith(RuleDrafts.newPrefix))
+                  ListTile(
+                    key: Key('draft-${d.key}'),
+                    leading: const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Icon(Icons.edit_note)),
+                    title: Text('${d.value['name'] ?? ''}'),
+                    subtitle: const Text('Szkic - hub go jeszcze nie zna'),
+                    onTap: () => _edit(draft: d.key, info: info),
+                    trailing: IconButton(
+                      tooltip: 'Usuń szkic',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        await _drafts.put(d.key, null);
+                        await _loadDrafts();
+                      },
+                    ),
+                  ),
               if (info.items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(16),
@@ -385,6 +440,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                   title: Text(a.name),
                   subtitle: Text(
                     [
+                      if (_draftRules.containsKey(a.id)) 'Szkic niezapisanych zmian',
                       ...a.when.map((t) => describeTrigger(widget.hub, t)),
                       if (a.then.isNotEmpty)
                         '→ ${describeAction(widget.hub, a.then.first)}${a.then.length > 1 ? '…' : ''}',
@@ -392,10 +448,11 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  onTap: () => _edit(a),
+                  onTap: () => _edit(a: a, info: info),
                   trailing: PopupMenuButton<String>(
                     onSelected: (v) => _menu(a, v),
                     itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'form', child: Text('Edytuj w formularzu')),
                       if (_service.isLocal) const PopupMenuItem(value: 'run', child: Text('Uruchom teraz')),
                       const PopupMenuItem(value: 'delete', child: Text('Usuń')),
                     ],
@@ -515,16 +572,15 @@ class _AutomationEditorScreenState extends State<AutomationEditorScreen> with _R
 
   Future<void> _save() async {
     final name = _name.text.trim();
-    final a = Automation(
-      id: widget.initial?.id ?? hubDocId(name),
+    // Z kopii: `owner` i pola, których formularz nie zna, zostają.
+    final a = (widget.initial ?? Automation(id: '', name: name)).copyWith(
+      id: (widget.initial?.id ?? '').isEmpty ? hubDocId(name) : null,
       name: name,
       enabled: _enabled,
       when: _when,
       conditions: _if,
       then: _then,
       mode: _mode,
-      // Automatyka z ekranu urządzenia (np. przycisk zegara) zostaje przy nim.
-      owner: widget.initial?.owner,
     );
     setState(() {
       _saving = true;
@@ -807,9 +863,6 @@ class _BranchEditorScreenState extends State<BranchEditorScreen> with _RuleEditi
   }
 }
 
-/// Punkty huba w regułach: pogoda, słońce i księżyc, powietrze (pkt 11).
-const _skyPrefixes = ['weather.', 'astro.', 'air.'];
-
 /// Wspólne dla edytora automatyki i bloku „Jeśli…”: wybór urządzeń, warunki, akcje, sekcje listy.
 mixin _RuleEditing<W extends StatefulWidget> on State<W> {
   DeviceHub get hub;
@@ -900,22 +953,7 @@ mixin _RuleEditing<W extends StatefulWidget> on State<W> {
     if (d == null || !mounted) return null;
     var points = await pointsOf(hub, d);
     if (d.type.wire == 'hub') {
-      // Z opisu huba tylko odczyty pogody, słońca i powietrza; bez opisu - zapasowe wg State huba.
-      points = [
-        for (final p in points)
-          if (_skyPrefixes.any(p.key.startsWith) && (p.kind == PointKind.sensor || p.kind == PointKind.status)) p,
-      ];
-      if (points.isEmpty) {
-        final s = hub.controller(d.id)?.stateJson ?? const {};
-        points = [
-          if (s.containsKey('weather'))
-            for (final k in ['temp', 'hum', 'wind', 'gust', 'rain3h', 'tMin24h']) fallbackPoint('weather.$k'),
-          if (s.containsKey('astro'))
-            for (final k in ['moonIllum', 'fullMoonToday']) fallbackPoint('astro.$k'),
-          if (s.containsKey('air'))
-            for (final k in ['aqi', 'pm25', 'pm10', 'uv']) fallbackPoint('air.$k'),
-        ];
-      }
+      points = hubRulePoints(points, hub.controller(d.id)?.stateJson);
     }
     points = [
       for (final p in points)
