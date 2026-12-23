@@ -14,6 +14,7 @@ import 'package:homeautomation/models/device_type.dart';
 import 'package:homeautomation/models/json_utils.dart';
 
 import '../tool/fake/fake_thermostat_server.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -98,9 +99,7 @@ void main() {
       codec: rawCodec,
     );
     await c.connect();
-    for (var i = 0; i < 100 && c.device.fwId == null; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await until(() => c.device.fwId != null, 'fwId z /api/info');
     expect(c.device.typeLabel, 'Aura Radio');
     expect(c.device.type, DeviceType.clock);
     expect((await store.devices()).single.fwId, 'deskclock-n16r8');

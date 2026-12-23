@@ -22,6 +22,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import '../tool/fake/fake_thermostat_server.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -76,9 +77,7 @@ void main() {
       cloud: NoCloudAccess(),
     );
     await hub.load();
-    for (var i = 0; i < 100 && hub.devices.any((d) => hub.controller(d.id)?.isLocal != true); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await until(() => hub.devices.every((d) => hub.controller(d.id)?.isLocal == true), 'połączenia lokalne');
     final manifest = {
       'v': 1,
       'generated': '2026-11-02T10:00:00Z',
@@ -158,7 +157,12 @@ void main() {
           'state': 'idle',
         },
       ]);
-      final view = (await updates.hubs()).single;
+      // Pusta lista = hub nie zdążył odpowiedzieć w limicie czasu zapytania.
+      var views = await updates.hubs();
+      for (var i = 0; i < 10 && views.isEmpty; i++) {
+        views = await updates.hubs();
+      }
+      final view = views.single;
       expect((view.hubId, view.names['swiatlo-1']), ('hub-51e96c', 'Lampa'));
       expect(view.updates.devices.map((d) => d.selectable), [true, false], reason: 'drugi - hub jeszcze pobiera plik');
       expect(view.updates.devices.first.twoSteps, isTrue);

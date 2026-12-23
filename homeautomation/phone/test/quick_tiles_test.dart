@@ -21,6 +21,8 @@ import 'package:homeautomation/models/json_utils.dart';
 import 'package:homeautomation/models/light.dart';
 import 'package:homeautomation/models/set_values.dart';
 
+import 'support/until.dart';
+
 class _NoDiscovery extends ThermostatDiscovery {
   @override
   Stream<List<DiscoveredDevice>> watch() => const Stream.empty();
@@ -120,7 +122,10 @@ void main() {
         ),
       ),
     );
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    for (var i = 0; i < 200 && find.text('Nie ustawiono').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
     expect(find.text('Nie ustawiono'), findsNWidgets(4));
 
@@ -153,12 +158,14 @@ void main() {
     runtime.update([
       const HomeWidgetConfig(id: -1, homeId: HomeWidgetConfig.localHome, items: [HomeWidgetItem.output('lampa', 'on')]),
     ]);
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(((renders.last['-1'] as List).single as Map)['subtitle'], 'Wyłączone');
+    Object? tile(String key) => switch (renders.lastOrNull?['-1']) {
+      [final Map<String, dynamic> t] => t[key],
+      _ => null,
+    };
+    await until(() => tile('subtitle') == 'Wyłączone', 'kratka ze stanem lampy');
     await runtime.tap(-1, 0);
     expect(conn.sent.last, {'on': true});
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(((renders.last['-1'] as List).single as Map)['active'], true);
+    await until(() => tile('active') == true, 'kratka po włączeniu');
     runtime.dispose();
   });
 }
