@@ -1,12 +1,14 @@
-// Podgląd strony z edytorem automatyk na wymyślonym domu: bez konta, bez internetu i bez prawdziwego huba.
+// Podgląd strony WWW na wymyślonym domu: bez konta, bez internetu i bez prawdziwego huba.
 // Osobne wejście, więc zwykła budowa (lib/main_web.dart) go nie zawiera. Uruchomienie: node tools/www.mjs --demo
-// Adres przyjmuje ?hub=offline|old|picky|mute|confirms|late.
+// Adres przyjmuje ?hub=offline|old|picky|mute|confirms|late oraz ?sonoffs=old (hub sprzed 0.3.65).
+// Logowanie eWeLink udaje demo-ewelink.html - podgląd nie łączy się z eWeLink.
 
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:homeautomation/data/cloud_access.dart';
+import 'package:homeautomation/web/login_tab.dart';
 import 'package:homeautomation/web/web_app.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -19,13 +21,14 @@ Future<void> main() async {
   // „Baza” przetrwa odświeżenie strony.
   final saved = await _prefs.getString('demo_rules');
   final home = DemoHome(
+    sonoffs: Uri.base.queryParameters['sonoffs'] != 'old',
     hub: DemoHub.values.asNameMap()[Uri.base.queryParameters['hub']] ?? DemoHub.ok,
     rules: saved == null
         ? null
         : {for (final e in (jsonDecode(saved) as Map).entries) '${e.key}': (e.value as Map).cast<String, dynamic>()},
   )..keepAlive();
   home.store.watch('homes/dom/automations').listen((v) => _prefs.setString('demo_rules', jsonEncode(v ?? const {})));
-  runApp(AutomationsWebApp(account: _DemoAccount(home, await _prefs.getBool('demo_user') ?? false)));
+  runApp(HomeWebApp(account: _DemoAccount(home, await _prefs.getBool('demo_user') ?? false), loginTab: _DemoTab.new));
 }
 
 class _DemoAccount implements WebAccount {
@@ -59,7 +62,7 @@ class _DemoAccount implements WebAccount {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.extension_outlined, size: 64),
+          const Icon(Icons.home_outlined, size: 64),
           const SizedBox(height: 12),
           const Text('Podgląd na wymyślonym domu'),
           const SizedBox(height: 16),
@@ -67,5 +70,19 @@ class _DemoAccount implements WebAccount {
         ],
       ),
     ),
+  );
+}
+
+/// Prawdziwa karta i prawdziwy powrót, tylko zamiast strony eWeLink otwiera się udawana.
+class _DemoTab implements LoginTab {
+  @override
+  bool open(Uri page) => openLoginTab().open(
+    Uri.base
+        .resolve('demo-ewelink.html')
+        .replace(
+          queryParameters: {
+            for (final k in const ['state', 'redirectUrl']) k: page.queryParameters[k]!,
+          },
+        ),
   );
 }

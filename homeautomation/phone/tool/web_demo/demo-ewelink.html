@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Udawane eWeLink (podgląd)</title>
+  <style>body { font: 18px/1.5 system-ui, sans-serif; margin: 15vh auto; max-width: 30em; padding: 0 1.5em; } button { font: inherit; padding: .5em 1em; margin: .5em .5em 0 0; }</style>
+</head>
+<body>
+  <h1>Udawane eWeLink</h1>
+  <p>To podgląd na wymyślonym domu. Prawdziwa strona eWeLink prosi tu o konto i hasło.</p>
+  <button id="ok">Zaloguj</button><button id="bad">Zaloguj, ale z przeterminowanym kodem</button>
+  <script>
+    var q = new URLSearchParams(location.search);
+    function go(code) {
+      var to = new URL(q.get("redirectUrl"));
+      to.searchParams.set("code", code);
+      to.searchParams.set("region", "eu");
+      to.searchParams.set("state", q.get("state"));
+      location.replace(to);
+    }
+    document.getElementById("ok").onclick = function () { go("demo-kod"); };
+    document.getElementById("bad").onclick = function () { go("zly-kod"); };
+  </script>
+</body>
+</html>

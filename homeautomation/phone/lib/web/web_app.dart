@@ -1,4 +1,4 @@
-// Strona z samym edytorem automatyk: logowanie, dom, lista, puzle. Rozmawia tylko z bazą w chmurze.
+// Strona WWW: logowanie, dom i działy (Sonoffy, automatyzacje). Rozmawia tylko z bazą w chmurze.
 
 import 'dart:async';
 
@@ -21,7 +21,13 @@ import '../models/home.dart';
 import '../models/hub.dart';
 import '../ui/automations_screen.dart';
 import '../ui/sync_card.dart';
+import 'login_tab.dart';
+import 'sonoff_hub.dart';
 import 'web_automations.dart';
+import 'web_home.dart';
+import 'web_page.dart';
+import 'web_sonoff_screen.dart';
+import 'web_sonoffs.dart';
 import 'web_store.dart';
 
 /// Konto na stronie; w podglądzie na przykładowym domu podstawia się własne.
@@ -37,8 +43,8 @@ abstract class WebAccount {
   Widget login();
 }
 
-class AutomationsWebApp extends StatefulWidget {
-  const AutomationsWebApp({super.key, required this.account, this.data, this.service});
+class HomeWebApp extends StatefulWidget {
+  const HomeWebApp({super.key, required this.account, this.data, this.service, this.loginTab});
 
   /// null = strona zbudowana bez konfiguracji Firebase.
   final WebAccount? account;
@@ -47,11 +53,14 @@ class AutomationsWebApp extends StatefulWidget {
   /// Do testów: krótsze czasy.
   final WebAutomations Function(DeviceController<Object?, Object?> hub, CloudAccess cloud)? service;
 
+  /// Do testów i podglądu: udawane logowanie eWeLink zamiast prawdziwej karty.
+  final LoginTab Function()? loginTab;
+
   @override
-  State<AutomationsWebApp> createState() => _AutomationsWebAppState();
+  State<HomeWebApp> createState() => _HomeWebAppState();
 }
 
-class _AutomationsWebAppState extends State<AutomationsWebApp> {
+class _HomeWebAppState extends State<HomeWebApp> {
   late final BrowserData _data = widget.data ?? BrowserData();
   late final Stream<String?>? _user = widget.account?.user;
   String? _uid;
@@ -59,7 +68,7 @@ class _AutomationsWebAppState extends State<AutomationsWebApp> {
 
   @override
   Widget build(BuildContext context) => AppShell(
-    title: 'Automatyki - HomeAutomation',
+    title: 'HomeAutomation',
     home: _user == null
         ? const _Notice(text: 'Ta strona została zbudowana bez konfiguracji Firebase, więc nie ma jak się zalogować.')
         : StreamBuilder<String?>(
@@ -80,6 +89,7 @@ class _AutomationsWebAppState extends State<AutomationsWebApp> {
                 cloud: _cloud!,
                 data: _data,
                 service: widget.service,
+                loginTab: widget.loginTab,
                 signOut: widget.account!.signOut,
               );
             },
@@ -104,7 +114,7 @@ class _Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: title ?? const Text('Automatyki'), actions: actions),
+    appBar: AppBar(title: title ?? const Text('HomeAutomation'), actions: actions),
     body: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
@@ -126,14 +136,22 @@ class _Notice extends StatelessWidget {
   );
 }
 
-/// Domy konta; jest dom → jego automatyki.
+/// Domy konta; jest dom → jego działy.
 class _HomeGate extends StatefulWidget {
-  const _HomeGate({super.key, required this.cloud, required this.data, required this.signOut, this.service});
+  const _HomeGate({
+    super.key,
+    required this.cloud,
+    required this.data,
+    required this.signOut,
+    this.service,
+    this.loginTab,
+  });
 
   final CloudAccess cloud;
   final BrowserData data;
   final Future<void> Function() signOut;
   final WebAutomations Function(DeviceController<Object?, Object?> hub, CloudAccess cloud)? service;
+  final LoginTab Function()? loginTab;
 
   @override
   State<_HomeGate> createState() => _HomeGateState();
@@ -217,21 +235,22 @@ class _HomeGateState extends State<_HomeGate> {
           retry: s.load,
         );
       }
-      final title = Text('Automatyki · ${home.name}');
+      final title = Text('HomeAutomation · ${home.name}');
       if (!s.isOwner) {
         return _Notice(
           title: title,
-          text: 'Automatyki przez internet widzi i zmienia tylko właściciel domu „${home.name}”.',
+          text: 'Ustawienia domu „${home.name}” przez internet zmienia tylko jego właściciel.',
           actions: [_menu()],
         );
       }
-      return _HomeAutomations(
+      return _HomeSections(
         key: ValueKey(home.id),
         cloud: widget.cloud,
         home: home,
         title: title,
         menu: _menu(),
         service: widget.service,
+        loginTab: widget.loginTab,
       );
     },
   );
@@ -243,14 +262,15 @@ class _NoDiscovery extends ThermostatDiscovery {
   Stream<List<DiscoveredThermostat>> watch() => const Stream.empty();
 }
 
-class _HomeAutomations extends StatefulWidget {
-  const _HomeAutomations({
+class _HomeSections extends StatefulWidget {
+  const _HomeSections({
     super.key,
     required this.cloud,
     required this.home,
     required this.title,
     required this.menu,
     this.service,
+    this.loginTab,
   });
 
   final CloudAccess cloud;
@@ -258,14 +278,18 @@ class _HomeAutomations extends StatefulWidget {
   final Widget title;
   final Widget menu;
   final WebAutomations Function(DeviceController<Object?, Object?> hub, CloudAccess cloud)? service;
+  final LoginTab Function()? loginTab;
 
   @override
-  State<_HomeAutomations> createState() => _HomeAutomationsState();
+  State<_HomeSections> createState() => _HomeSectionsState();
 }
 
-class _HomeAutomationsState extends State<_HomeAutomations> {
+class _HomeSectionsState extends State<_HomeSections> {
   late final DeviceHub _hub;
+  final _nav = GlobalKey<NavigatorState>();
   WebAutomations? _service;
+  WebSonoffs? _sonoffs;
+  WebSection? _open;
 
   @override
   void initState() {
@@ -283,6 +307,7 @@ class _HomeAutomationsState extends State<_HomeAutomations> {
   @override
   void dispose() {
     _service?.dispose();
+    _sonoffs?.dispose();
     _hub.dispose();
     super.dispose();
   }
@@ -292,31 +317,119 @@ class _HomeAutomationsState extends State<_HomeAutomations> {
     listenable: _hub,
     builder: (context, _) {
       final hub = _hub.hubs.firstOrNull;
-      // Lista bloków huba przychodzi z jego stanem, więc czekamy na pierwszą odpowiedź.
+      // Lista bloków huba przychodzi z jego stanem, więc czekamy na pierwszą odpowiedź. Później już nie: ponowne
+      // wczytanie listy albo zerwane połączenie zamknęłoby otwarty ekran w połowie pracy.
+      final started = hub != null && _service != null;
+      if (started) return _sections(hub);
       if (!_hub.loaded || _hub.cloudLoading || hub?.phase == ConnectPhase.connecting) return const _Busy();
       if (hub == null) {
         final failed = _hub.cloudError;
         return _Notice(
           title: widget.title,
-          text: failed ?? 'W tym domu nie ma huba, a automatyki wykonuje hub. Dodaj go w aplikacji HomeAutomation.',
+          text:
+              failed ??
+              'W tym domu nie ma huba, a to on obsługuje Sonoffy i automatyzacje. Dodaj go w aplikacji HomeAutomation.',
           actions: [widget.menu],
           retry: failed == null ? null : _hub.load,
         );
       }
-      final service = _service ??=
-          widget.service?.call(hub, widget.cloud) ??
-          WebAutomations(hub: hub, store: widget.cloud.store, homeId: widget.home.id);
-      return AutomationsScreen(
-        hub: _hub,
-        controller: hub,
-        service: service,
-        blocksOnly: true,
-        title: widget.title,
-        banner: HubBanner(hub: hub, service: service),
-        actions: [widget.menu],
-        refresh: service.settled,
-      );
+      return _sections(hub);
     },
+  );
+
+  Widget _sections(DeviceController<Object?, Object?> hub) {
+    final service = _service ??=
+        widget.service?.call(hub, widget.cloud) ??
+        WebAutomations(hub: hub, store: widget.cloud.store, homeId: widget.home.id);
+    final sonoffs = _sonoffs ??= WebSonoffs(
+      devices: _hub,
+      hub: hub,
+      cloud: widget.cloud,
+      api: CloudSonoffHub(hub: hub, store: widget.cloud.store, homeId: widget.home.id),
+      loginTab: widget.loginTab ?? openLoginTab,
+    );
+    final sections = [
+      WebSection(
+        id: 'sonoffs',
+        title: 'Sonoffy',
+        description: 'Dodawanie z konta eWeLink, nazwy, pokoje i przełączniki.',
+        icon: Icons.electrical_services,
+        listen: sonoffs,
+        status: () => _sonoffStatus(sonoffs.items),
+        build: (_) => SonoffScreen(service: sonoffs, actions: [widget.menu]),
+      ),
+      WebSection(
+        id: 'automations',
+        title: 'Automatyzacje',
+        description: 'Co dzieje się samo: światła, godziny i czujniki, układane z puzli.',
+        icon: Icons.extension_outlined,
+        build: (_) => AutomationsScreen(
+          hub: _hub,
+          controller: hub,
+          service: service,
+          blocksOnly: true,
+          title: const Text('Automatyzacje'),
+          banner: HubBanner(hub: hub, service: service),
+          actions: [widget.menu],
+          refresh: service.settled,
+        ),
+      ),
+    ];
+    final open = sections.where((s) => s.id == _open?.id).firstOrNull;
+    // Osobny nawigator: zmiana domu i wylogowanie zamykają wszystkie jego ekrany naraz.
+    return NavigatorPopHandler(
+      onPopWithResult: (_) => unawaited(_nav.currentState!.maybePop()),
+      child: Navigator(
+        key: _nav,
+        pages: [
+          MaterialPage(
+            key: const ValueKey('start'),
+            child: WebHomePage(
+              title: widget.title,
+              actions: [widget.menu],
+              banner: _HubLine(hub: hub),
+              sections: sections,
+              open: (s) => setState(() => _open = s),
+            ),
+          ),
+          if (open != null)
+            MaterialPage(
+              key: ValueKey(open.id),
+              child: Builder(builder: open.build),
+            ),
+        ],
+        onDidRemovePage: (page) {
+          if (page.key == ValueKey(_open?.id)) setState(() => _open = null);
+        },
+      ),
+    );
+  }
+
+  static String _sonoffStatus(List<Sonoff> items) {
+    if (items.isEmpty) return 'Żaden nie jest jeszcze dodany';
+    final bad = items.where((s) => s.badKey).length;
+    final off = items.where((s) => !s.online && !s.badKey && !s.waiting).length;
+    return ['Dodane: ${items.length}', if (off > 0) 'offline: $off', if (bad > 0) 'zły klucz: $bad'].join(', ');
+  }
+}
+
+/// Na stronie startowej: czy hub jest w internecie.
+class _HubLine extends StatelessWidget {
+  const _HubLine({required this.hub});
+
+  final DeviceController<Object?, Object?> hub;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: hub,
+    builder: (context, _) => hub.live
+        ? const WebNote('Hub jest online.', key: Key('webHubLine'), icon: Icons.cloud_done_outlined)
+        : WebNote(
+            'Hub jest offline.${HubBanner.lastSeen(hub)} Zmiany w automatyzacjach poczekają, a Sonoffów na razie nie '
+            'da się dodać ani przełączyć.',
+            key: const Key('webHubLine'),
+            icon: Icons.cloud_off_outlined,
+          ),
   );
 }
 
@@ -334,13 +447,17 @@ class HubBanner extends StatelessWidget {
     return m < 48 * 60 ? ' Ostatnio widziany ${m ~/ 60} godz. temu.' : ' Ostatnio widziany ${m ~/ (24 * 60)} dni temu.';
   }
 
+  static String lastSeen(DeviceController<Object?, Object?> hub) {
+    final c = hub.connection;
+    return _ago(c is CloudConnection ? c.lastSeen : null);
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([hub, service.note]),
     builder: (context, _) {
       final cs = Theme.of(context).colorScheme;
       final failed = hub.phase == ConnectPhase.failed, live = hub.live;
-      final conn = hub.connection;
       final note = service.note.value, missing = service.missing ?? 0;
       final bad = note?.kind == SyncKind.rejected;
       return Column(
@@ -354,7 +471,7 @@ class HubBanner extends StatelessWidget {
                   ? 'Zmiany zapisują się w chmurze, a hub je stamtąd pobiera.'
                   : failed
                   ? 'Hub nie wysłał jeszcze danych do chmury. Zmiany pobierze, gdy się połączy.'
-                  : 'Zmiany poczekają w chmurze, aż wróci.${_ago(conn is CloudConnection ? conn.lastSeen : null)}',
+                  : 'Zmiany poczekają w chmurze, aż wróci.${lastSeen(hub)}',
             ),
           ),
           if (hubBlocks(hub.stateJson).isEmpty)
