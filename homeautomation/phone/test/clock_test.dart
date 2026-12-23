@@ -39,6 +39,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import '../tool/fake/fake_thermostat_server.dart';
+import 'support/until.dart';
 
 class _NoDiscovery extends ThermostatDiscovery {
   @override
@@ -2174,7 +2175,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(conn.sent.last, {'photo': 'prev'});
     // Zmiany Config przychodzą strumieniem połączenia otwartego w runAsync - zapis kończy się w prawdziwym czasie.
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.runAsync(turns);
     expect(log.clocks['zegar-ab12cd']!.photoOn, isTrue);
     await tester.tap(find.byKey(const Key('clockPhotoCaption')));
     await tester.pumpAndSettle();

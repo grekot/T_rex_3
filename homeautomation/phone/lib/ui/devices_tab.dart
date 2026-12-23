@@ -60,7 +60,11 @@ class _DevicesTabState extends State<DevicesTab> {
     final device = await Navigator.of(
       context,
     ).push<PairedDevice>(MaterialPageRoute(builder: (_) => const AddDeviceScreen()));
-    if (device != null) await hub.reloadDevice(device.id);
+    if (device == null) return;
+    await hub.reloadDevice(device.id);
+    // Panel szczegółów trzymał stare połączenie (np. przez chmurę) - pokazujemy nowe, z właśnie dostanym tokenem.
+    final fresh = hub.controller(device.id);
+    if (mounted && fresh != null) _showDetails(fresh, hub);
   }
 
   Future<String?> _askName(String title, {String initial = ''}) =>
@@ -245,13 +249,6 @@ class _DevicesTabState extends State<DevicesTab> {
               AccountMenu(session: widget.session),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            heroTag: null,
-            key: const Key('addDevice'),
-            onPressed: _add,
-            icon: const Icon(Icons.add),
-            label: const Text('Dodaj urządzenie'),
-          ),
           body: !hub.loaded
               ? const Center(child: CircularProgressIndicator())
               : _split(
@@ -304,8 +301,20 @@ class _DevicesTabState extends State<DevicesTab> {
   }
 
   /// Szerokie okno: lista po lewej, szczegóły wybranego urządzenia po prawej (własny stos ekranów panelu).
-  Widget _split(Widget list) => LayoutBuilder(
+  /// „Dodaj urządzenie” należy do listy - w szerokim oknie nie może zasłaniać przycisków panelu szczegółów
+  /// (np. „Szukaj w sieci” w urządzeniach huba).
+  Widget _split(Widget content) => LayoutBuilder(
     builder: (context, box) {
+      final list = Scaffold(
+        body: content,
+        floatingActionButton: FloatingActionButton.extended(
+          heroTag: null,
+          key: const Key('addDevice'),
+          onPressed: _add,
+          icon: const Icon(Icons.add),
+          label: const Text('Dodaj urządzenie'),
+        ),
+      );
       if (box.maxWidth < deviceSplitMinWidth) return list;
       return Row(
         key: const Key('devicesSplit'),

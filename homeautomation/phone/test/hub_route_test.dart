@@ -18,6 +18,8 @@ import 'package:homeautomation/models/light.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'support/until.dart';
+
 class _NoDiscovery extends ThermostatDiscovery {
   @override
   Stream<List<DiscoveredDevice>> watch() => Stream.value(const []);
@@ -119,11 +121,11 @@ void main() {
     final conn = await manager.connectWith(child, lightCodec);
     final next = conn.states.firstWhere((s) => s.on);
     fake.on = true;
-    await next.timeout(const Duration(seconds: 2));
+    await next.timeout(patient);
 
     final gone = conn.statuses.firstWhere((s) => s == LinkStatus.offline);
     fake.online = false;
-    await gone.timeout(const Duration(seconds: 2));
+    await gone.timeout(patient);
     await conn.close();
   });
 
@@ -156,7 +158,7 @@ void main() {
   test('DeviceHub pokazuje urządzenia huba bez konta; bez mirror pominięte', () async {
     final hub = DeviceHub(store: store, manager: manager, cloud: NoCloudAccess());
     await hub.load();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await until(() => hub.device('shelly-1')?.name == 'Lampa', 'lista huba');
     expect([for (final d in hub.devices) d.id], ['hub-1', 'shelly-1']);
     final d = hub.device('shelly-1')!;
     expect((d.via, d.access, d.name), ('hub-1', AccessLevel.control, 'Lampa'));
@@ -167,7 +169,7 @@ void main() {
     await store.saveDevice(const PairedDevice(id: 'shelly-1', name: 'Lampa', type: DeviceType.onOff));
     final hub = DeviceHub(store: store, manager: manager, cloud: NoCloudAccess());
     await hub.load();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await until(() => hub.controller('shelly-1')?.device.via == 'hub-1', 'via z listy huba');
     expect(hub.device('shelly-1')!.via, 'hub-1');
     expect(hub.controller('shelly-1')!.device.via, 'hub-1');
     hub.dispose();

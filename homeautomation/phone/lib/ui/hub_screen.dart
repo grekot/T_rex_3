@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../controllers/device_controller.dart';
 import '../controllers/device_hub.dart';
@@ -27,6 +26,8 @@ import 'automations_screen.dart';
 import 'ble_wifi_sensor_screen.dart';
 import 'dashboard_tiles.dart' show weatherLabel;
 import 'device_admin_section.dart';
+import 'ewelink_account_screen.dart';
+import 'ewelink_dialogs.dart';
 import 'format.dart';
 import 'hub_ble_screen.dart';
 import 'hub_replace_screen.dart';
@@ -737,9 +738,10 @@ class _HubDevicesScreenState extends State<HubDevicesScreen> {
   /// eWeLink: nowy `devicekey` - ten sam wpis (`id`) z poprawionym `localKey`.
   Future<void> _fixKey(HubChild d) async {
     final ble = d.adapter == HubAdapter.ble;
+    final account = Services.of(context).ewelink;
     final key = await showDialog<String>(
       context: context,
-      builder: (_) => ble ? BleKeyDialog(device: d) : _EwelinkKeyDialog(device: d),
+      builder: (_) => ble ? BleKeyDialog(device: d) : EwelinkKeyDialog(device: d, account: account),
     );
     if (key == null || !mounted) return;
     try {
@@ -962,9 +964,10 @@ class _HubDiscoverScreenState extends State<HubDiscoverScreen> {
     }
     final List<Json>? reqs;
     if (f.adapter == HubAdapter.ewelink) {
+      final account = Services.of(context).ewelink;
       reqs = await showDialog<List<Json>>(
         context: context,
-        builder: (_) => _EwelinkDialog(found: f),
+        builder: (_) => EwelinkAddDialog(found: f, account: account),
       );
     } else {
       final r = await showDialog<Json>(
@@ -1015,7 +1018,17 @@ class _HubDiscoverScreenState extends State<HubDiscoverScreen> {
         if (!didPop) Navigator.of(context).pop(_added);
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Szukaj w sieci')),
+        appBar: AppBar(
+          title: const Text('Szukaj w sieci'),
+          actions: [
+            IconButton(
+              key: const Key('ewelinkAccount'),
+              tooltip: 'Konto eWeLink (Sonoff)',
+              icon: const Icon(Icons.key),
+              onPressed: () => openEwelinkAccount(context),
+            ),
+          ],
+        ),
         body: ListView(
           children: [
             if (r == null || r.scanning) const LinearProgressIndicator(),
@@ -1042,6 +1055,7 @@ class _HubDiscoverScreenState extends State<HubDiscoverScreen> {
                 subtitle: Text([f.adapter.label, f.host, ?f.model, ?f.type].join(' · ')),
                 onTap: () => _add(f),
               ),
+            if (r != null && !r.scanning) const EwelinkMissingHint(),
           ],
         ),
       ),
@@ -1391,210 +1405,6 @@ class _AssignToHubScreenState extends State<AssignToHubScreen> {
           );
         },
       ),
-    );
-  }
-}
-
-/// Pole `devicekey` (UUID, 36 znaków) z wklejaniem ze schowka i podpowiedzią, skąd go wziąć.
-class _EwelinkKeyField extends StatelessWidget {
-  const _EwelinkKeyField({required this.controller, required this.onChanged});
-
-  final TextEditingController controller;
-  final VoidCallback onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = controller.text.trim();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextField(
-          key: const Key('ewelinkKey'),
-          controller: controller,
-          maxLength: 36,
-          autocorrect: false,
-          enableSuggestions: false,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          decoration: InputDecoration(
-            labelText: 'Klucz urządzenia (devicekey)',
-            hintText: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
-            errorText: text.isEmpty || ewelinkKeyPattern.hasMatch(text) ? null : 'Klucz ma 36 znaków: 8-4-4-4-12',
-            suffixIcon: IconButton(
-              key: const Key('ewelinkPaste'),
-              tooltip: 'Wklej',
-              icon: const Icon(Icons.content_paste),
-              onPressed: () async {
-                final data = await Clipboard.getData(Clipboard.kTextPlain);
-                final v = data?.text?.trim();
-                if (v == null || v.isEmpty) return;
-                controller.text = v;
-                onChanged();
-              },
-            ),
-          ),
-          onChanged: (_) => onChanged(),
-        ),
-        Text(
-          'Klucz pobierasz raz, na komputerze, skryptem tools/ewelink_klucze.py (loguje się do konta eWeLink). '
-          'Urządzenie zostaje w eWeLink, a hub steruje nim w domu bez chmury. W aplikacji eWeLink musi być '
-          'włączona „Kontrola LAN”.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    );
-  }
-}
-
-/// Dodanie Sonoffa z eWeLink (pkt 11 „eWeLink LAN”): nazwa, klucz urządzenia, a dla listwy (`strip`) liczba kanałów -
-/// cały moduł to jedno urządzenie huba (`channels`), jak własny węzeł `switch4`; nazwy kanałów - w ustawieniach.
-class _EwelinkDialog extends StatefulWidget {
-  const _EwelinkDialog({required this.found});
-
-  final HubFound found;
-
-  @override
-  State<_EwelinkDialog> createState() => _EwelinkDialogState();
-}
-
-class _EwelinkDialogState extends State<_EwelinkDialog> {
-  final _name = TextEditingController();
-  final _key = TextEditingController();
-  int _channels = 4;
-
-  bool get _multi => ewelinkMultiChannel(widget.found.model);
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _key.dispose();
-    super.dispose();
-  }
-
-  List<Json> _requests() {
-    final f = widget.found;
-    final name = _name.text.trim().isEmpty ? (_multi ? 'Listwa' : 'Sonoff') : _name.text.trim();
-    final base = <String, dynamic>{
-      'adapter': f.adapter.wire,
-      'host': f.host,
-      'deviceId': f.deviceId,
-      'localKey': _key.text.trim().toLowerCase(),
-      'type': 'switch',
-    };
-    return [
-      {...base, 'name': name, if (_multi) 'channels': _channels},
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final f = widget.found;
-    final ok = ewelinkKeyPattern.hasMatch(_key.text.trim()) && f.deviceId != null;
-    return AlertDialog(
-      title: Text(_multi ? 'Dodaj listwę Sonoff' : 'Dodaj Sonoff'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text([f.adapter.label, f.host, ?f.model, if (f.deviceId != null) 'id ${f.deviceId}'].join(' · ')),
-            TextField(
-              key: const Key('addName'),
-              controller: _name,
-              maxLength: 28,
-              decoration: InputDecoration(labelText: 'Nazwa', hintText: _multi ? 'np. Biurko' : 'np. Taras'),
-              onChanged: (_) => setState(() {}),
-            ),
-            _EwelinkKeyField(controller: _key, onChanged: () => setState(() {})),
-            if (_multi) ...[
-              const SizedBox(height: 12),
-              Text('Liczba kanałów', style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 4),
-              SegmentedButton<int>(
-                key: const Key('ewelinkChannels'),
-                segments: [for (var c = 2; c <= 4; c++) ButtonSegment(value: c, label: Text('$c'))],
-                selected: {_channels},
-                onSelectionChanged: (s) => setState(() => _channels = s.first),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Jedno urządzenie z kanałami, jak przełącznik 4-kanałowy. Nazwy kanałów zmienisz w jego ustawieniach.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Anuluj')),
-        FilledButton(
-          key: const Key('addOk'),
-          onPressed: ok ? () => Navigator.pop(context, _requests()) : null,
-          child: const Text('Dodaj'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Poprawienie klucza urządzenia eWeLink (`error: "key"` - hub nie odszyfrował ogłoszenia).
-class _EwelinkKeyDialog extends StatefulWidget {
-  const _EwelinkKeyDialog({required this.device});
-
-  final HubChild device;
-
-  @override
-  State<_EwelinkKeyDialog> createState() => _EwelinkKeyDialogState();
-}
-
-class _EwelinkKeyDialogState extends State<_EwelinkKeyDialog> {
-  final _key = TextEditingController();
-
-  @override
-  void dispose() {
-    _key.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final d = widget.device;
-    final ok = ewelinkKeyPattern.hasMatch(_key.text.trim());
-    return AlertDialog(
-      title: Text('Klucz: ${d.label}'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (d.error == 'key')
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Hub nie może odczytać stanu urządzenia - klucz jest zły albo urządzenie było ponownie '
-                  'parowane w eWeLink (nowy klucz).',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            _EwelinkKeyField(controller: _key, onChanged: () => setState(() {})),
-            if (d.channel != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Inne kanały tej listwy mają ten sam klucz - popraw go także przy nich.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Anuluj')),
-        FilledButton(
-          key: const Key('ewelinkKeySave'),
-          onPressed: ok ? () => Navigator.pop(context, _key.text.trim().toLowerCase()) : null,
-          child: const Text('Zapisz'),
-        ),
-      ],
     );
   }
 }

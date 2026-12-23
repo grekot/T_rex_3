@@ -96,8 +96,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('found-192.168.1.52')));
     await tester.pumpAndSettle();
-    expect(find.text('Dodaj listwę Sonoff'), findsOneWidget);
-    expect(find.textContaining('tools/ewelink_klucze.py'), findsOneWidget);
+    expect(find.text('Dodaj Sonoff z kanałami'), findsOneWidget);
+    expect(find.text('Podłącz konto eWeLink'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ewelinkManual')));
+    await tester.pumpAndSettle();
     FilledButton ok() => tester.widget<FilledButton>(find.byKey(const Key('addOk')));
     expect(ok().onPressed, isNull, reason: 'bez klucza');
 
@@ -132,6 +134,8 @@ void main() {
     await tester.tap(find.byKey(const Key('found-192.168.1.53')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ewelinkChannels')), findsNothing);
+    await tester.tap(find.byKey(const Key('ewelinkManual')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ewelinkPaste')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('addOk')));

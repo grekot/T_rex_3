@@ -22,6 +22,7 @@ import io.flutter.plugin.common.MethodChannel
 /// Kanał `pl.grekot.homeautomation/wifi`: łączenie z siecią konfiguracyjną urządzenia `HA_<id>`
 /// (kontrakt pkt 9.4) bez internetu i kierowanie ruchu aplikacji przez nią (`bindProcessToNetwork`).
 /// Kanał `pl.grekot.homeautomation/links`: otwarcie adresu w innej aplikacji (np. `ntfy://` - pkt 3d).
+/// Kanał `pl.grekot.homeautomation/login`: strona logowania eWeLink i utrzymanie aplikacji w tym czasie.
 /// Kanał `pl.grekot.homeautomation/location`: przybliżone położenie telefonu (położenie domu w hubie - pogoda, słońce).
 class MainActivity : FlutterActivity() {
     companion object {
@@ -92,6 +93,17 @@ class MainActivity : FlutterActivity() {
                     result.success(false)
                 } catch (_: Exception) {
                     result.success(false)
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pl.grekot.homeautomation/login")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "open" -> result.success(EwelinkLoginService.open(this, call.argument<String>("url") ?: ""))
+                    "close" -> {
+                        EwelinkLoginService.close(this, call.argument<Boolean>("ok") == true)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pl.grekot.homeautomation/widget_link")
