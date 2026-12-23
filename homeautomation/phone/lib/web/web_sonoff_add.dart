@@ -4,7 +4,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../data/errors.dart';
 import '../data/ewelink_cloud.dart';
@@ -34,7 +33,6 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
   final _secret = TextEditingController();
   final _pasted = TextEditingController();
   final _pasteFocus = FocusNode();
-  StreamSubscription<EwelinkReply>? _replies;
 
   WebSonoffs get _service => widget.service;
   EwelinkAppData get _app => _service.app;
@@ -48,7 +46,6 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
 
   /// Znacznik bieżącego logowania; po odebraniu odpowiedzi nie przyjmujemy drugiej.
   String? _state;
-  String _redirect = ewelinkRedirectUrl;
 
   List<AccountSonoff> _found = const [];
   final _picked = <String>{};
@@ -59,14 +56,11 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
   void initState() {
     super.initState();
     _remember = _app.remembered;
-    _replies = _tab.replies.listen(_take);
   }
 
   @override
   void dispose() {
     unawaited(_service.api.end());
-    unawaited(_replies?.cancel());
-    _tab.dispose();
     for (final c in [_appId, _secret, _pasted]) {
       c.dispose();
     }
@@ -96,7 +90,7 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
       _remember = false;
       _error = null;
       _opened = false;
-      _state = _tab.expected = null;
+      _state = null;
       _step = _Step.app;
     });
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dane usunięte z tej przeglądarki.')));
@@ -105,21 +99,16 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
   // ---- krok 2: logowanie
 
   void _openLogin() {
-    final page = _app.pageRedirect ? _tab.pageAddress : null;
-    _redirect = page ?? ewelinkRedirectUrl;
-    final state = _state = _tab.expected = _client.randomText(24);
-    final url = _client.loginPage(
-      EwelinkSession(appId: _app.appId, appSecret: _app.appSecret),
-      state,
-      redirectUrl: _redirect,
-    );
+    final state = _state = _client.randomText(24);
+    final url = _client.loginPage(EwelinkSession(appId: _app.appId, appSecret: _app.appSecret), state);
     // Od razu w obsłudze kliknięcia - inaczej przeglądarka zablokuje nową kartę.
     final ok = _tab.open(url);
     setState(() {
       _opened = ok;
       _error = ok ? null : 'Przeglądarka zablokowała nową kartę. Pozwól tej stronie otwierać karty i spróbuj ponownie.';
     });
-    if (ok) _pasteFocus.requestFocus();
+    // Dopiero w następnej klatce pole jest włączone i może dostać kursor.
+    if (ok) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _pasteFocus.requestFocus() : null);
   }
 
   void _onPasted() {
@@ -142,7 +131,7 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
       return setState(() => _error = 'Ten adres jest z innego logowania. Naciśnij „Otwórz logowanie” jeszcze raz.');
     }
     if (!r.hasCode) return setState(() => _error = 'Logowanie w eWeLink zostało przerwane. Spróbuj jeszcze raz.');
-    _state = _tab.expected = null;
+    _state = null;
     unawaited(_login(r.code!, r.region ?? 'eu'));
   }
 
@@ -160,7 +149,7 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
           appSecret: _app.appSecret,
           code: code,
           region: region,
-          redirectUrl: _redirect,
+          redirectUrl: ewelinkRedirectUrl,
         ),
         onStage: (s) {
           if (mounted) setState(() => _stage = s);
@@ -287,13 +276,13 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
 
   // ---- widok
 
-  Future<void> _copy(String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Skopiowano adres.')));
-  }
-
   @override
-  Widget build(BuildContext context) => WebPage(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([_service, _service.hub]),
+    builder: (context, _) => _page(context),
+  );
+
+  Widget _page(BuildContext context) => WebPage(
     title: Text(widget.refreshId == null ? 'Dodaj z konta eWeLink' : 'Nowy klucz z konta eWeLink'),
     maxWidth: 640,
     children: [
@@ -374,18 +363,18 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
       ),
       const SizedBox(height: 16),
       Text(
-        'APP SECRET nie opuszcza tej przeglądarki. APPID dostaje tylko Twój hub, zaszyfrowany, żeby zapytać eWeLink '
-        'o klucze Sonoffów.',
+        'APP SECRET nie opuszcza tej przeglądarki. APPID dostaje tylko eWeLink i, zaszyfrowany, Twój hub.',
         style: t.bodySmall,
       ),
     ];
   }
 
   List<Widget> _loginView() {
-    final t = Theme.of(context), page = _tab.pageAddress, auto = _app.pageRedirect && page != null;
+    final t = Theme.of(context), wait = _service.notReady;
     return [
       Text('Zaloguj się do eWeLink', style: t.textTheme.titleLarge),
       const SizedBox(height: 16),
+      if (wait != null) WebNote(wait, key: const Key('ewelinkWait'), icon: Icons.cloud_off_outlined),
       _Numbered(
         1,
         child: Column(
@@ -395,50 +384,44 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
             const SizedBox(height: 12),
             FilledButton.icon(
               key: const Key('ewelinkOpen'),
-              onPressed: _openLogin,
+              onPressed: wait == null ? _openLogin : null,
               icon: const Icon(Icons.open_in_new),
               label: Text(_opened ? 'Otwórz jeszcze raz' : 'Otwórz logowanie'),
             ),
           ],
         ),
       ),
-      if (auto)
-        const _Numbered(2, child: Text('Po zalogowaniu wróć do tej karty. Resztę strona zrobi sama.'))
-      else ...[
-        const _Numbered(
-          2,
-          child: Text(
-            'Po zalogowaniu tamta karta pokaże błąd, że strona jest nieosiągalna. Tak ma być: potrzebny jest tylko '
-            'jej adres.',
-          ),
+      const _Numbered(
+        2,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Po zalogowaniu zobaczysz błąd jak na obrazku. Tak ma być. Skopiuj cały adres z paska.'),
+            SizedBox(height: 12),
+            _ErrorTabPicture(),
+          ],
         ),
-        _Numbered(
-          3,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Skopiuj cały adres z paska tamtej karty i od razu wklej go tutaj. Jest ważny tylko 30 sekund.',
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('ewelinkPaste'),
-                controller: _pasted,
-                focusNode: _pasteFocus,
-                enabled: _opened,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: const InputDecoration(
-                  labelText: 'Adres z tamtej karty',
-                  hintText: 'http://127.0.0.1:8765/ewelink?code=…',
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (_) => _onPasted(),
-              ),
-            ],
-          ),
+      ),
+      _Numbered(
+        3,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Wróć tutaj i od razu wklej (Ctrl+V). Adres jest ważny tylko 30 sekund.'),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('ewelinkPaste'),
+              controller: _pasted,
+              focusNode: _pasteFocus,
+              enabled: _opened,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(labelText: 'Adres z tamtej karty', border: OutlineInputBorder()),
+              onChanged: (_) => _onPasted(),
+            ),
+          ],
         ),
-      ],
+      ),
       const SizedBox(height: 8),
       const Divider(),
       Row(
@@ -458,46 +441,6 @@ class _SonoffAddScreenState extends State<SonoffAddScreen> {
           ),
         ],
       ),
-      if (page != null)
-        ExpansionTile(
-          key: const Key('ewelinkAuto'),
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 16),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          title: const Text('Logowanie bez kopiowania adresu'),
-          children: [
-            const Text('Wpisz ten adres jako przekierowanie (Redirect URL) swojej aplikacji na dev.ewelink.cc:'),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: SelectableText(page, style: const TextStyle(fontFamily: 'monospace', fontSize: 14)),
-              trailing: IconButton(
-                key: const Key('ewelinkCopyPage'),
-                tooltip: 'Kopiuj',
-                icon: const Icon(Icons.copy),
-                onPressed: () => _copy(page),
-              ),
-            ),
-            const Text(
-              'Jeśli zastąpi on dotychczasowy adres (127.0.0.1), przestanie działać logowanie do eWeLink w aplikacji '
-              'na telefonie i komputerze. Dokumentacja eWeLink nie mówi, czy adresów może być kilka.',
-            ),
-            SwitchListTile(
-              key: const Key('ewelinkPageRedirect'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Ten adres jest już wpisany na dev.ewelink.cc'),
-              value: _app.pageRedirect,
-              onChanged: (v) async {
-                await _app.setPageRedirect(v);
-                if (mounted) {
-                  setState(() {
-                    _opened = false;
-                    _state = _tab.expected = null;
-                  });
-                }
-              },
-            ),
-          ],
-        ),
     ];
   }
 
@@ -666,4 +609,66 @@ class _Numbered extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Karta przeglądarki po zalogowaniu: komunikat o błędzie i zaznaczony adres.
+class _ErrorTabPicture extends StatelessWidget {
+  const _ErrorTabPicture();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context), cs = t.colorScheme;
+    return Semantics(
+      label: 'Obrazek: karta przeglądarki z błędem i zaznaczonym adresem 127.0.0.1 w pasku',
+      child: ExcludeSemantics(
+        child: Container(
+          key: const Key('ewelinkPicture'),
+          decoration: BoxDecoration(
+            border: Border.all(color: cs.outlineVariant),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              Container(
+                color: cs.surfaceContainerHighest,
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Icon(Icons.refresh, size: 18, color: cs.onSurfaceVariant),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: cs.surface, borderRadius: BorderRadius.circular(16)),
+                        child: Text(
+                          'http://127.0.0.1:8765/ewelink?code=…&region=eu&state=…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.textTheme.bodySmall?.copyWith(
+                            color: cs.onPrimaryContainer,
+                            backgroundColor: cs.primaryContainer,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  spacing: 12,
+                  children: [
+                    Icon(Icons.sentiment_dissatisfied, color: cs.onSurfaceVariant),
+                    Expanded(child: Text('Nie można otworzyć tej strony', style: t.textTheme.bodyMedium)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

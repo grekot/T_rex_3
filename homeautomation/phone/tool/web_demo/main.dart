@@ -75,16 +75,8 @@ class _DemoAccount implements WebAccount {
 
 /// Prawdziwa karta i prawdziwy powrót, tylko zamiast strony eWeLink otwiera się udawana.
 class _DemoTab implements LoginTab {
-  final _real = openLoginTab();
-
   @override
-  String? get expected => _real.expected;
-  @override
-  set expected(String? v) => _real.expected = v;
-  @override
-  String? get pageAddress => _real.pageAddress;
-  @override
-  bool open(Uri page) => _real.open(
+  bool open(Uri page) => openLoginTab().open(
     Uri.base
         .resolve('demo-ewelink.html')
         .replace(
@@ -93,8 +85,4 @@ class _DemoTab implements LoginTab {
           },
         ),
   );
-  @override
-  Stream<EwelinkReply> get replies => _real.replies;
-  @override
-  void dispose() => _real.dispose();
 }

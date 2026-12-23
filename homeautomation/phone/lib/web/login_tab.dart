@@ -1,4 +1,5 @@
-// Karta przeglądarki z logowaniem eWeLink i odpowiedź, która z niej wraca (web/ewelink.html).
+// Karta przeglądarki z logowaniem eWeLink i adres, który użytkownik z niej kopiuje. Portal eWeLink ma jedno pole adresu
+// powrotu, zajęte przez logowanie w aplikacji (127.0.0.1:8765), więc strona nie może odebrać odpowiedzi sama.
 
 import 'login_tab_stub.dart' if (dart.library.js_interop) 'login_tab_web.dart' as platform;
 
@@ -33,19 +34,8 @@ class EwelinkReply {
 }
 
 abstract class LoginTab {
-  /// Znacznik bieżącego logowania; odpowiedzi z innym (np. dla drugiej otwartej karty) są pomijane.
-  String? expected;
-
-  /// Adres podstrony tej strony, na którą eWeLink może przekierować; null = to nie przeglądarka.
-  String? get pageAddress;
-
   /// false = przeglądarka zablokowała nową kartę.
   bool open(Uri page);
-
-  /// Odpowiedzi z podstrony [pageAddress].
-  Stream<EwelinkReply> get replies;
-
-  void dispose();
 }
 
 LoginTab openLoginTab() => platform.createLoginTab();

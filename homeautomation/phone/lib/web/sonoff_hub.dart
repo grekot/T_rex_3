@@ -124,6 +124,7 @@ class CloudSonoffHub extends SonoffHub {
     // Bez potwierdzenia (`_`) polecenie i tak mogło dojść - rozstrzyga węzeł z wynikiem.
     final node = await result.result;
     if (node['ok'] == true) return node;
+    if (node['error'] == 'not_found') throw const _NotFound();
     throw ThermostatException(_failure(node));
   }
 
@@ -153,16 +154,18 @@ class CloudSonoffHub extends SonoffHub {
 
   static String _failure(Json n) {
     if (n['error'] == 'ewelink') {
-      return n['step'] == 'token'
-          ? 'eWeLink nie przyjął logowania. Kod jest ważny tylko 30 sekund, więc zaloguj się jeszcze raz. Jeśli to się '
-                'powtórzy, sprawdź APPID i APP SECRET.'
-          : 'eWeLink zalogował, ale odmówił podania listy urządzeń (błąd ${n['detail'] ?? '?'}). Spróbuj za chwilę.';
+      if (n['step'] != 'token') {
+        return 'eWeLink zalogował, ale odmówił podania listy urządzeń (błąd ${n['detail'] ?? '?'}). Spróbuj za chwilę.';
+      }
+      return n['detail'] == 405
+          ? 'Kod wygasł, zaloguj się jeszcze raz.'
+          : 'eWeLink nie przyjął logowania (błąd ${n['detail'] ?? '?'}). Zaloguj się jeszcze raz, a jeśli to się '
+                'powtórzy, sprawdź APPID i APP SECRET.';
     }
     return switch (n['error']) {
       'network' => 'Hub nie połączył się z eWeLink. Spróbuj jeszcze raz za chwilę.',
       'memory' => 'Hub jest teraz zbyt zajęty. Spróbuj ponownie za minutę.',
       'empty' => 'Na tym koncie nie ma Sonoffów, a hub nie widzi żadnego w sieci.',
-      'not_found' => 'Hub nie zna już tego urządzenia.',
       'decrypt' => 'Hub nie odczytał polecenia. Odśwież stronę i spróbuj jeszcze raz.',
       final code => 'Hub zgłosił błąd (${code ?? 'nieznany'}). Spróbuj jeszcze raz.',
     };
@@ -263,10 +266,16 @@ class CloudSonoffHub extends SonoffHub {
   }
 
   @override
-  Future<void> remove(String id) => _run({
-    'op': 'remove',
-    'ids': [id],
-  }, limit: shortLimit);
+  Future<void> remove(String id) async {
+    try {
+      await _run({
+        'op': 'remove',
+        'ids': [id],
+      }, limit: shortLimit);
+    } on _NotFound {
+      // Usunięte już wcześniej, np. w aplikacji - zostaje sprzątnięcie bazy
+    }
+  }
 
   @override
   Future<void> end() async {
@@ -330,4 +339,8 @@ class _Wait {
 
 class _OldKey implements Exception {
   const _OldKey();
+}
+
+class _NotFound extends ThermostatException {
+  const _NotFound() : super('Hub nie zna już tego urządzenia.');
 }

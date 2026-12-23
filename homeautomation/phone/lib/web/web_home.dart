@@ -57,15 +57,24 @@ class WebHomePage extends StatelessWidget {
       LayoutBuilder(
         builder: (context, box) {
           final cols = box.maxWidth >= 600 ? 2 : 1;
-          final width = (box.maxWidth - 16 * (cols - 1)) / cols;
-          return Wrap(
+          // Karty w rzędzie mają równą wysokość.
+          return Column(
             spacing: 16,
-            runSpacing: 16,
             children: [
-              for (final s in sections)
-                SizedBox(
-                  width: width,
-                  child: _SectionCard(section: s, open: () => open(s)),
+              for (var i = 0; i < sections.length; i += cols)
+                IntrinsicHeight(
+                  child: Row(
+                    spacing: 16,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var j = i; j < i + cols; j++)
+                        Expanded(
+                          child: j < sections.length
+                              ? _SectionCard(section: sections[j], open: () => open(sections[j]))
+                              : const SizedBox(),
+                        ),
+                    ],
+                  ),
                 ),
             ],
           );

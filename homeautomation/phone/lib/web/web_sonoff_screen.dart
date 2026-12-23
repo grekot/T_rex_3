@@ -114,7 +114,7 @@ class SonoffCard extends StatelessWidget {
 
   (String, bool) get _status {
     if (item.waiting) return ('Hub jeszcze nie podał jego stanu', false);
-    if (item.badKey) return ('Zły klucz. Pobierz nowy z konta eWeLink.', true);
+    if (item.badKey) return ('Zły klucz. Pobierz nowy z konta eWeLink', true);
     if (item.online) return ('Online', false);
     return (service.hub.live ? 'Offline: hub nie widzi go w sieci domowej' : 'Stan nieznany, hub jest offline', true);
   }

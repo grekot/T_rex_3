@@ -306,15 +306,14 @@ class EwelinkClient {
       base64Encode(Hmac(sha256, utf8.encode(secret)).convert(utf8.encode(data)).bytes);
 
   /// Strona logowania eWeLink (hasło podaje się tam, nie w aplikacji).
-  /// [redirectUrl]: strona WWW może podać własny adres powrotu; musi być wpisany na dev.ewelink.cc.
-  Uri loginPage(EwelinkSession s, String state, {String redirectUrl = ewelinkRedirectUrl}) {
+  Uri loginPage(EwelinkSession s, String state) {
     final seq = '${now().millisecondsSinceEpoch}';
     return Uri.https('c2ccdn.coolkit.cc', '/oauth/index.html', {
       'state': state,
       'clientId': s.appId,
       'authorization': sign(s.appSecret, '${s.appId}_$seq'),
       'seq': seq,
-      'redirectUrl': redirectUrl,
+      'redirectUrl': ewelinkRedirectUrl,
       'nonce': randomText(8),
       'grantType': 'authorization_code',
     });

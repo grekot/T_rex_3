@@ -221,7 +221,7 @@ class EwelinkAppData {
   EwelinkAppData({SharedPreferencesAsync? prefs}) : _prefs = prefs ?? SharedPreferencesAsync();
 
   static const keyPrefix = 'ewelink_app';
-  static const _id = '${keyPrefix}_id', _secret = '${keyPrefix}_secret', _page = '${keyPrefix}_page';
+  static const _id = '${keyPrefix}_id', _secret = '${keyPrefix}_secret';
 
   final SharedPreferencesAsync _prefs;
 
@@ -231,15 +231,11 @@ class EwelinkAppData {
   /// Dane są zapisane w tej przeglądarce.
   bool remembered = false;
 
-  /// Na dev.ewelink.cc jest wpisany adres tej strony, a nie 127.0.0.1.
-  bool pageRedirect = false;
-
   bool get ready => appId.isNotEmpty && appSecret.isNotEmpty;
 
   Future<void> load() async {
     try {
       final id = await _prefs.getString(_id), secret = await _prefs.getString(_secret);
-      pageRedirect = await _prefs.getBool(_page) ?? false;
       if (id == null || secret == null || ready) return;
       appId = id;
       appSecret = secret;
@@ -265,15 +261,6 @@ class EwelinkAppData {
       return true;
     } on Object {
       return !remember;
-    }
-  }
-
-  Future<void> setPageRedirect(bool on) async {
-    pageRedirect = on;
-    try {
-      await _prefs.setBool(_page, on);
-    } on Object {
-      // tylko wygoda
     }
   }
 
@@ -325,6 +312,13 @@ class WebSonoffs extends ChangeNotifier {
   final _sending = <String, bool>{};
 
   List<Room> get allRooms => _rooms;
+
+  /// Czemu teraz nie warto się logować (kod z eWeLink żyje 30 s i przepadłby); null = hub gotowy.
+  String? get notReady => !hub.live
+      ? 'Hub jest offline. Zaloguj się, gdy wróci do internetu.'
+      : !api.known
+      ? 'Czekam na hub…'
+      : api.unavailable;
 
   void _notify() {
     if (!_disposed) notifyListeners();

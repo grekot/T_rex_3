@@ -732,10 +732,10 @@ Budowanie lokalnie: `flutter build windows --release` (wynik w `build\windows\x6
 - Wymaga Visual Studio 2022 **17.14+** (MSVC 14.44) z „Desktop development with C++”.
 - Firebase C++ SDK 14.1.0 z FlutterFire na starszym MSVC kończy się błędem linkera (`__std_find_first_of_trivial_pos_1`, `_Avx2WmemEnabled`).
 
-## Strona z edytorem automatyk (WWW)
+## Strona WWW: Sonoffy i automatyzacje
 
-Osobne wejście `lib/main_web.dart` (`lib/web/`): logowanie, dom, lista automatyk i edytor z puzli z tego samego kodu.
-Bez sterowania urządzeniami i reszty aplikacji. **Nigdzie nie jest opublikowana.**
+Osobne wejście `lib/main_web.dart` (`lib/web/`): logowanie, dom i strona startowa z działami (`web_home.dart`, kolejne
+dokłada się w `web_app.dart`): „Sonoffy” oraz „Automatyzacje” (lista i edytor z puzli z tego samego kodu). **Nigdzie nie jest opublikowana.**
 
 Podgląd na tym komputerze (serwer słucha tylko na `localhost:8787`; `--port`, `--no-build`):
 
@@ -745,11 +745,19 @@ node tools/www.mjs --config <ścieżka>/firebase_options.dart   # prawdziwe kont
 ```
 
 `--config` podmienia `lib/firebase_options.dart` tylko na czas budowy. Podgląd z atrapą (`tool/web_demo/`) to osobne
-wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old|picky|mute|confirms|late`.
+wejście, którego zwykła budowa nie zawiera; adres przyjmuje `?hub=offline|old|picky|mute|confirms|late`
+i `?sonoffs=old` (hub bez dodawania z konta).
 
-- **Tylko chmura**: strona nie szuka urządzeń w sieci i nie łączy się z hubem. Pisze wyłącznie
-  `homes/{h}/automations/{id}` i polecenie `{"reload":true}` (`AutomationsOnlyStore`); reguły bazy bez zmian, więc
-  automatyki widzi i zmienia tylko właściciel domu. Próbę ▶ liczy przeglądarka.
+- **Tylko chmura**: strona nie szuka urządzeń w sieci i nie łączy się z hubem. `WebPageStore` przepuszcza tylko
+  automatyki, pokoje, wpisy i usunięcie `ewelink-*` oraz polecenia `reload`, zaszyfrowane `ewelink` i przełączenie
+  albo nazwy Sonoffa; reguły bazy bez zmian, więc działa tylko u właściciela domu. Próbę ▶ liczy przeglądarka.
+- **Sonoffy z konta eWeLink** (od hub 0.3.65, kontrakt: `docs/API.md` pkt 11 w repo termostatu): eWeLink nie pozwala
+  pytać z przeglądarki (CORS), więc robi to hub. Strona podpisuje zapytanie (`SonoffLogin.signed`) i szyfruje polecenie
+  kluczem huba (`hub_seal.dart`); APP SECRET nie opuszcza przeglądarki, a lista wraca bez kluczy urządzeń.
+  APPID i APP SECRET są w pamięci karty, na życzenie w `localStorage` (`ewelink_app_*`, kasuje je wylogowanie).
+  - Portal eWeLink ma jedno pole adresu powrotu i zajmuje je logowanie w aplikacji (`127.0.0.1:8765`), dlatego użytkownik
+    wkleja adres z paska karty z błędem. Kod żyje 30 s, więc przed logowaniem strona sprawdza, czy hub jest gotowy.
+  - Światło przełącza wyłącznie `WebSonoffs.setChannel`, po kliknięciu przełącznika.
 - **Potwierdzenia z huba** (od hub 0.3.63; `lib/models/rule_status.dart`, `lib/data/rule_acks.dart`): hub zapisuje
   w `devices/{hub}/rules`, którą wersję każdej automatyki i sceny ma i czy ją wykonuje. Strona, lista automatyk poza
   domem i lista scen mówią „hub przyjął” albo podają powód (miejsce i co jest nie tak), także przy samej regule.
@@ -850,7 +858,7 @@ flutter test
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
   `support/automatyzacje-przyklady.json`), układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
-- `web/`: strona z edytorem - co może zapisać, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
+- `web/`: strona WWW - Sonoffy (szyfrowanie wg wektora z kontraktu, logowanie, dodawanie, nic nie przełączone), co może zapisać, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
   równoczesna edycja, ekrany, wylogowanie.
 - `pc_token_test.dart`: kod komputera i wysyłka tokenów na atrapę `pair_pc.py` (403, 410).
 - `homes_test.dart`: dom, zaproszenie, dołączenie jedną operacją (klucze jak w regułach), wygasły kod, wyjście z domu,

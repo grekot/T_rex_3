@@ -26,15 +26,7 @@ const _appId = 'zmyslony-appid', _secret = 'zmyslony-sekret';
 const _done = 'ewelink-1000demo03';
 
 class _Tab implements LoginTab {
-  _Tab({this.pageAddress});
-
   final pages = <Uri>[];
-  final _replies = StreamController<EwelinkReply>.broadcast();
-
-  @override
-  String? expected;
-  @override
-  final String? pageAddress;
   bool blocked = false;
 
   Uri get last => pages.last;
@@ -44,18 +36,11 @@ class _Tab implements LoginTab {
       .replace(queryParameters: {'code': code, 'region': 'eu', 'state': state ?? last.queryParameters['state']!})
       .toString();
 
-  void reply(String address) => _replies.add(EwelinkReply.parse(address)!);
-
   @override
   bool open(Uri page) {
     pages.add(page);
     return !blocked;
   }
-
-  @override
-  Stream<EwelinkReply> get replies => _replies.stream;
-  @override
-  void dispose() {}
 }
 
 class _Account implements WebAccount {
@@ -108,7 +93,6 @@ Future<(DemoHome, DemoSonoffs, _Tab)> _open(
   WidgetTester t, {
   bool sonoffs = true,
   DemoHub hub = DemoHub.ok,
-  _Tab? tab,
   Size size = const Size(1200, 1000),
 }) async {
   t.view
@@ -116,7 +100,7 @@ Future<(DemoHome, DemoSonoffs, _Tab)> _open(
     ..devicePixelRatio = 1;
   addTearDown(t.view.reset);
   final home = DemoHome(hub: hub, answer: const Duration(milliseconds: 20), sonoffs: sonoffs);
-  final login = tab ?? _Tab();
+  final login = _Tab();
   await t.pumpWidget(HomeWebApp(account: _Account(home), loginTab: () => login));
   await _see(t, _key('webSection-sonoffs'));
   await _tap(t, 'webSection-sonoffs');
@@ -287,32 +271,6 @@ void main() {
       await _close(t);
     });
 
-    testWidgets('powrót na podstronę strony: bez kopiowania, obcy znacznik odrzucony', (t) async {
-      const page = 'https://strona.example/ewelink.html';
-      final (_, demo, tab) = await _open(t, tab: _Tab(pageAddress: page));
-      await _tap(t, 'sonoffAdd');
-      await _enterApp(t);
-      await _tap(t, 'ewelinkAuto');
-      await _pumps(t);
-      expect(find.textContaining('przestanie działać logowanie do eWeLink w aplikacji'), findsOneWidget);
-      await _tap(t, 'ewelinkPageRedirect');
-      expect(_key('ewelinkPaste'), findsNothing);
-      await _tap(t, 'ewelinkOpen');
-      expect(tab.last.queryParameters['redirectUrl'], page);
-      expect(tab.expected, tab.last.queryParameters['state']);
-      tab.reply(tab.back(state: 'obcy'));
-      await _pumps(t);
-      expect(find.textContaining('z innego logowania'), findsOneWidget);
-      tab.reply(tab.back());
-      await _see(t, _key('found-1000demo01'));
-      expect(demo.opened.single['redirectUrl'], page);
-      // Drugi raz ten sam adres nic nie robi.
-      tab.reply(tab.back());
-      await _pumps(t);
-      expect(demo.opened, hasLength(1));
-      await _close(t);
-    });
-
     testWidgets('zły adres, przeterminowany kod, zablokowana karta', (t) async {
       final (_, demo, tab) = await _open(t);
       await _tap(t, 'sonoffAdd');
@@ -320,8 +278,11 @@ void main() {
       tab.blocked = true;
       await _tap(t, 'ewelinkOpen');
       expect(find.textContaining('zablokowała nową kartę'), findsOneWidget);
+      expect(t.widget<TextField>(_key('ewelinkPaste')).enabled, isFalse);
       tab.blocked = false;
       await _tap(t, 'ewelinkOpen');
+      // Pole od razu gotowe do wklejenia.
+      expect(t.widget<TextField>(_key('ewelinkPaste')).focusNode!.hasFocus, isTrue);
       await t.enterText(_key('ewelinkPaste'), 'https://dev.ewelink.cc/');
       await _pumps(t);
       expect(find.textContaining('To nie jest adres z logowania'), findsOneWidget);
@@ -330,12 +291,24 @@ void main() {
       expect(find.textContaining('z innego logowania'), findsOneWidget);
       expect(demo.opened, isEmpty);
       await t.enterText(_key('ewelinkPaste'), tab.back(code: 'zly-kod'));
-      await _see(t, find.textContaining('eWeLink nie przyjął logowania'));
+      await _see(t, find.text('Kod wygasł, zaloguj się jeszcze raz.'));
       // Można od razu próbować dalej, bez wpisywania danych.
       expect(_key('ewelinkOpen'), findsOneWidget);
       await _tap(t, 'ewelinkOpen');
       await t.enterText(_key('ewelinkPaste'), tab.back());
       await _see(t, _key('found-1000demo01'));
+      await _close(t);
+    });
+
+    testWidgets('przed logowaniem: hub musi być online', (t) async {
+      final (home, _, _) = await _open(t);
+      await _tap(t, 'sonoffAdd');
+      await _enterApp(t);
+      expect(_key('ewelinkWait'), findsNothing);
+      home.store.set('${DemoHome.path}/lastSeen', 1);
+      await _pumps(t);
+      expect(_key('ewelinkWait'), findsOneWidget);
+      expect(t.widget<FilledButton>(_key('ewelinkOpen')).onPressed, isNull);
       await _close(t);
     });
 
@@ -498,6 +471,17 @@ void main() {
       expect(demo.switched, isEmpty);
       await _close(t);
     });
+  });
+
+  testWidgets('usunięty wcześniej gdzie indziej: strona sprząta bazę', (t) async {
+    final (home, demo, _) = await _open(t);
+    demo.registry.clear();
+    await _tap(t, 'sonoffMenu-$_done');
+    await _tap(t, 'sonoffRemove');
+    await _tap(t, 'sonoffRemoveOk');
+    await _see(t, find.textContaining('Nie ma jeszcze żadnego Sonoffa'));
+    expect(home.store.get('homes/dom/deviceIndex/$_done'), isNull);
+    await _close(t);
   });
 
   group('hub', () {
