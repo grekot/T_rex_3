@@ -254,7 +254,7 @@ class WebAutomations extends HubAutomations {
     } else if (cloud != null && running != null && cloud - running > (before.missing ?? 0)) {
       done(
         SyncKind.rejected,
-        'Hub nie wykonuje $names: na liście jest $cloud włączonych reguł, a hub wykonuje $running. '
+        'Hub nie wykonuje $names: włączone na liście: $cloud, wykonywane przez hub: $running. '
         'Powód pokaże aplikacja w domu, na liście automatyk.',
       );
     } else if (confirmed()) {
