@@ -14,6 +14,30 @@
           {
             "key": "Cache-Control",
             "value": "no-cache"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com https://*.firebasedatabase.app 'sha256-YYaa/Ai2XuluQa6sbDZmBFePjXaJErauT33uzHZRB1Y=' 'sha256-N3kpEfDnGZMIvG+dJIvE5lI1NKt7qqDGQieQvkwB0/g=' 'sha256-lxY7MwgY05//x5PJru5QZIF5G3LSEYRi/NpG8F32UmE=' 'sha256-8V4NLLbktn4fY3LwW3RaXloXLfck7UO+9zxg6Iteepk=' 'sha256-YE4XeMtzbmXoK0iniV4w5yeEvANP61G11Z0qhaAcoHU=' 'sha256-ZWdHmF/GV+qIgh+aG+BIfWaNlYa1tnUISMgZ5MRRmf8=' 'sha256-E5pQKGuCE4yyzi3hBHqfnUZ9xuaXZ4NGzdrGhm0zDsk=' 'sha256-r7+BXKkkT4GTpoCGOoUE1/rFrnW8FYovF5zUY9OF4Kk='; connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebasedatabase.app wss://*.firebasedatabase.app https://ha-firmware.web.app; img-src 'self' data: blob: https://ha-firmware.web.app; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline'; frame-src https://*.firebasedatabase.app; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+          },
+          {
+            "key": "X-Frame-Options",
+            "value": "DENY"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
+          },
+          {
+            "key": "Cross-Origin-Opener-Policy",
+            "value": "same-origin-allow-popups"
+          },
+          {
+            "key": "Permissions-Policy",
+            "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()"
           }
         ]
       }

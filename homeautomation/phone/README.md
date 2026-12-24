@@ -749,7 +749,7 @@ Budowanie lokalnie: `flutter build windows --release` (wynik w `build\windows\x6
 ## Strona WWW
 
 Osobne wejście `lib/main_web.dart` (`lib/web/`): cała aplikacja w przeglądarce, z menu po lewej (`site_shell.dart`; na wąskim
-ekranie wysuwane). Ekrany są te same co w telefonie. **Nigdzie nie jest opublikowana.**
+ekranie wysuwane). Ekrany są te same co w telefonie. Witryna: `homeautomation-automatyki` (Firebase Hosting).
 
 Podgląd na tym komputerze (serwer słucha tylko na `localhost:8787`; `--port`, `--no-build`):
 
@@ -763,6 +763,9 @@ zwykła budowa nie zawiera. Duży dom (`demo_house.dart`) stoi na atrapach z `to
 a `?hub=ok|offline|old|picky|mute|confirms|late` włącza mały dom ze stanami huba przy automatykach
 (`?sonoffs=old`: hub bez dodawania z konta).
 
+- **Nagłówki** (`firebase.json`): strony nie da się osadzić w obcej, a skrypty i połączenia mają zamkniętą listę adresów
+  (CSP). `tools/www.mjs` wysyła te same. Po aktualizacji Firebase trzeba wpisać nowe skróty skryptów - pilnuje tego
+  `test/web/hosting_headers_test.dart`. Nowy adres, z którego strona ma coś pobierać, dopisać do `connect-src`.
 - **Tylko chmura**: strona nie szuka urządzeń w sieci i nie zna ich tokenów. Zwykłe zmiany idą jak z telefonu poza domem,
   a granic pilnują reguły bazy.
 - **Wywołania huba** (API.md pkt 11a, od hub 0.3.66; `lib/data/hub_tunnel.dart`, `sealed_box.dart`): właściciel domu woła przez

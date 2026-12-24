@@ -50,6 +50,13 @@ const TYPES = {
   ".ttf": "font/ttf",
 };
 
+// Te same nagłówki co na witrynie, żeby zablokowany skrypt albo adres wyszedł już tutaj.
+const HEADERS = Object.fromEntries(
+  JSON.parse(readFileSync(join(APP, "firebase.json"), "utf8"))
+    .hosting.headers.find((h) => h.source === "**")
+    .headers.map((h) => [h.key, h.value]),
+);
+
 function serve() {
   createServer((req, res) => {
     let path;
@@ -62,8 +69,9 @@ function serve() {
     if (file !== out && !file.startsWith(out + sep)) return res.writeHead(403).end();
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
     if (!existsSync(file)) return res.writeHead(404).end();
-    // Jak w firebase.json: przeglądarka zawsze pyta o nową wersję.
-    res.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-cache" });
+    const headers = { ...HEADERS, "Content-Type": TYPES[extname(file)] ?? "application/octet-stream" };
+    if (demo && file.endsWith("demo-ewelink.html")) delete headers["Content-Security-Policy"];   // Udawana obca strona
+    res.writeHead(200, headers);
     res.end(readFileSync(file));
   })
     .on("error", (e) => {
