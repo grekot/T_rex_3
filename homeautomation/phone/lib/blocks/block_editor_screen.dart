@@ -17,6 +17,7 @@ import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
 import '../data/errors.dart';
 import '../data/hub_api.dart';
+import '../data/room_store.dart';
 import '../models/clock.dart';
 import '../models/dashboard.dart' show newLocalId;
 import '../models/describe.dart';
@@ -35,6 +36,7 @@ import '../platform.dart';
 import 'block_drafts.dart';
 import 'block_layout.dart';
 import 'block_model.dart';
+import 'block_places.dart';
 import 'block_sheets.dart';
 import 'block_shelf.dart';
 import 'block_text.dart';
@@ -347,6 +349,26 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     if (widget.catalog == null) unawaited(_loadCatalog());
     if (widget.loadInfo != null) unawaited(_loadInfo());
     _watchPanels();
+    _watchRooms();
+  }
+
+  /// Id urządzenia → nazwa pokoju, do podpisów na liście urządzeń.
+  Map<String, String> _rooms = const {};
+  StreamSubscription<Object?>? _roomsSub;
+
+  void _watchRooms() {
+    try {
+      // Magazyn wg konta huba, bo strona nie ma [Services].
+      _roomsSub = AccountRoomStore(widget.hub.cloud).watch().listen(
+        (rooms) => _rooms = {
+          for (final r in rooms)
+            for (final d in r.devices) d: r.name,
+        },
+        onError: (Object _) {},
+      );
+    } on Object {
+      // Bez pokoi podpis ma sam model.
+    }
   }
 
   Future<void> _loadInfo() async {
@@ -417,6 +439,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _trialTimer?.cancel();
     _scrollTimer?.cancel();
     _fly?.remove();
+    unawaited(_roomsSub?.cancel());
     for (final c in _panels) {
       c.removeListener(_panelChanged);
     }
@@ -575,7 +598,20 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   void selectForTest(int id) => _select(id);
 
   @visibleForTesting
-  void addFromShelf(ShelfItem item) => _add(item.create());
+  void addFromShelf(ShelfItem item) => _add(_create(item));
+
+  /// Bloki z półki, w których urządzenie jest tylko podpowiedzią: jego wybór zaczyna się od listy urządzeń.
+  final _suggested = <int>{};
+
+  Block _create(ShelfItem item) {
+    final b = item.create();
+    _suggested.addAll([
+      b.id,
+      if (b case CmpCond(:final left, :final other)) ...[?left?.id, ?other?.id],
+      if (b case WaitStep(:final cond?)) cond.id,
+    ]);
+    return b;
+  }
 
   /// Wstawia klocek bez przeciągania: przy zaznaczonym bloku albo w pierwsze pasujące miejsce.
   void _add(Block b) {
@@ -815,7 +851,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   /// Drugi pomiar zamiast liczby.
   Future<void> _pickOther(CmpCond b) async {
-    final p = await pickPlace(context, 'Z czym porównać', _catalog, _catalog.numbers);
+    final p = await pickPlace(context, 'Z czym porównać', _catalog, _catalog.numbers, rooms: _rooms);
     if (p != null && mounted && doc.find(b.id) != null) _setOther(b, ValueBlock(p.device.id, p.point.key));
   }
 
@@ -1112,8 +1148,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       _ => ('Urządzenie', _catalog.outputs),
     };
     if (b is LeafStep && b.kind == StepKind.bubble) {
+      final notes = deviceCaptions(_catalog.devices, _rooms);
       final v = await pickOption<String>(context, title, [
-        for (final c in _catalog.bubbleClocks) (value: c.id, label: c.name, note: null),
+        for (final c in _catalog.bubbleClocks)
+          (value: c.id, label: c.name, note: (notes[c.id] ?? '').isEmpty ? null : notes[c.id]),
       ], selected: b.json['device'] as String);
       return v == null ? null : (x) => (x as LeafStep).json['device'] = v;
     }
@@ -1136,8 +1174,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         LeafStep() => target?.key,
         _ => json['point'] as String?,
       },
+      browse: _suggested.contains(b.id),
+      rooms: _rooms,
     );
     if (p == null) return null;
+    _suggested.remove(b.id);
     final device = p.device.id, key = p.point.key;
     return (x) {
       switch (x) {
@@ -1440,7 +1481,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   }
 
   Drag? _liftFromShelf(ShelfItem item, Offset global, Offset local) =>
-      _drag != null ? null : _lift(item.create(), local, global, null);
+      _drag != null ? null : _lift(_create(item), local, global, null);
 
   Drag _lift(Block b, Offset grab, Offset global, AutomationDoc? before, {List<StepBlock> more = const []}) {
     final d = _DragState(

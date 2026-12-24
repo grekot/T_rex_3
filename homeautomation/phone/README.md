@@ -408,7 +408,9 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   „Uruchom teraz”; dziennik), poza domem `homes/{h}/automations/{id}` z `updatedAt` i Set `{"reload":true}`.
   Edytor z puzli (`lib/blocks/`): blok „Kiedy”, pod nim kroki, warunki w sześciokątach, pomiary w owalach. Klocek
   podnosi się po przytrzymaniu (myszą od razu), dotknięcie klocka na półce dokłada go bez przeciągania; dotknięcie
-  białego pola - wybór z listy urządzeń. Pojedyncze „jeżeli … to” zapisuje się w `if` reguły. Próba ▶ liczy przebieg
+  białego pola - wybór z listy. Urządzenie wybiera się w dwóch krokach (`block_places.dart`): najpierw lista urządzeń
+  z pokojem i modelem, potem to, co ma wybrane; z jedną możliwością wybiera się od razu, a szukanie obejmuje wszystko.
+  Pojedyncze „jeżeli … to” zapisuje się w `if` reguły. Próba ▶ liczy przebieg
   w telefonie i niczym nie steruje. Niezapisana reguła zostaje jako szkic na tym urządzeniu. Blok, którego aplikacja nie zna, jest
   szary i zapisuje się bez zmian; bloki spoza podstawowych pokazują się dopiero, gdy hub poda je w `blocks`: „lub”
   (`any`), „i” w innym operatorze (`all`), „nie” (`not`), pomiar zamiast liczby w porównaniu (`cmpPoint`), „czekaj, aż”
@@ -869,7 +871,7 @@ flutter test
   z `updatedAt`, błędna reguła, dziennik, czas), automatyki w domu i przez chmurę (`reload`), przypisanie węzła,
   powiadomienia; `automations_ui_test.dart`: formularz automatyki (słońce → powiadomienie, odrzucona reguła).
 - `blocks/`: edytor z puzli - otwórz i zapisz bez zmian (także wspólne przykłady huba i aplikacji
-  `support/automatyzacje-przyklady.json`), sygnały, układ, półka, próba (także przez hub), szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
+  `support/automatyzacje-przyklady.json`), sygnały, układ, półka, próba (także przez hub), wybór urządzenia, szkice, kilka stosów, timer, dotyk, przeciąganie palcem i myszą, skróty;
   zrzuty: `flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>`.
 - `web/`: strona WWW - Sonoffy (szyfrowanie wg wektora z kontraktu, logowanie, dodawanie, nic nie przełączone), co może zapisać, komunikaty po zapisie na atrapie huba (przyjął, pominął, offline, milczy),
   równoczesna edycja, ekrany, wylogowanie.
@@ -933,7 +935,8 @@ lib/
   blocks/                      edytor automatyki z puzli: block_model (reguła ↔ bloki, czysty Dart),
                                block_automation (kilka stosów = grupa reguł), block_catalog
                                (urządzenia do wyboru), block_text, block_layout (kształty), block_shelf, block_trial,
-                               block_drafts, block_sheets (wybór wartości), block_editor_screen
+                               block_drafts, block_sheets (wybór wartości), block_places (wybór urządzenia),
+                               block_editor_screen
   background/                  alarmy (alerts.dart) i WorkManager (alert_worker.dart)
   home_widgets/                widżety na ekranie Androida: widget_cells (stan → kratki), widget_runtime (połączenia,
                                dotknięcia), widget_service (silnik usługi), widget_config (ekran wyboru)

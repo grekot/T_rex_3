@@ -137,6 +137,37 @@ BlockCatalog testCatalog({List<SignalPanel> Function()? panels, List<Scene> scen
   ],
 );
 
+/// Dom z urządzeniami o wielu punktach i dwoma zegarami o tej samej nazwie; pokoje w [bigHomeRooms].
+BlockCatalog bigCatalog() {
+  final clock = [
+    _p('screen', 'Ekran', PointKind.switchKind),
+    _p('photo', 'Zdjęcie', PointKind.action),
+    _p('identify', 'Pokaż, który to', PointKind.action),
+    _p('brightness', 'Jasność', PointKind.setpoint, unit: '%'),
+    _p('page', 'Strona', PointKind.select, options: const ['zegar', 'pogoda']),
+    _p('temp', 'Temperatura', PointKind.sensor, unit: '°C', decimals: 1),
+    _p('hum', 'Wilgotność', PointKind.sensor, unit: '%', decimals: 0),
+  ];
+  CatalogDevice clockOf(String id, String name, String model) =>
+      CatalogDevice(id: id, name: name, type: DeviceType.clock, typeLabel: model, points: clock, hasBubbles: true);
+  final home = testCatalog();
+  return BlockCatalog(
+    scenes: home.scenes,
+    devices: [
+      clockOf('zegar-aa11', 'Aura Radio', 'Aura Radio'),
+      clockOf('zegar-bb22', 'Zegar salon', 'Aura Duet'),
+      clockOf('zegar-cc33', 'Zegar salon', 'Aura Solo'),
+      ...home.devices.where((d) => d.id != 'zegar-biurko'),
+    ],
+  );
+}
+
+const bigHomeRooms = [
+  Room(id: 'r1', name: 'Salon', order: 0, devices: ['zegar-bb22', 'zegar-cc33', 'sonoff-salon', 'ble-salon']),
+  Room(id: 'r2', name: 'Sypialnia', order: 1, devices: ['zegar-aa11', 'ble-przycisk']),
+  Room(id: 'r3', name: 'Przedpokój', order: 2, devices: ['switch4-hol']),
+];
+
 /// Teksty lokalne w pamięci.
 class MemCache implements TextCache {
   final items = <String, String>{};
@@ -264,6 +295,7 @@ class EditorBench {
     this.start,
     this.panels = const [],
     this.sceneBodies = const [],
+    this.catalog,
   }) {
     hub = DeviceHub(store: _store, manager: _manager, cloud: NoCloudAccess(), sceneStore: scenes);
     rules = MemRules(
@@ -289,6 +321,9 @@ class EditorBench {
   /// Panele i sceny, które mogą wysyłać sygnały.
   List<SignalPanel> panels;
   final List<Scene> sceneBodies;
+
+  /// Zamiast [testCatalog].
+  final BlockCatalog? catalog;
   final Future<String?> Function(BuildContext, Automation)? openForm;
   final cache = MemCache();
   late final RuleDrafts drafts = RuleDrafts('dom', cache: cache);
@@ -312,7 +347,7 @@ class EditorBench {
             scene: scene,
             draftId: draftId,
             info: AutomationsInfo(blocks: blocks, items: others, sunrise: '06:41', sunset: '16:32'),
-            catalog: testCatalog(panels: () => panels, sceneBodies: sceneBodies),
+            catalog: catalog ?? testCatalog(panels: () => panels, sceneBodies: sceneBodies),
             drafts: sceneDrafts,
             saveScene: (s) async {
               if (failSave != null) throw failSave;
@@ -372,7 +407,7 @@ class EditorBench {
             draftId: draftId,
             start: start,
             info: AutomationsInfo(blocks: blocks, items: [...stacks, ...others], sunrise: '06:41', sunset: '16:32'),
-            catalog: testCatalog(panels: () => panels, sceneBodies: sceneBodies),
+            catalog: catalog ?? testCatalog(panels: () => panels, sceneBodies: sceneBodies),
             drafts: drafts,
             openForm: openForm,
             now: DateTime(2026, 1, 5, 19, 30),

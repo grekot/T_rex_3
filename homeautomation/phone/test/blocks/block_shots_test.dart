@@ -1,18 +1,24 @@
 // Zrzuty edytora puzli do obejrzenia: flutter test test/blocks/block_shots_test.dart --dart-define=SHOTS=<katalog>
 // Bez SHOTS tylko sprawdza, że widoki rysują się bez błędów i nie wychodzą poza ekran.
 
+// ignore_for_file: depend_on_referenced_packages
+
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:homeautomation/blocks/block_catalog.dart';
 import 'package:homeautomation/blocks/block_editor_screen.dart';
 import 'package:homeautomation/blocks/block_model.dart';
 import 'package:homeautomation/blocks/block_text.dart';
+import 'package:homeautomation/data/room_store.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
 import 'package:homeautomation/models/scene.dart';
 import 'package:homeautomation/models/signals.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../support/block_catalog.dart';
 import '../support/block_rules.dart';
@@ -31,6 +37,7 @@ void main() {
     Set<String> blocks = const {},
     List<Automation> stacks = const [],
     List<SignalPanel> panels = const [],
+    BlockCatalog? catalog,
   }) async {
     tester.view.physicalSize = size * 2;
     tester.view.devicePixelRatio = 2;
@@ -40,7 +47,7 @@ void main() {
       tester.view.reset();
       tester.platformDispatcher.clearAllTestValues();
     });
-    final bench = EditorBench(initial: rule, blocks: blocks, stacks: stacks, panels: panels);
+    final bench = EditorBench(initial: rule, blocks: blocks, stacks: stacks, panels: panels, catalog: catalog);
     addTearDown(bench.hub.dispose);
     await tester.pumpWidget(bench.app(shot: _shot));
     await tester.tap(find.text('otwórz'));
@@ -381,6 +388,42 @@ void main() {
       await tester.enterText(find.byKey(const Key('signalName')), 'Kino');
       await tester.pumpAndSettle();
       await save(tester, '$name-sygnaly-nowy');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('wybór urządzenia: telefon, duże litery i szerokie okno', (tester) async {
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = null);
+    await LocalRoomStore().saveAll(bigHomeRooms);
+    const rule = {
+      'name': 'Dobranoc',
+      'when': [
+        {'time': '22:30'},
+      ],
+      'then': [
+        {
+          'device': 'zegar-aa11',
+          'set': {'screen': false},
+        },
+      ],
+    };
+    for (final (name, size, dark, text) in [
+      ('telefon', const Size(390, 844), false, 1.0),
+      ('telefon-ciemny', const Size(390, 844), true, 1.0),
+      ('telefon-duze', const Size(360, 740), false, 1.6),
+      ('szerokie', const Size(1360, 800), false, 1.0),
+    ]) {
+      final s = await open(tester, rule, size: size, dark: dark, text: text, catalog: bigCatalog());
+      unawaited(s.editField(s.scene.fields.firstWhere((f) => f.ref.kind == FieldKind.place).ref));
+      await tester.pumpAndSettle();
+      await save(tester, '$name-urzadzenie');
+      await tester.tap(find.byKey(const Key('placeBack')));
+      await tester.pumpAndSettle();
+      await save(tester, '$name-urzadzenia');
+      await tester.enterText(find.byKey(const Key('blockSearch')), 'zegar ekran');
+      await tester.pumpAndSettle();
+      await save(tester, '$name-szukaj');
       await tester.pumpWidget(const SizedBox());
     }
   });
