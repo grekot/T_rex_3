@@ -32,6 +32,9 @@ void main() {
     expect(h['X-Frame-Options'], 'DENY');
     expect(h['X-Content-Type-Options'], 'nosniff');
     expect(csp['default-src'], ["'none'"]);
+    expect(csp['object-src'], ["'none'"]);
+    expect(csp['base-uri'], ["'self'"]);
+    expect(h['Referrer-Policy'], 'no-referrer');
     expect(csp['frame-ancestors'], ["'none'"]);
     expect(csp['script-src'], isNot(contains("'unsafe-inline'")));
     expect(csp['script-src'], isNot(contains("'unsafe-eval'")));

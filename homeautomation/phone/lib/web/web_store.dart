@@ -67,6 +67,7 @@ class BrowserData {
     'notif_',
     'fw_',
     'ewelink_',
+    'photo_',
   ];
   static const _rules = [RuleDrafts.keyPrefix, RuleDrafts.asidePrefix];
   static const _scenes = [RuleDrafts.scenePrefix, RuleDrafts.sceneAsidePrefix];

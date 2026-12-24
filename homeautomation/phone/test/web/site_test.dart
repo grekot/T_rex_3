@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/data/cloud_access.dart';
 import 'package:homeautomation/web/site_shell.dart';
 import 'package:homeautomation/web/web_app.dart';
+import 'package:homeautomation/web/web_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -157,6 +158,10 @@ void main() {
     expect(sent(), isEmpty);
     expect(calls(h).where((c) => c.startsWith('POST') && (c.endsWith('/set') || c.endsWith('/run'))), isEmpty);
     expect('${h.store.get('homes/dom/devices/${DemoHouse.lights}/state')}', before);
+
+    // Wylogowanie musi skasować wszystko, co strona zapisała po drodze (klucz publiczny huba zostaje celowo).
+    final left = (await SharedPreferencesAsync().getKeys()).where((k) => !BrowserData.prefixes.any(k.startsWith));
+    expect(left, everyElement(startsWith('hubKey_')));
 
     // Kontrola: kliknięty przełącznik ten test zauważa.
     await tap(t, find.byType(Switch));
