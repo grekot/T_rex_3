@@ -147,6 +147,9 @@ void main() {
       'set': {'on1': false},
     });
     await e.tapAt(e.field((e.doc.then.single as IfStep).then[0], FieldKind.place));
+    // Lista otwiera się na wybranym urządzeniu, z zaznaczonym kanałem.
+    expect(t.widget<ListTile>(find.byKey(const Key('place-switch4-hol-on1'))).selected, isTrue);
+    await e.tap('placeBack');
     await t.tap(find.textContaining('Lampa w salonie').last);
     await t.pumpAndSettle();
     expect((e.json['then'] as List)[0], {

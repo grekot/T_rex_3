@@ -6,14 +6,15 @@ import 'package:flutter/material.dart';
 
 import '../models/describe.dart';
 import '../ui/widgets.dart' show showTextInputDialog;
-import 'block_catalog.dart';
+import 'block_catalog.dart' show durationText, numberText;
 
 /// Od tej szerokości półka stoi z lewej, a wybór wartości otwiera się w oknie.
 const blockWideWidth = 840.0;
 
 bool _wide(BuildContext context) => MediaQuery.sizeOf(context).width >= blockWideWidth;
 
-Future<T?> _sheet<T>(BuildContext context, String title, Widget Function(BuildContext) body) {
+/// Arkusz z tytułem (na szerokim ekranie okno).
+Future<T?> blockSheet<T>(BuildContext context, String title, Widget Function(BuildContext) body) {
   Widget content(BuildContext ctx) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -54,16 +55,17 @@ Future<T?> _sheet<T>(BuildContext context, String title, Widget Function(BuildCo
 typedef SheetOption<T> = ({T value, String label, String? note});
 
 /// Wybór jednej z kilku pozycji.
-Future<T?> pickOption<T>(BuildContext context, String title, List<SheetOption<T>> options, {T? selected}) => _sheet<T>(
-  context,
-  title,
-  (ctx) => ListView(
-    shrinkWrap: true,
-    children: [
-      for (final o in options) _tile(ctx, o.label, o.note, o.value == selected, () => Navigator.pop(ctx, o.value)),
-    ],
-  ),
-);
+Future<T?> pickOption<T>(BuildContext context, String title, List<SheetOption<T>> options, {T? selected}) =>
+    blockSheet<T>(
+      context,
+      title,
+      (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          for (final o in options) _tile(ctx, o.label, o.note, o.value == selected, () => Navigator.pop(ctx, o.value)),
+        ],
+      ),
+    );
 
 Widget _tile(BuildContext context, String label, String? note, bool selected, VoidCallback onTap) => ListTile(
   selected: selected,
@@ -72,66 +74,6 @@ Widget _tile(BuildContext context, String label, String? note, bool selected, Vo
   trailing: selected ? const Icon(Icons.check) : null,
   onTap: onTap,
 );
-
-/// Wybór punktu urządzenia; przy dłuższej liście z szukaniem.
-Future<CatalogPoint?> pickPlace(
-  BuildContext context,
-  String title,
-  BlockCatalog catalog,
-  List<CatalogPoint> points, {
-  String? device,
-  String? point,
-  String empty = 'Nie ma tu jeszcze niczego do wyboru.',
-}) {
-  var query = '';
-  return _sheet<CatalogPoint>(
-    context,
-    title,
-    (_) => StatefulBuilder(
-      builder: (ctx, setState) {
-        final words = query.toLowerCase().split(' ').where((w) => w.isNotEmpty);
-        bool matches(CatalogPoint p) {
-          final all = '${catalog.placeName(p.device.id, p.point.key)} ${p.device.name} ${p.point.name}'.toLowerCase();
-          return words.every(all.contains);
-        }
-
-        final shown = points.where(matches).toList();
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (points.length > 10)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: TextField(
-                  key: const Key('blockSearch'),
-                  decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Szukaj'),
-                  onChanged: (v) => setState(() => query = v),
-                ),
-              ),
-            if (shown.isEmpty)
-              Padding(padding: const EdgeInsets.all(20), child: Text(points.isEmpty ? empty : 'Nic nie pasuje.')),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: shown.length,
-                itemBuilder: (_, i) {
-                  final p = shown[i], name = catalog.placeName(p.device.id, p.point.key);
-                  return _tile(
-                    ctx,
-                    name,
-                    [p.device.name, if (p.device.typeLabel.isNotEmpty) p.device.typeLabel].join(' · '),
-                    p.device.id == device && p.point.key == point,
-                    () => Navigator.pop(ctx, p),
-                  );
-                },
-              ),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-}
 
 Widget _stepper(BuildContext context, String text, {VoidCallback? less, VoidCallback? more, VoidCallback? type}) =>
     Padding(
@@ -192,7 +134,7 @@ Future<num?> pickNumber(
     return r == r.roundToDouble() ? r.round() : r;
   }
 
-  return _sheet<num>(
+  return blockSheet<num>(
     context,
     title,
     (_) => StatefulBuilder(
@@ -235,7 +177,7 @@ const _durations = [1, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200];
 Future<num?> pickDuration(BuildContext context, String title, num value, {String? none, bool whole = false}) {
   var v = value;
   num step() => v >= 7200 ? 1800 : (v >= 60 ? 60 : 1);
-  return _sheet<num>(
+  return blockSheet<num>(
     context,
     title,
     (_) => StatefulBuilder(
@@ -281,7 +223,11 @@ Future<String?> pickText(
   int maxLength = 80,
   Iterable<String> hints = const [],
   String? Function(String)? error,
-}) => _sheet<String>(context, title, (_) => _TextForm(value: value, maxLength: maxLength, hints: hints, error: error));
+}) => blockSheet<String>(
+  context,
+  title,
+  (_) => _TextForm(value: value, maxLength: maxLength, hints: hints, error: error),
+);
 
 class _TextForm extends StatefulWidget {
   const _TextForm({required this.value, required this.maxLength, required this.hints, this.error});
@@ -352,7 +298,7 @@ Future<List<int>?> pickDays(BuildContext context, Object? value) {
       if (d is int) d,
   };
   const names = ['pn', 'wt', 'śr', 'cz', 'pt', 'so', 'nd'];
-  return _sheet<List<int>>(
+  return blockSheet<List<int>>(
     context,
     'Dni',
     (_) => StatefulBuilder(
