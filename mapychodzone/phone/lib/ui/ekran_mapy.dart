@@ -60,6 +60,7 @@ import 'ekran_miejsc.dart';
 import 'okna_miejsc.dart';
 
 part 'ekran_mapy_miejsca.dart';
+part 'ekran_mapy_podglad.dart';
 
 const _kolorTrasy = '#d81b60';
 const _pustyGeojson = <String, dynamic>{'type': 'FeatureCollection', 'features': <dynamic>[]};
@@ -175,7 +176,7 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Szerokie okno (komputer, tablet poziomo): panel trasy po prawej, profil wysokości na dole.
   static const _szerokoscPanelu = 380.0;
   bool get _szeroki => MediaQuery.sizeOf(context).width >= 900;
-  bool get _panelBoczny => _szeroki && !_plan.pusty && !(_nawiguje && _trasa != null);
+  bool get _panelBoczny => _szeroki && _podglad == null && !_plan.pusty && !(_nawiguje && _trasa != null);
   final _kluczMenu = GlobalKey();
   final _kluczPozycji = GlobalKey();
   final _kluczPodpowiedzi = GlobalKey();
@@ -234,6 +235,16 @@ class _EkranMapyState extends State<EkranMapy> {
 
   Future<MagazynWedrowek> get _magazynWedrowek async => _wedrowki ??= MagazynWedrowek(await Urzadzenie.katalog());
 
+  /// Podgląd tras z parkingów (ekran_mapy_podglad.dart): null = nie ma podglądu.
+  TrasyZParkingow? _podglad;
+
+  /// Trasa narysowana w podglądzie; null = same parkingi.
+  TrasaZParkingu? _podgladana;
+
+  void _odswiez(VoidCallback zmiana) {
+    if (mounted) setState(zmiana);
+  }
+
   /// Moje miejsca na mapie (ekran_mapy_miejsca.dart).
   final _warstwaMiejsc = WarstwaMiejsc();
   void _miejscaZmienione() => _rysujMiejsca();
@@ -248,6 +259,7 @@ class _EkranMapyState extends State<EkranMapy> {
     Konto.gotowe.removeListener(_kontoGotowe);
     przestanSluchacOtwartychPlikow();
     MojeMiejsca.magazyn.removeListener(_miejscaZmienione);
+    _podglad?.dispose();
     _subPozycji?.cancel();
     _zegarSymulacji?.cancel();
     if (_nawiguje) Urzadzenie.ekranWlaczony(false);
@@ -537,6 +549,7 @@ class _EkranMapyState extends State<EkranMapy> {
       ),
       enableInteraction: false,
     );
+    await _dodajWarstwyPodgladu(c);
     // na wierzchu: kółko w miejscu przytrzymania palca (kliknięcia), zanim wybierze się rodzaj punktu
     await c.addGeoJsonSource('punkt-kandydat', _pustyGeojson);
     await c.addCircleLayer(
@@ -578,7 +591,8 @@ class _EkranMapyState extends State<EkranMapy> {
     return {
       'type': 'FeatureCollection',
       'features': [
-        for (final (i, p) in _plan.punkty.indexed)
+        // w podglądzie tras z parkingów plan jest schowany
+        for (final (i, p) in (_podglad == null ? _plan.punkty : const <PunktPlanu>[]).indexed)
           {
             'type': 'Feature',
             'id': 'p$i',
@@ -616,8 +630,9 @@ class _EkranMapyState extends State<EkranMapy> {
     final c = _mapa;
     if (c == null || !_stylGotowy) return;
     await _odswiezPunkty();
-    await c.setGeoJsonSource('trasa', _trasa?.geojson ?? _pustyGeojson);
-    await c.setGeoJsonSource('trasa-przelaj', _trasa?.geojsonPrzelaj ?? _pustyGeojson);
+    final t = _podglad == null ? _trasa : null;
+    await c.setGeoJsonSource('trasa', t?.geojson ?? _pustyGeojson);
+    await c.setGeoJsonSource('trasa-przelaj', t?.geojsonPrzelaj ?? _pustyGeojson);
   }
 
   /// Stawia przenoszony punkt [i] w miejscu [p] (przyciąga się do nazwanego obiektu w pobliżu).
@@ -743,7 +758,8 @@ class _EkranMapyState extends State<EkranMapy> {
   /// i menu z rodzajem punktu.
   Future<void> _przytrzymanie(Point<double> ekran, LatLng p) async {
     // podczas nawigacji trasy nie zmieniamy (przypadkowe dotknięcie w kieszeni)
-    if (_klikDlaNakladki || _nawiguje) return;
+    // w podglądzie tras z parkingów też nie (plan jest schowany)
+    if (_klikDlaNakladki || _nawiguje || _podglad != null) return;
     if (_przenoszony case final i?) return _postawPunkt(i, p);
     if (!kIsWeb) HapticFeedback.mediumImpact();
     await _menuMapy(ekran, p);
@@ -765,9 +781,14 @@ class _EkranMapyState extends State<EkranMapy> {
 
   /// Punkt planu pod miejscem kliknięcia (do ok. 28 px), jeśli jest.
   Future<int?> _punktPod(Point<double> ekran) async {
+    return _najblizszyNaEkranie(ekran, [for (final q in _plan.punkty) LatLng(q.lat, q.lon)]);
+  }
+
+  /// Numer punktu z [punkty] najbliższego miejscu kliknięcia (do ok. 28 px), jeśli jest.
+  Future<int?> _najblizszyNaEkranie(Point<double> ekran, List<LatLng> punkty) async {
     final c = _mapa;
-    if (c == null || _plan.pusty) return null;
-    final naEkranie = await c.toScreenLocationBatch([for (final q in _plan.punkty) LatLng(q.lat, q.lon)]);
+    if (c == null || punkty.isEmpty) return null;
+    final naEkranie = await c.toScreenLocationBatch(punkty);
     if (!mounted) return null;
     final prog = 28 * MediaQuery.devicePixelRatioOf(context);
     int? trafiony;
@@ -785,6 +806,7 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Dotknięcie mapy: stawia przenoszony punkt, a jeśli blisko punktu trasy – menu tego punktu.
   Future<void> _klikniecie(Point<double> ekran, LatLng p) async {
     if (_klikDlaNakladki || _nawiguje) return;
+    if (_podglad != null) return _klikniecieWPodgladzie(ekran);
     if (_przenoszony case final i?) return _postawPunkt(i, p);
     // znacznik miejsca z wyszukiwania i jego pasek znikają przy następnym dotknięciu mapy
     _pokazKandydata(null);
@@ -861,48 +883,6 @@ class _EkranMapyState extends State<EkranMapy> {
     if (!mounted) return;
     if (wybor == 'trasa') await _menuMapy(ekran, LatLng(s.lat, s.lon));
     if (wybor == 'parkingi') await _trasyZParkingow(s);
-  }
-
-  /// „Trasy z parkingów”: lista tras z najbliższych parkingów przy szlakach na szczyt [s]
-  /// (najkrótsza, najszybsza, najłagodniejsza); wybrana trafia do panelu trasy jak otwarta
-  /// zapisana trasa (bez liczenia; „Zapisz” doda ją do „Moich tras”).
-  Future<void> _trasyZParkingow(ObiektNaMapie s) async {
-    final obiekty = [for (final punkty in _punktyRegionow.values) ...punkty.obiekty];
-    final parkingi = parkingiDoSzczytu(obiekty, s.lat, s.lon);
-    final t = await _okno(
-      () => showModalBottomSheet<TrasaZParkingu>(
-        context: context,
-        isScrollControlled: true,
-        constraints: const BoxConstraints(maxWidth: 640),
-        builder: (ctx) => ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
-          child: OknoTrasNaSzczyt(szczyt: s, parkingi: parkingi, trasownik: widget.dane.trasownik),
-        ),
-      ),
-    );
-    if (t == null || !mounted) return;
-    final p = t.parking;
-    final petla = t.rodzaj == RodzajWycieczki.petla;
-    await _otworz(
-      ZapisanaTrasa(
-        nazwa: '${p.nazwa} → ${s.nazwa}${petla ? ' (pętla)' : ''}',
-        region: _mozaika.regionW(p.lon, p.lat)?.id ?? '',
-        // pętla: szczyt jako przystanek (odcinki „na szczyt” i „z powrotem”), punkt „przez” na
-        // zejściu, żeby po zmianie planu trasa nadal wracała inną drogą, i cel na parkingu
-        plan: PlanTrasy([
-          PunktPlanu(p.lon, p.lat, RodzajPunktu.start, nazwa: p.nazwa),
-          PunktPlanu(s.lon, s.lat, petla ? RodzajPunktu.przystanek : RodzajPunktu.cel, nazwa: s.nazwa),
-          if (petla) ...[
-            if (t.punktZejscia case (final lon, final lat)) PunktPlanu(lon, lat, RodzajPunktu.przez),
-            PunktPlanu(p.lon, p.lat, RodzajPunktu.cel, nazwa: p.nazwa),
-          ],
-        ]),
-        tryb: t.tryb,
-        powrot: t.rodzaj == RodzajWycieczki.tamIZPowrotem,
-        unikajStromych: t.unikajStromych,
-        tam: petla ? t.trasa : t.wejscie,
-      ),
-    );
   }
 
   /// Pasek „Szczyt: … / Dodaj do trasy” po wyszukaniu miejsca (null = nie ma go na ekranie).
@@ -2346,6 +2326,9 @@ class _EkranMapyState extends State<EkranMapy> {
   /// Pokazuje zapisaną trasę bez ponownego liczenia (ślad jest w zapisie).
   Future<void> _otworz(ZapisanaTrasa t) async {
     _podswietl(null);
+    // także plik GPX otwarty z innej aplikacji w czasie podglądu tras
+    await _zakonczPodglad();
+    if (!mounted) return;
     setState(() => _wczytajZapisana(t));
     await _odswiezWarstwy();
     await _pokazCalaTrase();
@@ -2378,22 +2361,34 @@ class _EkranMapyState extends State<EkranMapy> {
       return;
     }
     _dopasujKamere = false;
-    var s = t.punkty.first.lat, n = s, w = t.punkty.first.lon, e = w;
-    for (final p in t.punkty) {
-      s = min(s, p.lat);
-      n = max(n, p.lat);
-      w = min(w, p.lon);
-      e = max(e, p.lon);
-    }
     // panel trasy zajmuje do połowy ekranu od dołu; w szerokim oknie prawą kolumnę i pasek profilu na dole
     final boczny = _panelBoczny;
-    final dol = boczny ? 170.0 : MediaQuery.sizeOf(context).height * 0.5 + 16;
+    await _kadr(
+      [for (final p in t.punkty) (p.lat, p.lon)],
+      prawo: boczny ? _szerokoscPanelu + 40 : 40,
+      dol: boczny ? 170.0 : MediaQuery.sizeOf(context).height * 0.5 + 16,
+    );
+  }
+
+  /// Przesuwa mapę tak, żeby było widać wszystkie [punkty] (lat, lon); [prawo] i [dol] to część
+  /// ekranu zasłonięta panelami.
+  Future<void> _kadr(List<(double, double)> punkty, {double prawo = 40, required double dol}) async {
+    final c = _mapa;
+    if (c == null || !_stylGotowy || punkty.isEmpty) return;
+    var (s, w) = punkty.first;
+    var (n, e) = (s, w);
+    for (final (lat, lon) in punkty) {
+      s = min(s, lat);
+      n = max(n, lat);
+      w = min(w, lon);
+      e = max(e, lon);
+    }
     await c.animateCamera(
       CameraUpdate.newLatLngBounds(
         LatLngBounds(southwest: LatLng(s, w), northeast: LatLng(n, e)),
         left: 40,
         top: 72,
-        right: boczny ? _szerokoscPanelu + 40 : 40,
+        right: prawo,
         bottom: dol,
       ),
     );
@@ -2541,6 +2536,7 @@ class _EkranMapyState extends State<EkranMapy> {
   @override
   Widget build(BuildContext context) {
     final styl = _styl;
+    final podglad = _podglad;
     return Scaffold(
       body: Builder(
         builder: (context) {
@@ -2587,33 +2583,35 @@ class _EkranMapyState extends State<EkranMapy> {
                 )
               else
                 Center(child: _bladStylu == null ? const CircularProgressIndicator() : Text(_bladStylu!)),
-              SafeArea(
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _nakladka(
-                          _kluczMenu,
-                          FloatingActionButton.small(heroTag: 'menu', onPressed: _menu, child: const Icon(Icons.menu)),
-                        ),
-                        const SizedBox(width: 8),
-                        _nakladka(
-                          _kluczSzukania,
-                          FloatingActionButton.small(
-                            heroTag: 'szukaj',
-                            tooltip: 'Szukaj szczytu, schroniska, przełęczy',
-                            onPressed: _szukaj,
-                            child: const Icon(Icons.search),
+              // w podglądzie tras bez menu i szukania (zmieniałyby schowany plan)
+              if (podglad == null)
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _nakladka(
+                            _kluczMenu,
+                            FloatingActionButton.small(heroTag: 'menu', onPressed: _menu, child: const Icon(Icons.menu)),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          _nakladka(
+                            _kluczSzukania,
+                            FloatingActionButton.small(
+                              heroTag: 'szukaj',
+                              tooltip: 'Szukaj szczytu, schroniska, przełęczy',
+                              onPressed: _szukaj,
+                              child: const Icon(Icons.search),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
               SafeArea(
                 child: Align(
                   alignment: Alignment.topRight,
@@ -2660,7 +2658,31 @@ class _EkranMapyState extends State<EkranMapy> {
                     ),
                   ),
                 ),
-              if (_plan.pusty && _stylGotowy && _pokazywana != null)
+              if (podglad != null)
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: _nakladka(
+                      _kluczPodpowiedzi,
+                      // wstecz w telefonie: chowa trasę, potem kończy podgląd (nie aplikację)
+                      PopScope(
+                        canPop: false,
+                        onPopInvokedWithResult: (wyszlo, _) {
+                          if (!wyszlo) _wsteczWPodgladzie();
+                        },
+                        child: KartaPodgladuTras(
+                          trasy: podglad,
+                          wybrana: _podgladana,
+                          onPokaz: _podejrzyj,
+                          onWybierz: _wybierzPodgladana,
+                          onLista: _listaZPodgladu,
+                          onZakoncz: _zakonczPodglad,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else if (_plan.pusty && _stylGotowy && _pokazywana != null)
                 SafeArea(
                   child: Align(
                     alignment: Alignment.bottomCenter,
@@ -2718,7 +2740,7 @@ class _EkranMapyState extends State<EkranMapy> {
                     ),
                   ),
                 )
-              else if (!_plan.pusty) ...[
+              else if (!_plan.pusty && podglad == null) ...[
                 if (_panelBoczny && !_panelZwiniety && _trasa != null)
                   Positioned(
                     left: 0,

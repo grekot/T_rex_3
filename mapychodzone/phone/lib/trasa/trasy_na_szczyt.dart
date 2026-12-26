@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 import '../mapa/punkty_nazwane.dart';
 import 'brouter.dart';
 import 'plan.dart';
@@ -307,4 +309,117 @@ Future<List<TrasaZParkingu>> policzPetle(
     postep?.call(++zrobione, rozne.length);
   }
   return wynik;
+}
+
+/// Czy to praktycznie ta sama trasa (różne ustawienia BRoutera często dają ten sam ślad).
+bool tasamaTrasa(TrasaZParkingu a, TrasaZParkingu b) =>
+    identical(a, b) ||
+    identical(a.parking, b.parking) &&
+        a.rodzaj == b.rodzaj &&
+        (a.trasa.dlugosc - b.trasa.dlugosc).abs() < 10 &&
+        (a.trasa.podejscia - b.trasa.podejscia).abs() < 1 &&
+        (a.trasa.czas - b.trasa.czas).abs() < const Duration(minutes: 1);
+
+/// Trasa z parkingu do wyboru w podglądzie i wersje, w których wypadła najlepiej z tego parkingu.
+typedef OpcjaTrasy = ({TrasaZParkingu trasa, List<WariantTrasy> warianty});
+
+/// Trasy z parkingu [p] do wyboru: te same co w wersjach [wybierzWarianty] (z limitem długości
+/// najłagodniejszej), a wersje z tą samą trasą razem.
+List<OpcjaTrasy> opcjeZParkingu(List<TrasaZParkingu> trasy, ObiektNaMapie p) {
+  final wynik = <OpcjaTrasy>[];
+  for (final MapEntry(key: wariant, value: lista) in wybierzWarianty(trasy, ile: trasy.length).entries) {
+    for (final t in lista) {
+      if (!identical(t.parking, p)) continue;
+      final jest = wynik.where((o) => tasamaTrasa(o.trasa, t)).firstOrNull;
+      jest == null ? wynik.add((trasa: t, warianty: [wariant])) : jest.warianty.add(wariant);
+    }
+  }
+  return wynik;
+}
+
+/// Trasy z parkingów na jeden szczyt razem z liczeniem. Wspólne dla listy ([OknoTrasNaSzczyt])
+/// i podglądu na mapie, więc przejście między nimi niczego nie liczy od nowa.
+class TrasyZParkingow extends ChangeNotifier {
+  TrasyZParkingow(this.szczyt, this.parkingi, this._trasownik);
+
+  final ObiektNaMapie szczyt;
+
+  /// Parkingi, z których liczymy.
+  final List<ObiektNaMapie> parkingi;
+  final Trasownik _trasownik;
+
+  /// Postęp liczenia (zrobione, wszystkie); wszystkie = 0: jeszcze nie wiadomo.
+  (int, int) postep = (0, 0);
+
+  /// Z parkingu wraca się do auta, więc domyślnie tam i z powrotem.
+  RodzajWycieczki get rodzaj => _rodzaj;
+  RodzajWycieczki _rodzaj = RodzajWycieczki.tamIZPowrotem;
+
+  List<TrasaZParkingu>? _wejscia;
+  List<TrasaZParkingu>? _tamIZPowrotem;
+  List<TrasaZParkingu>? _petle;
+  bool _liczyPetle = false;
+  bool _koniec = false;
+
+  bool get liczyPetle => _liczyPetle;
+
+  /// Czy z któregoś parkingu da się dojść na szczyt.
+  bool get jestWejscie => _wejscia?.isNotEmpty ?? false;
+
+  /// Wycieczki wybranego rodzaju; null = jeszcze liczone.
+  List<TrasaZParkingu>? get trasy => switch (_rodzaj) {
+        RodzajWycieczki.wJednaStrone => _wejscia,
+        RodzajWycieczki.tamIZPowrotem => _tamIZPowrotem,
+        RodzajWycieczki.petla => _petle,
+      };
+
+  /// Parkingi, z których wyszła trasa wybranego rodzaju.
+  List<ObiektNaMapie> get zTrasami => [
+        for (final p in parkingi)
+          if (trasy?.any((t) => identical(t.parking, p)) ?? false) p,
+      ];
+
+  /// Trasy wybranego rodzaju z parkingu [p].
+  List<OpcjaTrasy> opcje(ObiektNaMapie p) => opcjeZParkingu(trasy ?? const [], p);
+
+  Future<void> licz() async {
+    if (parkingi.isEmpty) return;
+    final w = await policzTrasyNaSzczyt(_trasownik, szczyt, parkingi, postep: _postep, przerwij: () => _koniec);
+    if (_koniec) return;
+    _wejscia = w;
+    _tamIZPowrotem = [for (final t in w) t.tamIZPowrotem()];
+    notifyListeners();
+    if (_rodzaj == RodzajWycieczki.petla) await _liczPetle();
+  }
+
+  /// Zmienia rodzaj wycieczki; pętle liczą się dopiero po pierwszym wybraniu.
+  void wybierzRodzaj(RodzajWycieczki r) {
+    _rodzaj = r;
+    notifyListeners();
+    if (r == RodzajWycieczki.petla) _liczPetle();
+  }
+
+  Future<void> _liczPetle() async {
+    final wejscia = _wejscia;
+    if (wejscia == null || _petle != null || _liczyPetle) return;
+    _liczyPetle = true;
+    _postep(0, 0);
+    final petle = await policzPetle(_trasownik, szczyt, wejscia, postep: _postep, przerwij: () => _koniec);
+    if (_koniec) return;
+    _petle = petle;
+    _liczyPetle = false;
+    notifyListeners();
+  }
+
+  void _postep(int zrobione, int wszystkie) {
+    if (_koniec) return;
+    postep = (zrobione, wszystkie);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _koniec = true;
+    super.dispose();
+  }
 }

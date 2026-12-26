@@ -136,24 +136,31 @@ void main() {
     expect(kierunek(49.5, 20.0, 49.45, 19.93), 'pd.-zach.');
   });
 
-  testWidgets('okno: trzy wersje, dotknięcie zamyka okno z trasą', (t) async {
-    final a = parking('Parking Koninki', -0.009), b = parking('B', -0.036);
-    final trasownik = _Udawany((lat, strome) => (lat - a.lat).abs() < 1e-6 ? linia(lat, 1000, 1010, 1310) : linia(lat, 4000, 1010, 1310));
-    TrasaZParkingu? wybrana;
-    await t.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Builder(
-          builder: (ctx) => TextButton(
-            onPressed: () async => wybrana = await showModalBottomSheet<TrasaZParkingu>(
-              context: ctx,
-              isScrollControlled: true,
-              builder: (_) => OknoTrasNaSzczyt(szczyt: szczyt, parkingi: [a, b], trasownik: trasownik),
+  /// Przycisk otwierający okno tras jak na ekranie mapy; [wynik] dostaje wybór z okna.
+  Widget zOknem(TrasyZParkingow trasy, void Function(PodgladTras?) wynik) => MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () async => wynik(
+                await showModalBottomSheet<PodgladTras>(
+                  context: ctx,
+                  isScrollControlled: true,
+                  builder: (_) => OknoTrasNaSzczyt(trasy: trasy),
+                ),
+              ),
+              child: const Text('otwórz'),
             ),
-            child: const Text('otwórz'),
           ),
         ),
-      ),
-    ));
+      );
+
+  testWidgets('okno: trzy wersje, dotknięcie trasy daje jej podgląd', (t) async {
+    final a = parking('Parking Koninki', -0.009), b = parking('B', -0.036);
+    final trasownik = _Udawany((lat, strome) => (lat - a.lat).abs() < 1e-6 ? linia(lat, 1000, 1010, 1310) : linia(lat, 4000, 1010, 1310));
+    final trasy = TrasyZParkingow(szczyt, [a, b], trasownik)..licz();
+    addTearDown(trasy.dispose);
+    PodgladTras? wybor;
+    await t.pumpWidget(zOknem(trasy, (w) => wybor = w));
     await t.tap(find.text('otwórz'));
     await t.pumpAndSettle();
     expect(find.text('Trasy na Turbacz (1310 m)'), findsOneWidget);
@@ -163,45 +170,123 @@ void main() {
     expect(find.text('Parking Koninki · 1,00 km na pd.'), findsNWidgets(3));
     await t.tap(find.text('Parking Koninki · 1,00 km na pd.').first);
     await t.pumpAndSettle();
+    final wybrana = wybor?.trasa;
     expect(wybrana?.parking.nazwa, 'Parking Koninki');
     // domyślnie tam i z powrotem: 2 × 1 km
     expect(wybrana?.rodzaj, RodzajWycieczki.tamIZPowrotem);
     expect(wybrana?.trasa.dlugosc, closeTo(2000, 10));
     expect(wybrana?.wejscie.dlugosc, closeTo(1000, 5));
+    // ponownie otwarte okno ma te same trasy; przycisk: same parkingi, bez trasy
+    wybor = null;
+    await t.tap(find.text('otwórz'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Pokaż parkingi na mapie'));
+    await t.pumpAndSettle();
+    expect(wybor, isNotNull);
+    expect(wybor!.trasa, isNull);
   });
 
   testWidgets('okno: w jedną stronę i pętla (liczona dopiero po wybraniu)', (t) async {
     final a = parking('A', -0.009);
     final petle = _UdawanyPetli({a.lat: true});
-    TrasaZParkingu? wybrana;
-    await t.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Builder(
-          builder: (ctx) => TextButton(
-            onPressed: () async => wybrana = await showModalBottomSheet<TrasaZParkingu>(
-              context: ctx,
-              isScrollControlled: true,
-              builder: (_) => OknoTrasNaSzczyt(szczyt: szczyt, parkingi: [a], trasownik: petle),
-            ),
-            child: const Text('otwórz'),
-          ),
-        ),
-      ),
-    ));
+    final trasy = TrasyZParkingow(szczyt, [a], petle)..licz();
+    addTearDown(trasy.dispose);
+    PodgladTras? wybor;
+    await t.pumpWidget(zOknem(trasy, (w) => wybor = w));
     await t.tap(find.text('otwórz'));
     await t.pumpAndSettle();
-    final przedPetla = petle.zejscia;
-    expect(przedPetla, 0);
+    expect(petle.zejscia, 0);
     await t.tap(find.text('W jedną stronę'));
     await t.pumpAndSettle();
     expect(find.textContaining('1,00 km · '), findsWidgets);
     await t.tap(find.text('Pętla'));
     await t.pumpAndSettle();
     expect(petle.zejscia, 1);
-    await t.tap(find.textContaining('pętla').first);
+    // pętle raz policzone zostają
+    await t.tap(find.text('Tam i z powrotem'));
     await t.pumpAndSettle();
-    expect(wybrana?.rodzaj, RodzajWycieczki.petla);
-    expect(wybrana?.punktZejscia, isNotNull);
+    await t.tap(find.text('Pętla'));
+    await t.pumpAndSettle();
+    expect(petle.zejscia, 1);
+    await t.tap(find.textContaining('pętla ·').first);
+    await t.pumpAndSettle();
+    expect(wybor?.trasa?.rodzaj, RodzajWycieczki.petla);
+    expect(wybor?.trasa?.punktZejscia, isNotNull);
+  });
+
+  test('podgląd: tylko parkingi z trasą, wersje z tą samą trasą razem', () async {
+    final a = parking('A', -0.009), b = parking('B', -0.02), bez = parking('Bez trasy', -0.03);
+    // z A bez stromych inna, dłuższa droga (1,9 km); z B zawsze ta sama
+    final trasownik = _Udawany((lat, strome) {
+      if ((lat - bez.lat).abs() < 1e-6) return null;
+      if ((lat - a.lat).abs() < 1e-6) return strome ? linia(lat, 1900, 1010, 1310) : linia(lat, 1000, 1010, 1310);
+      return linia(lat, 2200, 1010, 1310);
+    });
+    final trasy = TrasyZParkingow(szczyt, [a, b, bez], trasownik);
+    expect(trasy.trasy, isNull);
+    expect(trasy.zTrasami, isEmpty);
+    await trasy.licz();
+    expect(trasy.zTrasami.map((p) => p.nazwa), ['A', 'B']);
+    final zA = trasy.opcje(a);
+    expect(zA.map((o) => o.warianty), [
+      [WariantTrasy.najkrotsza, WariantTrasy.najszybsza],
+      [WariantTrasy.najlagodniejsza],
+    ]);
+    expect(zA.last.trasa.trasa.dlugosc, closeTo(3800, 20));
+    // z B ponad 2× dłużej niż najkrótsza z A: nie jest „najłagodniejsza”
+    expect(trasy.opcje(b).single.warianty, [WariantTrasy.najkrotsza, WariantTrasy.najszybsza]);
+    // ta sama trasa co na liście (wersja z listy zaznaczy się na karcie)
+    final zListy = wybierzWarianty(trasy.trasy!)[WariantTrasy.najlagodniejsza]!.first;
+    expect(trasy.opcje(zListy.parking).any((o) => identical(o.trasa, zListy)), isTrue);
+    trasy.dispose();
+  });
+
+  testWidgets('karta podglądu: podpowiedź, opis trasy, inna wersja, krzyżyk i wybór', (t) async {
+    final a = parking('A', -0.009);
+    final trasownik = _Udawany((lat, strome) => strome ? linia(lat, 1900, 1010, 1310) : linia(lat, 1000, 1010, 1310));
+    final trasy = TrasyZParkingow(szczyt, [a], trasownik);
+    addTearDown(trasy.dispose);
+    await trasy.licz();
+    TrasaZParkingu? wybrana;
+    final zdarzenia = <String>[];
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(
+          builder: (_, ustaw) => KartaPodgladuTras(
+            trasy: trasy,
+            wybrana: wybrana,
+            onPokaz: (x) => ustaw(() => wybrana = x),
+            onWybierz: () => zdarzenia.add('wybierz'),
+            onLista: () => zdarzenia.add('lista'),
+            onZakoncz: () => zdarzenia.add('koniec'),
+          ),
+        ),
+      ),
+    ));
+    expect(find.textContaining('Dotknij parkingu P'), findsOneWidget);
+    expect(find.text('Wybierz trasę'), findsNothing);
+    await t.tap(find.text('Lista tras'));
+    await t.tap(find.text('Zakończ podgląd'));
+
+    // dotknięty parking (jak na mapie): pierwsza opcja
+    wybrana = trasy.opcje(a).first.trasa;
+    (t.element(find.byType(StatefulBuilder)) as StatefulElement).markNeedsBuild();
+    await t.pump();
+    expect(find.text('A · 1,00 km na pd.'), findsOneWidget);
+    expect(find.textContaining('2,00 km · '), findsOneWidget);
+    expect(find.textContaining('↑ 300 m · ↓ 300 m'), findsOneWidget);
+    await t.tap(find.text('Najłagodniejsza'));
+    await t.pump();
+    expect(find.textContaining('3,80 km · '), findsOneWidget);
+    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Najłagodniejsza')).selected, isTrue);
+    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Najkrótsza i najszybsza')).selected, isFalse);
+    await t.tap(find.text('Wybierz trasę'));
+    // krzyżyk chowa trasę, podgląd trwa dalej
+    await t.tap(find.byTooltip('Schowaj trasę'));
+    await t.pump();
+    expect(wybrana, isNull);
+    expect(find.textContaining('Dotknij parkingu P'), findsOneWidget);
+    expect(zdarzenia, ['lista', 'koniec', 'wybierz']);
   });
 
   testWidgets('karta: „Trasy z parkingów” tylko przy szczycie', (t) async {
