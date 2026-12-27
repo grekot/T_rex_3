@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homeautomation/controllers/device_hub.dart';
+import 'package:homeautomation/data/backup_key.dart';
 import 'package:homeautomation/data/connection_manager.dart';
 import 'package:homeautomation/data/dashboard_store.dart';
 import 'package:homeautomation/data/device_hub_lookup.dart';
@@ -30,6 +31,7 @@ import 'package:homeautomation/provisioning/ble_transport.dart';
 import 'package:homeautomation/provisioning/provisioner.dart';
 import 'package:homeautomation/services.dart';
 import 'package:homeautomation/ui/hub_replace_screen.dart';
+import 'package:homeautomation/ui/secret_view.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -389,4 +391,99 @@ void main() {
     expect((await tester.runAsync(store.devices))!.map((d) => d.id), isNot(contains(_old)));
     hub.dispose();
   });
+
+  // Zaszyfrowana kopia: klucz z telefonu albo kod z kartki; czyj klucz obowiązuje potem w nowym hubie
+  for (final (how, result, line) in [
+    ('phone', 'adopted', 'ten sam klucz'),
+    ('card', 'adopted', 'ten sam klucz'),
+    ('card', 'kept', 'zostaje przy swoim kluczu'),
+    ('phone', null, 'nie jest jeszcze zaszyfrowana'),
+  ]) {
+    testWidgets('ekran: zaszyfrowana kopia, klucz: $how, nowy hub: $result', (tester) async {
+      DeviceIcons.instance = DeviceIcons(cache: MemoryTextCache());
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SecretView.channel, (_) async => null);
+      final cloud = _cloud(), keys = MemoryBackupKeyStore();
+      final data = cloud.get('homes/h1/hubBackups/$_old/data');
+      final (key, other, code) = (await tester.runAsync(() async {
+        final k = await BackupKey.random(), o = await BackupKey.random();
+        final s = await BackupKey.seal(k.publicKey, _old, jsonEncode({...data! as Map, 'backupKey': k.publicHex}));
+        cloud.set('homes/h1/hubBackups/$_old', {
+          'ts': 1796000000000,
+          'fw': '0.3.68',
+          'enc': {'v': 2, 'kid': s.kid, 'box': s.box},
+        });
+        if (how == 'phone') await keys.write('h1', BackupKeyRing()..confirm(_old, k));
+        return (k, o, await k.code());
+      }))!;
+      final store = MemoryDeviceStore();
+      await store.saveDevice(const PairedDevice(id: _new, name: 'Hub Ethernet', type: DeviceType.hub));
+      final manager = _Offline(store);
+      final access = TestCloudAccess(cloud, uid: 'u1')..homeOwnerUid = 'u1';
+      final hub = DeviceHub(
+        store: store,
+        manager: manager,
+        cloud: access,
+        home: const Home(id: 'h1', name: 'Dom', ownerUid: 'u1'),
+      );
+      await tester.runAsync(hub.load);
+      final restored = <Json>[];
+      await tester.pumpWidget(
+        Services(
+          store: store,
+          discovery: _NoDiscovery(),
+          manager: manager,
+          pairing: PairingService(store: store),
+          cloud: access,
+          provisioning: _NoBle(),
+          rooms: _Rooms(),
+          backupKeys: keys,
+          child: MaterialApp(
+            home: HubReplaceScreen(
+              newHub: hub.controller(_new)!,
+              hub: hub,
+              replace: _replace(cloud),
+              newHubDevices: () async => const [],
+              restore: (d) async {
+                restored.add(d);
+                return HubRestoreResult(devices: 3, config: true, backupKey: result);
+              },
+            ),
+          ),
+        ),
+      );
+      Future<void> until(Finder f) async {
+        for (var i = 0; i < 300 && f.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(f, findsOneWidget);
+      }
+
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('hubReplaceOld-$_old')));
+      if (how == 'card') {
+        await until(find.byKey(const Key('hubReplaceLocked')));
+        await until(find.byKey(const Key('recoveryCode')));
+        expect(find.byKey(const Key('hubReplaceRun')), findsNothing);
+        final wrong = (await tester.runAsync(other.code))!;
+        await tester.enterText(find.byKey(const Key('recoveryCode')), wrong);
+        await tester.tap(find.byKey(const Key('recoveryCodeOk')));
+        await until(find.textContaining('innym kluczem'));
+        await tester.enterText(find.byKey(const Key('recoveryCode')), code);
+        await tester.tap(find.byKey(const Key('recoveryCodeOk')));
+      }
+      await until(find.byKey(const Key('hubReplaceUnlocked')));
+      expect(find.textContaining(code.substring(0, 9)), findsNothing);
+      expect(find.textContaining(_secret), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('hubReplaceRun')));
+      await tester.tap(find.byKey(const Key('hubReplaceRun')));
+      await until(find.byKey(const Key('hubReplaceTurnOff')));
+      expect((restored.single['devices'] as Map).length, 3);
+      expect(restored.single['backupKey'], key.publicHex);
+      expect(find.textContaining(line), findsOneWidget);
+      final ring = (await tester.runAsync(() => keys.read('h1')))!;
+      expect(ring.kidOf(_new), result == 'adopted' ? key.kid : null);
+      hub.dispose();
+    });
+  }
 }

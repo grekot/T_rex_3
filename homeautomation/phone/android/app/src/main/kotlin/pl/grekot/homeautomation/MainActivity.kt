@@ -15,6 +15,7 @@ import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
 import android.os.Bundle
 import android.os.PatternMatcher
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -94,6 +95,17 @@ class MainActivity : FlutterActivity() {
                 } catch (_: Exception) {
                     result.success(false)
                 }
+            }
+        // Ekran z kodem odzyskiwania: bez zrzutów, nagrywania i podglądu na liście ostatnich aplikacji
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pl.grekot.homeautomation/secret")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "set") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val flag = WindowManager.LayoutParams.FLAG_SECURE
+                if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                result.success(null)
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pl.grekot.homeautomation/login")
             .setMethodCallHandler { call, result ->

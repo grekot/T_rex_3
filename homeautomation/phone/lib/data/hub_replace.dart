@@ -7,6 +7,7 @@
 import 'dart:convert';
 
 import '../models/json_utils.dart';
+import 'backup_key.dart';
 import 'cloud_store.dart';
 import 'errors.dart';
 import 'hub_api.dart';
@@ -17,9 +18,9 @@ const hubRestoreMaxBytes = 64 * 1024;
 /// Urządzenie z kopii - bez poświadczeń.
 typedef BackupDevice = ({String id, String? name, String? adapter, String? type});
 
-/// Kopia konfiguracji huba z chmury: `{"ts","fw","data"}`.
+/// Kopia konfiguracji huba z chmury: `{"ts","fw","data"}` albo zaszyfrowana `{"ts","fw","enc","next"?}`.
 class HubBackup {
-  const HubBackup({required this.hubId, required this.data, this.at, this.fw});
+  const HubBackup({required this.hubId, required this.data, this.at, this.fw, this.boxes = const {}});
 
   final String hubId;
 
@@ -27,6 +28,18 @@ class HubBackup {
   final Json data;
   final DateTime? at;
   final String? fw;
+
+  /// Zaszyfrowana treść: kid klucza → szyfrogram. [data] jest wtedy puste do czasu [unlock].
+  final Map<String, String> boxes;
+
+  bool get locked => data.isEmpty && boxes.isNotEmpty;
+
+  /// Ta sama kopia odszyfrowana; null = to nie ten klucz.
+  Future<HubBackup?> unlock(BackupKey key) async {
+    final box = boxes[key.kid];
+    if (box == null) return null;
+    return HubBackup(hubId: hubId, data: (await key.open(hubId, box)).data, at: at, fw: fw);
+  }
 
   List<BackupDevice> get devices {
     final d = data['devices'];
@@ -47,11 +60,20 @@ class HubBackup {
   int get bytes => utf8.encode(jsonEncode(data)).length;
 
   static HubBackup? fromJson(String hubId, Object? j) {
-    if (j is! Map || j['data'] is! Map) return null;
+    if (j is! Map) return null;
+    final data = j['data'];
+    final boxes = <String, String>{
+      if (data is! Map)
+        for (final e in [j['enc'], j['next']])
+          if (e is Map && e['v'] == 2 && e['kid'] is String && e['box'] is String)
+            e['kid'] as String: e['box'] as String,
+    };
+    if (data is! Map && boxes.isEmpty) return null;
     final ts = j['ts'];
     return HubBackup(
       hubId: hubId,
-      data: (j['data'] as Map).cast<String, dynamic>(),
+      data: data is Map ? data.cast<String, dynamic>() : const {},
+      boxes: boxes,
       at: ts is num ? DateTime.fromMillisecondsSinceEpoch((ts < 1e11 ? ts * 1000 : ts).toInt()) : null,
       fw: j['fw'] is String ? j['fw'] as String : null,
     );
@@ -60,7 +82,7 @@ class HubBackup {
 
 /// Wynik `POST /api/backup/restore`: `{"ok":true,"devices":n,"config":bool,"scenes":n,"automations":n,"skipped":{…}}`.
 class HubRestoreResult {
-  const HubRestoreResult({this.devices = 0, this.config = false, this.skipped = const {}});
+  const HubRestoreResult({this.devices = 0, this.config = false, this.skipped = const {}, this.backupKey});
 
   final int devices;
   final bool config;
@@ -68,9 +90,13 @@ class HubRestoreResult {
   /// Pominięte: id → powód (`adapter`, `host`, `token`, `too_many_devices`…).
   final Map<String, String> skipped;
 
+  /// Co hub zrobił z kluczem z kopii: `adopted`, `same`, `kept`, `local_only`, `invalid`; null = nie zna kluczy.
+  final String? backupKey;
+
   factory HubRestoreResult.fromJson(Json j) => HubRestoreResult(
     devices: j['devices'] is num ? (j['devices'] as num).toInt() : 0,
     config: j['config'] == true,
+    backupKey: j['backupKey'] is String ? j['backupKey'] as String : null,
     skipped: {
       if (j['skipped'] is Map)
         for (final e in (j['skipped'] as Map).entries) '${e.key}': '${e.value}',

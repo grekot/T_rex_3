@@ -341,6 +341,15 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   i scenach (nowy `updatedAt`), pilotach / zegarkach (`hub`), wyjątki dostępu domowników, `via` w telefonie, strony
   i czujniki zegarów (Set, gdy dostępne) → „Wyłącz stary hub” (urządzenia wrócą w ciągu ok. 5 min) i po potwierdzeniu
   usunięcie starego huba z domu (opcjonalnie z kopią). Zegarki i piloty Bluetooth trzeba sparować z nowym hubem;
+- **Klucz kopii** (właściciel; hub od 0.3.68, API.md pkt 11; `backup_key.dart`, `backup_key_setup.dart`, `backup_key_card.dart`,
+  `backup_key_screen.dart`): kopia ustawień huba w chmurze zaszyfrowana kluczem, który ma tylko aplikacja (szyfrowany magazyn
+  systemu) i kartka z kodem odzyskiwania (28 znaków). Zakładanie w domu: kod → przepisanie → hub zapisuje kopię nowym kluczem
+  obok dotychczasowej → aplikacja odczytuje ją z chmury i potwierdza → hub usuwa poprzednią. Można przerwać w każdym kroku.
+  Karta na ekranie huba ostrzega, gdy kopię zaszyfrowano innym kluczem albo znów leży jawna. „Pokaż kod”, „Sprawdź kod”,
+  „Nowy klucz”, usuwanie jawnych kopii dawnych hubów (lista i osobne potwierdzenie). „Wymiana huba” otwiera kopię kluczem
+  z telefonu albo kodem i mówi, czyj klucz obowiązuje w nowym hubie. Kod nie trafia do schowka, dziennika ani komunikatów;
+  na Androidzie ekran ma blokadę zrzutów (`secret_view.dart`), na stronie kod żyje tylko w otwartej karcie.
+  Podgląd ekranów: `flutter build web -t tool/web_demo/backup_demo.dart`;
 - **Urządzenia huba** (w domu): `GET /api/devices` (dostępność, błąd, „w chmurze” / „tylko w domu”), przełącznik
   (`POST /api/devices/{id}/set`, `202 pending` = urządzenie odpowie za chwilę), „Do chmury” (właściciel wpisuje
   `deviceIndex/{id}` z `via`; to samo na ekranie urządzenia za hubem - sekcja „Chmura”: „W chmurze przez <hub>” /

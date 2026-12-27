@@ -18,6 +18,7 @@ import 'package:homeautomation/models/device_type.dart';
 import 'package:homeautomation/models/hub.dart';
 import 'package:homeautomation/models/json_utils.dart';
 import 'package:homeautomation/models/set_values.dart';
+import 'package:homeautomation/ui/secret_view.dart';
 import 'package:homeautomation/web/site_shell.dart';
 import 'package:homeautomation/web/web_app.dart';
 import 'package:homeautomation/web/web_automations.dart';
@@ -456,6 +457,34 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('LOGOWANIE'), findsOneWidget);
       expect(await prefs.getKeys(), {'inna_aplikacja'});
+      await close(t);
+    });
+
+    testWidgets('kod odzyskiwania: tylko w otwartej karcie, wylogowanie zamyka ekran, nic nie zostaje w pamięci', (
+      t,
+    ) async {
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SecretView.channel, (_) async => null);
+      final account = await open(t);
+      final nav = t.state<NavigatorState>(find.byType(Navigator).first);
+      unawaited(
+        nav.push(
+          MaterialPageRoute<void>(
+            builder: (_) => Scaffold(
+              body: RecoveryCodeField(button: 'Otwórz', onKey: (_) async {}),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      const code = '008J-4CT4-ANK7-F24S-NAXW-SQFE-ZZB6';
+      await t.enterText(find.byKey(const Key('recoveryCode')), code);
+      await account.signOut();
+      await t.pumpAndSettle();
+      expect(find.text('LOGOWANIE'), findsOneWidget);
+      expect(find.byKey(const Key('recoveryCode')), findsNothing);
+      expect(find.textContaining('008J'), findsNothing);
+      final prefs = SharedPreferencesAsync();
+      expect('${await prefs.getAll()}', isNot(contains('008J')));
       await close(t);
     });
   });
