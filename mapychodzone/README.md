@@ -3,7 +3,12 @@
 Piesza mapa turystyczna **offline** na Androida (nazwa to gra słów: mapy piesze, do chodzenia).
 Plan i decyzje: `C:\TMP\My_GIT\MapyChodzone\plan_aplikacji.md` (poza repozytorium).
 
-Stan: **0.0.33** (20.12.2026): „Trasy z parkingów” w jedną stronę, tam i z powrotem (domyślnie)
+Stan: **0.0.34** (27.12.2026): podgląd „Tras z parkingów” na mapie przed wyborem: dotknięcie trasy
+na liście albo „Pokaż parkingi na mapie” pokazuje wszystkie parkingi (P), dotknięcie P rysuje trasę
+z kartą (długość, czas, podejścia, zejścia, nachylenie, wersje) i „Wybierz trasę”; X chowa trasę,
+„Lista tras” wraca do listy bez liczenia od nowa, „Zakończ podgląd” przywraca wcześniejszy plan
+(`lib/ui/ekran_mapy_podglad.dart`).
+0.0.33 (20.12.2026): „Trasy z parkingów” w jedną stronę, tam i z powrotem (domyślnie)
 albo jako pętla: zejście do tego samego parkingu inną drogą (BRouter z omijaniem drogi wejścia,
 zejście pokrywające się z wejściem w ponad 50 % odpada); w mapie pętla ma szczyt jako przystanek
 i punkt „przez” na zejściu.
