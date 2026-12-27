@@ -294,7 +294,9 @@ void main() {
     test('błędy: 413, zły format, za duża kopia jeszcze przed wysłaniem', () async {
       await expectLater(
         api(413, {'error': 'too_large'}).restoreBackup({'v': 1}),
-        throwsA(isA<ThermostatException>().having((e) => e.message, 'm', contains('64 kB'))),
+        throwsA(
+          isA<ThermostatException>().having((e) => e.message, 'm', contains('Zaktualizuj go (co najmniej do 0.3.56)')),
+        ),
       );
       await expectLater(
         api(400, {'error': 'version'}).restoreBackup({'v': 9}),
@@ -303,10 +305,166 @@ void main() {
       final seen = <http.Request>[];
       await expectLater(
         api(200, {'ok': true}, seen: seen).restoreBackup({'pad': 'x' * (hubRestoreMaxBytes + 1)}),
-        throwsA(isA<ThermostatException>().having((e) => e.message, 'm', contains('najwyżej 64 kB'))),
+        throwsA(isA<ThermostatException>().having((e) => e.message, 'm', contains('najwyżej 1280 kB'))),
       );
       expect(seen, isEmpty);
     });
+
+    // Kopia ponad 64 kB: hub od 0.3.56 ją przyjmie, starszy - komunikat o aktualizacji, bez wysyłania.
+    for (final (fw, sent) in [('0.3.56', true), ('0.3.68', true), ('0.3.55', false), (null, true)]) {
+      test('kopia ponad 64 kB, nowy hub w wersji $fw', () async {
+        final seen = <String>[];
+        final api = HubApi(
+          LocalApi(
+            const LocalEndpoint('192.168.68.131'),
+            token: 't',
+            client: MockClient((r) async {
+              seen.add('${r.method} ${r.url.path}');
+              final info = r.url.path == '/api/info';
+              if (info && fw == null) return http.Response('', 500);
+              return http.Response(
+                jsonEncode(
+                  info ? {'id': _new, 'name': 'Hub', 'fw': fw, 'api': 1} : {'ok': true, 'devices': 2, 'remotes': 1},
+                ),
+                200,
+              );
+            }),
+          ),
+        );
+        final data = {'v': 1, 'pad': 'x' * 100000};
+        if (sent) {
+          final r = await api.restoreBackup(data);
+          expect((r.devices, r.remotes), (2, 1));
+          expect(seen, ['GET /api/info', 'POST /api/backup/restore']);
+        } else {
+          await expectLater(
+            api.restoreBackup(data),
+            throwsA(isA<ThermostatException>().having((e) => e.message, 'm', contains('Nowy hub ma wersję 0.3.55'))),
+          );
+          expect(seen, ['GET /api/info']);
+        }
+      });
+    }
+
+    test('przez internet: ok. 48 kB, limit z rozmiaru po odszyfrowaniu', () {
+      final big = {'pad': 'x' * 70000};
+      expect(restoreSizeProblem({'pad': 'x' * 60000}, remote: true), isNull);
+      expect(restoreSizeProblem(big, remote: true), contains('Zrób to w domu'));
+      expect(restoreSizeProblem(big, remote: false), isNull);
+      expect(restoreSizeProblem({'pad': 'x' * hubRestoreMaxBytes}, remote: false), contains('1280 kB'));
+      // Cudzysłowy w treści zajmują po zapakowaniu dwa znaki.
+      expect(restoreSizeProblem({'pad': List.filled(12000, 'ab')}, remote: true), contains('Zrób to w domu'));
+    });
+  });
+
+  // Klucze zegarków i pilotów przechodzą z kopii: ekran nie każe ich parować, chyba że nowy hub któregoś nie ma.
+  for (final (name, inCopy, result, before, again) in [
+    ('wszystkie przeszły', 2, const HubRestoreResult(remotes: 2), '(2) przejdą na nowy hub bez ponownego', false),
+    (
+      'jeden pominięty',
+      2,
+      const HubRestoreResult(remotes: 1, skipped: {'remote:zegarek-1': 'slot'}),
+      '(2) przejdą na nowy hub bez ponownego',
+      true,
+    ),
+    ('nowy hub ich nie zna', 1, const HubRestoreResult(), '(1) przejdą na nowy hub bez ponownego', true),
+    ('kopia sprzed 0.3.56', null, const HubRestoreResult(), 'nie ma zegarków i pilotów', true),
+  ]) {
+    testWidgets('ekran: zegarki i piloty - $name', (tester) async {
+      tester.view.physicalSize = const Size(1200, 4500);
+      addTearDown(tester.view.reset);
+      DeviceIcons.instance = DeviceIcons(cache: MemoryTextCache());
+      final cloud = _cloud();
+      if (inCopy != null) {
+        cloud.set('homes/h1/hubBackups/$_old/data/remotes', {
+          for (var i = 1; i <= inCopy; i++) 'zegarek-$i': {'kind': 'watch', 'slot': i, 'key': _secret},
+        });
+      }
+      final store = MemoryDeviceStore();
+      await store.saveDevice(const PairedDevice(id: _new, name: 'Hub Ethernet', type: DeviceType.hub));
+      final manager = _Offline(store);
+      final access = TestCloudAccess(cloud, uid: 'u1')..homeOwnerUid = 'u1';
+      final hub = DeviceHub(
+        store: store,
+        manager: manager,
+        cloud: access,
+        home: const Home(id: 'h1', name: 'Dom', ownerUid: 'u1'),
+      );
+      await tester.runAsync(hub.load);
+      await tester.pumpWidget(
+        Services(
+          store: store,
+          discovery: _NoDiscovery(),
+          manager: manager,
+          pairing: PairingService(store: store),
+          cloud: access,
+          provisioning: _NoBle(),
+          rooms: _Rooms(),
+          child: MaterialApp(
+            home: HubReplaceScreen(
+              newHub: hub.controller(_new)!,
+              hub: hub,
+              replace: _replace(cloud),
+              newHubDevices: () async => const [],
+              restore: (_) async => result,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('hubReplaceOld-$_old')));
+      await tester.runAsync(turns);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('hubReplaceNotes'))).data, contains(before));
+      await tester.ensureVisible(find.byKey(const Key('hubReplaceRun')));
+      await tester.tap(find.byKey(const Key('hubReplaceRun')));
+      await tester.runAsync(turns);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('hubReplaceTurnOff')), findsOneWidget);
+      expect(find.text('Działają z nowym hubem bez ponownego parowania.'), findsNWidgets(result.remotes > 0 ? 1 : 0));
+      expect(find.byKey(const Key('hubReplacePairAgain')), findsNWidgets(again ? 1 : 0));
+      expect(find.textContaining('Pominięte urządzenia dodasz'), findsNothing, reason: 'zegarek to nie urządzenie');
+      if (result.skipped.isNotEmpty) expect(find.textContaining('Pominięte: zegarek-1 - jego numer'), findsOneWidget);
+      expect(find.textContaining(_secret), findsNothing);
+      hub.dispose();
+    });
+  }
+
+  testWidgets('ekran: kopia za duża na drogę przez internet - przycisk wyłączony, w domu się da', (tester) async {
+    DeviceIcons.instance = DeviceIcons(cache: MemoryTextCache());
+    final cloud = _cloud()..set('homes/h1/hubBackups/$_old/data/pad', 'x' * 70000);
+    final store = MemoryDeviceStore();
+    await store.saveDevice(const PairedDevice(id: _new, name: 'Hub Ethernet', type: DeviceType.hub));
+    final manager = _Offline(store);
+    final access = TestCloudAccess(cloud, uid: 'u1')..homeOwnerUid = 'u1';
+    final hub = DeviceHub(
+      store: store,
+      manager: manager,
+      cloud: access,
+      home: const Home(id: 'h1', name: 'Dom', ownerUid: 'u1'),
+    );
+    await tester.runAsync(hub.load);
+    await tester.pumpWidget(
+      Services(
+        store: store,
+        discovery: _NoDiscovery(),
+        manager: manager,
+        pairing: PairingService(store: store),
+        cloud: access,
+        provisioning: _NoBle(),
+        rooms: _Rooms(),
+        child: MaterialApp(
+          home: HubReplaceScreen(newHub: hub.controller(_new)!, hub: hub, replace: _replace(cloud)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('hubReplaceOld-$_old')));
+    await tester.runAsync(turns);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('hubReplaceTooBig'))).data, contains('Zrób to w domu'));
+    expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('hubReplaceRun'))).onPressed, isNull);
+    hub.dispose();
   });
 
   testWidgets('ekran: wybór starego huba, kopia, przeniesienie, wyłącz stary, usunięcie z domu z kopią', (

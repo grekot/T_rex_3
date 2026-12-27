@@ -99,11 +99,21 @@ class HubTunnel {
     return info;
   }
 
+  static String _plain(String method, String path, {String? id, int? tail, String? body}) =>
+      jsonEncode({'method': method, 'path': path, 'id': ?id, 'tail': ?tail, 'body': ?body});
+
+  /// Czy wywołanie zmieści się w jednej zaszyfrowanej wiadomości (z [body] ok. 48 kB: dochodzą znaki ucieczki).
+  static bool fits(String method, String path, {String? body}) =>
+      utf8.encode(_plain(method, path, body: body)).length <= sealedBoxMax;
+
   static const _disabled =
       'Konfiguracja przez internet jest wyłączona w hubie. Włączysz ją w aplikacji w sieci domowej, na ekranie huba.';
 
   /// Wywołanie [path] huba. Kod i treść odpowiedzi jak w API lokalnym.
   Future<({int code, String body})> call(String method, String path, {String? id, int? tail, String? body}) async {
+    if (!fits(method, path, body: body)) {
+      throw const ThermostatException('To za duże, żeby przesłać przez internet. Zrób to w domu, w sieci huba.');
+    }
     final HubCallsInfo info;
     try {
       info = await _info().timeout(const Duration(seconds: 15));
@@ -112,11 +122,7 @@ class HubTunnel {
     } on Object {
       throw const UnreachableException('Baza nie odpowiada. Sprawdź internet i spróbuj jeszcze raz.');
     }
-    final sealed = await SealedCall.seal(
-      hubId,
-      info.bytes,
-      jsonEncode({'method': method, 'path': path, 'id': ?id, 'tail': ?tail, 'body': ?body}),
-    );
+    final sealed = await SealedCall.seal(hubId, info.bytes, _plain(method, path, id: id, tail: tail, body: body));
     final done = Completer<Object?>();
     String? key;
     final early = <Json>[];

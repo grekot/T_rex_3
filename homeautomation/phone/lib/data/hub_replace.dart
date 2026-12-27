@@ -6,14 +6,34 @@
 
 import 'dart:convert';
 
+import '../models/firmware.dart' show compareVersions;
 import '../models/json_utils.dart';
 import 'backup_key.dart';
 import 'cloud_store.dart';
 import 'errors.dart';
 import 'hub_api.dart';
+import 'hub_tunnel.dart';
 
-/// Najwięcej, ile hub przyjmuje w `POST /api/backup/restore`.
-const hubRestoreMaxBytes = 64 * 1024;
+/// Najwięcej, ile hub przyjmuje w `POST /api/backup/restore` (rozmiar po odszyfrowaniu).
+const hubRestoreMaxBytes = 1280 * 1024;
+
+/// To samo w hubie starszym niż [hubRestoreBigSince].
+const hubRestoreOldMaxBytes = 64 * 1024;
+const hubRestoreBigSince = '0.3.56';
+
+String _kb(int bytes) => '${(bytes / 1024).ceil()} kB';
+
+/// Dlaczego kopii [data] nie da się wysłać; null = zmieści się. [remote] = przez internet.
+String? restoreSizeProblem(Json data, {required bool remote}) {
+  final body = jsonEncode(data);
+  final size = utf8.encode(body).length;
+  if (size > hubRestoreMaxBytes) return 'Kopia ma ${_kb(size)}, a hub przyjmuje najwyżej ${_kb(hubRestoreMaxBytes)}.';
+  if (remote && !HubTunnel.fits('POST', '/api/backup/restore', body: body)) {
+    return 'Kopia ma ${_kb(size)} - za dużo, żeby przesłać ją przez internet. Zrób to w domu, w tej samej sieci co '
+        'nowy hub.';
+  }
+  return null;
+}
 
 /// Urządzenie z kopii - bez poświadczeń.
 typedef BackupDevice = ({String id, String? name, String? adapter, String? type});
@@ -56,6 +76,9 @@ class HubBackup {
     ]..sort((a, b) => a.id.compareTo(b.id));
   }
 
+  /// Zegarki i piloty z kluczami; null = kopia huba sprzed 0.3.56, bez tej części.
+  int? get remotes => data['remotes'] is Map ? (data['remotes'] as Map).length : null;
+
   /// Rozmiar treści `restore` (UTF-8).
   int get bytes => utf8.encode(jsonEncode(data)).length;
 
@@ -82,12 +105,21 @@ class HubBackup {
 
 /// Wynik `POST /api/backup/restore`: `{"ok":true,"devices":n,"config":bool,"scenes":n,"automations":n,"skipped":{…}}`.
 class HubRestoreResult {
-  const HubRestoreResult({this.devices = 0, this.config = false, this.skipped = const {}, this.backupKey});
+  const HubRestoreResult({
+    this.devices = 0,
+    this.config = false,
+    this.remotes = 0,
+    this.skipped = const {},
+    this.backupKey,
+  });
 
   final int devices;
   final bool config;
 
-  /// Pominięte: id → powód (`adapter`, `host`, `token`, `too_many_devices`…).
+  /// Zegarki i piloty przyjęte z kluczami - działają bez parowania (0 także w hubie sprzed 0.3.56).
+  final int remotes;
+
+  /// Pominięte: id → powód (`adapter`, `host`, `token`, `too_many_devices`…); zegarki i piloty jako `remote:<id>`.
   final Map<String, String> skipped;
 
   /// Co hub zrobił z kluczem z kopii: `adopted`, `same`, `kept`, `local_only`, `invalid`; null = nie zna kluczy.
@@ -96,6 +128,7 @@ class HubRestoreResult {
   factory HubRestoreResult.fromJson(Json j) => HubRestoreResult(
     devices: j['devices'] is num ? (j['devices'] as num).toInt() : 0,
     config: j['config'] == true,
+    remotes: j['remotes'] is num ? (j['remotes'] as num).toInt() : 0,
     backupKey: j['backupKey'] is String ? j['backupKey'] as String : null,
     skipped: {
       if (j['skipped'] is Map)
@@ -111,21 +144,42 @@ String describeRestoreSkip(String reason) => switch (reason) {
   'token' => 'brak tokenu węzła',
   'too_many_devices' => 'hub ma już 30 urządzeń',
   'unsupported' => 'hub tego jeszcze nie obsługuje',
+  // Zegarki i piloty.
+  'slot' => 'jego numer ma w tym hubie inny zegarek albo pilot',
+  'key' || 'fields' => 'uszkodzony wpis w kopii',
+  'too_many' => 'hub ma już 16 zegarków i pilotów',
   _ => reason,
 };
 
 extension HubBackupApi on HubApi {
-  /// `POST /api/backup/restore` (token `config`, do 64 kB). Zbyt duża kopia - błąd przed wysłaniem.
-  Future<HubRestoreResult> restoreBackup(Json data, {Duration timeout = const Duration(seconds: 30)}) async {
+  /// `POST /api/backup/restore` (token `config`). Zbyt duża kopia - błąd przed wysłaniem.
+  Future<HubRestoreResult> restoreBackup(Json data, {Duration timeout = const Duration(seconds: 60)}) async {
+    final problem = restoreSizeProblem(data, remote: false); // Drogę przez internet sprawdza HubTunnel
+    if (problem != null) throw ThermostatException(problem);
     final size = utf8.encode(jsonEncode(data)).length;
-    if (size > hubRestoreMaxBytes) {
-      throw ThermostatException('Kopia ma ${(size / 1024).ceil()} kB - hub przyjmuje najwyżej 64 kB.');
+    if (size > hubRestoreOldMaxBytes) {
+      String? fw;
+      try {
+        fw = (await api.info()).fw;
+      } on Object {
+        // Bez wersji - hub sam odpowie 413.
+      }
+      if (fw != null && fw.isNotEmpty && compareVersions(fw, hubRestoreBigSince) < 0) {
+        throw ThermostatException(
+          'Nowy hub ma wersję $fw i przyjmuje kopie do ${_kb(hubRestoreOldMaxBytes)}, a ta ma ${_kb(size)}. '
+          'Zaktualizuj go i spróbuj ponownie.',
+        );
+      }
     }
+    final tooLarge = ThermostatException(
+      'Kopia ma ${_kb(size)} - to za dużo dla tej wersji huba. Zaktualizuj go (co najmniej do $hubRestoreBigSince) '
+      'i spróbuj ponownie.',
+    );
     final Object? j;
     try {
       j = await api.request('POST', '/api/backup/restore', body: data, timeout: timeout);
     } on ThermostatException catch (e) {
-      if (e.message.contains('HTTP 413')) throw const ThermostatException('Kopia za duża dla huba (najwyżej 64 kB).');
+      if (e.message.contains('HTTP 413')) throw tooLarge;
       if (e.message.contains('HTTP 400')) {
         throw const ThermostatException('Hub nie przyjął kopii (zły format albo wersja kopii).');
       }
@@ -133,9 +187,10 @@ extension HubBackupApi on HubApi {
     }
     if (j is Map && j['ok'] == true) return HubRestoreResult.fromJson(j.cast<String, dynamic>());
     final err = j is Map ? j['error'] : null;
+    if (err == 'too_large') throw tooLarge;
     throw ThermostatException(switch (err) {
       'json' || 'version' => 'Hub nie przyjął kopii (zły format albo wersja kopii).',
-      'too_large' => 'Kopia za duża dla huba (najwyżej 64 kB).',
+      'sensitive_off' || 'busy' => describeApiError(err as String),
       'forbidden' => 'Brak uprawnień - potrzebny pełny dostęp (config) do nowego huba.',
       _ => 'Hub nie przyjął kopii${err == null ? '' : ' ($err)'}.',
     });

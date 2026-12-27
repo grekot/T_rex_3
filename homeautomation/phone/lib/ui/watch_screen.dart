@@ -91,12 +91,30 @@ class _WatchScreenState extends State<WatchScreen> {
     } on Object {
       d = null;
     }
+    final link = await _currentLink(w);
     if (!mounted || _watch?.id != w.id) return;
     setState(() {
+      _ble = link;
       _exists = d != null;
       _pages = d?.pages ?? [const WatchPage(title: 'Dom')];
       _loading = false;
     });
+  }
+
+  /// Po wymianie huba klucz zegarka zostaje, ale `ble.hub` wskazuje stary hub - właściwy jest we wpisie pilota
+  /// (przepisuje go „Wymiana huba”). Bez poprawki następny zapis pulpitu poszedłby do starego huba, a nowy by go pominął.
+  Future<WatchBleLink?> _currentLink(WatchInfo w) async {
+    final link = _ble, store = _store;
+    if (link == null || store == null) return link;
+    try {
+      final now = (await store.loadRemote(_homeId, link.id))?['hub'];
+      if (now is! String || now.isEmpty || now == link.hub) return link;
+      final moved = WatchBleLink(homeId: link.homeId, hub: now, id: link.id, slot: link.slot, key: link.key);
+      await store.saveBle(w.id, moved);
+      return moved;
+    } on Object {
+      return link;
+    }
   }
 
   void _change(List<WatchPage> pages) => setState(() {

@@ -308,6 +308,72 @@ void main() {
     hub.dispose();
   });
 
+  // Po wymianie huba klucz jest ważny, a wpis pilota wskazuje już nowy hub: ekran bierze hub stamtąd.
+  for (final (owner, entry, hubNow) in [
+    ('po wymianie', {'kind': 'watch', 'hub': 'hub-885188', 'cfgVer': 4}, 'hub-885188'),
+    ('bez wymiany', {'kind': 'watch', 'hub': 'hub-51e96c', 'cfgVer': 4}, 'hub-51e96c'),
+    ('bez wpisu', null, 'hub-51e96c'),
+  ]) {
+    testWidgets('zegarek w hubie $owner: zapis pulpitu idzie do $hubNow z tym samym kluczem', (tester) async {
+      final cloud = MemoryCloudStore();
+      final ble = {'homeId': 'local', 'hub': 'hub-51e96c', 'id': 'zegarek-8716545', 'slot': 3, 'key': 'ab' * 32};
+      cloud.set('users/u1/watches/8716545', {
+        'name': 'T-Rex 3',
+        'width': 480,
+        'height': 480,
+        'shape': 'round',
+        'ble': ble,
+      });
+      cloud.set('users/u1/watchDashboards/local/8716545', {
+        'pages': [
+          {
+            'title': 'Dom',
+            'tiles': [
+              {'id': 't2', 'sceneId': 'wyjscie', 'view': 'scene', 'size': 'full'},
+            ],
+          },
+        ],
+      });
+      if (entry != null) cloud.set('homes/local/remotes/zegarek-8716545', entry);
+      final store = MemoryDeviceStore();
+      await store.saveDevice(const PairedDevice(id: 'hub-885188', name: 'Hub nowy', type: DeviceType.hub));
+      final manager = ConnectionManager(store: store, discovery: _NoDiscovery());
+      final hub = DeviceHub(
+        store: store,
+        manager: manager,
+        cloud: TestCloudAccess(cloud, uid: 'u1'),
+      );
+      await hub.load();
+      await tester.pumpWidget(
+        Services(
+          store: store,
+          discovery: _NoDiscovery(),
+          manager: manager,
+          pairing: PairingService(store: store),
+          cloud: TestCloudAccess(cloud, uid: 'u1'),
+          provisioning: _NoBle(),
+          rooms: CloudRoomStore(cloud, 'h1'),
+          child: TermostatApp(
+            home: WatchScreen(hub: hub, store: WatchStore(cloud, 'u1'), hubApi: _MemHubApi()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(cloud.get('users/u1/watches/8716545/ble'), {...ble, 'hub': hubNow});
+      final list = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      list.jumpTo(list.maxScrollExtent);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('watchAddPage')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('watchSave')));
+      await tester.pumpAndSettle();
+      final doc = cloud.get('homes/local/remotes/zegarek-8716545') as Map;
+      expect((doc['hub'], doc['cfgVer']), (hubNow, entry == null ? 1 : 5));
+      expect((doc['points'] as List).single, {'device': hubNow, 'point': 'runScene', 'arg': 'wyjscie'});
+      hub.dispose();
+    });
+  }
+
   test('wbudowana lista modeli ma T-Rex 3 i oba kształty', () {
     expect(builtInWatches.first.name, 'Amazfit T-Rex 3');
     expect(builtInWatches.map((w) => w.shape).toSet(), {WatchShape.round, WatchShape.square});

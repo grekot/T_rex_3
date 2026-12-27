@@ -334,13 +334,15 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   „Z telefonu” (`POST /api/time`);
 - **Wymiana huba** (kontrakt „Kopia konfiguracji”; właściciel, w domu jest inny hub, ten hub w sieci domowej z `config`;
   `hub_replace.dart`, `hub_replace_screen.dart`): wybór starego huba → kopia `homes/{h}/hubBackups/{stary}` (data,
-  firmware, urządzenia - tylko id, nazwa, rodzaj, bez tokenów i haseł; ponad 64 kB - blokada) →
+  firmware, urządzenia - tylko id, nazwa, rodzaj, bez tokenów i haseł; ponad 1280 kB albo - przez internet - ponad ok. 48 kB: blokada z wyjaśnieniem,
+  hub sprzed 0.3.56 przyjmuje 64 kB) →
   `POST nowy/api/backup/restore` (wynik: urządzenia, ustawienia, pominięte z powodem) → `deviceIndex/{id}/via` na nowy:
   `via` == stary, a także wszystko z kopii i z `GET /api/devices` nowego huba, co jest w `deviceIndex` (puste albo inne
   `via` dawało nowemu hubowi 401 przy lustrze, 2026-12-11), odwołania do starego id w pulpitach (wspólnych i moich), automatykach
   i scenach (nowy `updatedAt`), pilotach / zegarkach (`hub`), wyjątki dostępu domowników, `via` w telefonie, strony
   i czujniki zegarów (Set, gdy dostępne) → „Wyłącz stary hub” (urządzenia wrócą w ciągu ok. 5 min) i po potwierdzeniu
-  usunięcie starego huba z domu (opcjonalnie z kopią). Zegarki i piloty Bluetooth trzeba sparować z nowym hubem;
+  usunięcie starego huba z domu (opcjonalnie z kopią). Zegarki i piloty Bluetooth przechodzą z kluczami i działają bez
+  parowania (kopia i nowy hub od 0.3.56); ekran zegarka sam poprawia `ble.hub` na hub z wpisu pilota;
 - **Klucz kopii** (właściciel; hub od 0.3.68, API.md pkt 11; `backup_key.dart`, `backup_key_setup.dart`, `backup_key_card.dart`,
   `backup_key_screen.dart`): kopia ustawień huba w chmurze zaszyfrowana kluczem, który ma tylko aplikacja (szyfrowany magazyn
   systemu) i kartka z kodem odzyskiwania (28 znaków). Zakładanie w domu: kod → przepisanie → hub zapisuje kopię nowym kluczem

@@ -154,6 +154,15 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
     }
   }
 
+  /// Przedrostek zegarków i pilotów w `skipped`.
+  static const _remote = 'remote:';
+
+  /// Hub nie dostał kluczy wszystkich zegarków i pilotów: starsza kopia, starszy nowy hub albo pominięte wpisy.
+  bool get _pairAgain {
+    final got = _result?.remotes ?? 0;
+    return got < (_backup?.remotes ?? 0) || (got == 0 && (_report?.remotes ?? 0) > 0);
+  }
+
   void _log(String text, {bool ok = true, String? detail}) =>
       setState(() => _lines.add((text: text, ok: ok, detail: detail)));
 
@@ -176,8 +185,12 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
                   'powiadomienia)' : ''}',
         detail: res.skipped.isEmpty
             ? null
-            : 'Pominięte: ${res.skipped.entries.map((e) => '${e.key} - ${describeRestoreSkip(e.value)}').join('; ')}',
+            : 'Pominięte: ${res.skipped.entries.map((e) => '${e.key.replaceFirst(_remote, '')} - '
+                  '${describeRestoreSkip(e.value)}').join('; ')}',
       );
+      if (res.remotes > 0) {
+        _log('Zegarki i piloty Bluetooth: ${res.remotes}', detail: 'Działają z nowym hubem bez ponownego parowania.');
+      }
       await _keyResult(res);
       _key = null;
     } on ThermostatException catch (e) {
@@ -376,7 +389,7 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
           ];
         }
         final devices = b.devices;
-        final tooBig = b.bytes > hubRestoreMaxBytes;
+        final problem = restoreSizeProblem(b.data, remote: widget.newHub.localApi == null);
         return [
           Text('Kopia huba $old', style: t.titleMedium),
           Text(
@@ -412,17 +425,26 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Zegarki i piloty Bluetooth trzeba potem sparować z nowym hubem. Prywatne pulpity innych domowników '
-            'z pogodą starego huba zmieni każdy u siebie.',
+            '${switch (b.remotes) {
+              null => 'W tej kopii nie ma zegarków i pilotów Bluetooth: jeśli ich używasz, połącz je potem z nowym hubem. ',
+              0 => '',
+              final n => 'Zegarki i piloty Bluetooth ($n) przejdą na nowy hub bez ponownego parowania. ',
+            }}Prywatne pulpity innych domowników z pogodą starego huba zmieni każdy u siebie.',
+            key: const Key('hubReplaceNotes'),
             style: t.bodySmall,
           ),
-          if (tooBig) Text('Kopia jest większa niż 64 kB - hub jej nie przyjmie.', style: TextStyle(color: cs.error)),
+          if (problem != null)
+            Text(
+              problem,
+              key: const Key('hubReplaceTooBig'),
+              style: TextStyle(color: cs.error),
+            ),
           const SizedBox(height: 12),
           FilledButton.icon(
             key: const Key('hubReplaceRun'),
             icon: const Icon(Icons.swap_horiz),
             label: Text('Przenieś na $_new'),
-            onPressed: tooBig ? null : _run,
+            onPressed: problem != null ? null : _run,
           ),
           TextButton(onPressed: () => setState(() => _step = _Step.choose), child: const Text('Wstecz')),
           ?error,
@@ -479,7 +501,7 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
               ),
             const SizedBox(height: 8),
             FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Zakończ')),
-            if (_result?.skipped.isNotEmpty ?? false)
+            if (_result?.skipped.keys.any((k) => !k.startsWith(_remote)) ?? false)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
@@ -488,8 +510,13 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
                   style: t.bodySmall,
                 ),
               ),
-            if ((_report?.remotes ?? 0) > 0)
-              Text('Zegarki i piloty: sparuj je ponownie z nowym hubem przez Bluetooth.', style: t.bodySmall),
+            if (_pairAgain)
+              Text(
+                'Nie wszystkie zegarki i piloty przeszły na nowy hub. Zegarek, który nie steruje domem przez Bluetooth, '
+                'odłącz i połącz ponownie na jego ekranie.',
+                key: const Key('hubReplacePairAgain'),
+                style: t.bodySmall,
+              ),
           ],
         ];
     }
