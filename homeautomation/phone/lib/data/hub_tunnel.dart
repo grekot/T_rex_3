@@ -103,7 +103,7 @@ class HubTunnel {
       'Konfiguracja przez internet jest wyłączona w hubie. Włączysz ją w aplikacji w sieci domowej, na ekranie huba.';
 
   /// Wywołanie [path] huba. Kod i treść odpowiedzi jak w API lokalnym.
-  Future<({int code, String body})> call(String method, String path, {String? id, String? body}) async {
+  Future<({int code, String body})> call(String method, String path, {String? id, int? tail, String? body}) async {
     final HubCallsInfo info;
     try {
       info = await _info().timeout(const Duration(seconds: 15));
@@ -115,7 +115,7 @@ class HubTunnel {
     final sealed = await SealedCall.seal(
       hubId,
       info.bytes,
-      jsonEncode({'method': method, 'path': path, 'id': ?id, 'body': ?body}),
+      jsonEncode({'method': method, 'path': path, 'id': ?id, 'tail': ?tail, 'body': ?body}),
     );
     final done = Completer<Object?>();
     String? key;
@@ -215,6 +215,8 @@ class _TunnelClient extends http.BaseClient {
         (final n, _) => '/api/nodes/$n${path.substring('/api'.length)}',
       },
       id: request.url.queryParameters['id'],
+      // Dziennik huba: najwięcej, ile mieści odpowiedź (API.md pkt 3c). Hub przed 0.3.67 pomija to pole.
+      tail: node == null && path == '/api/log' ? 40000 : null,
       body: request.bodyBytes.isEmpty ? null : request.body,
     );
     final bytes = utf8.encode(r.body);

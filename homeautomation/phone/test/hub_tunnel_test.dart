@@ -65,6 +65,16 @@ void main() {
     ]);
   });
 
+  test('dziennik huba przez internet: największa końcówka, węzeł bez zmian', () async {
+    hub.on = (c) => (200, '--- 2026-12-27 ---\n12:00:00 Start\n');
+    expect(await tunnel().api().log(), endsWith('Start\n'));
+    await tunnel().api(node: 'switch-112233').log();
+    expect(hub.calls, [
+      {'method': 'GET', 'path': '/api/log', 'tail': 40000},
+      {'method': 'GET', 'path': '/api/nodes/switch-112233/log'},
+    ]);
+  });
+
   test('hasła nie widać w bazie', () async {
     final seen = <String>[];
     hub.onRaw = (v) => seen.add(jsonEncode(v));

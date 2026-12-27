@@ -250,7 +250,8 @@ strażnika łącza huba z ostatnim powodem), pamięć (wolna, najmniej od startu
 (partycja, okres próbny, powroty), ostatnie błędy („12 min temu · 12× pod rząd”), awarie ze zrzutem (start, powód,
 zadanie, adres) z **Usuń zrzut i listę awarii** (`DELETE /api/coredump`). W domu z `GET /api/diag`, poza domem kopia
 z chmury `homes/{h}/devices/{id}/diag` (co 15 min). Zakładka **Dziennik** (tylko w domu): `GET /api/log` (ostatnie
-~16 kB od restartu), wyszukiwanie, kopiowanie, błędy na czerwono, przewinięte do najnowszych.
+~16 kB; **Wczytaj cały dziennik**, gdy urządzenie ma więcej - hub od 0.3.67 trzyma kilka dni), wyszukiwanie, kopiowanie,
+błędy na czerwono, najnowsze na dole. Na stronie WWW: ostatnie 40 kB dziennika huba.
 
 Konfiguracja jest w `SharedPreferencesAsync` (`home_widgets`) razem z domem, więc usługa rusza bez internetu.
 
