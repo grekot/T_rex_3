@@ -392,7 +392,7 @@ class BlockLayouter {
           final f = _field(t, max);
           put(f.w, (x, top, lineH, s) => f.place(x, top + (lineH - f.h) / 2, s), h: f.h > 26 ? f.h : null);
         case SlotToken():
-          final f = _slot(t.ref, max, depth, t.number);
+          final f = _slot(t.ref, max, depth, t.number, also: t.also);
           put(f.w, (x, top, lineH, s) => f.place(x, top + (lineH - f.h) / 2, s), h: f.h);
         case HintToken() || UnknownToken():
           final hint = t is HintToken;
@@ -447,26 +447,29 @@ class BlockLayouter {
   }
 
   Lay _field(FieldToken t, double max) {
-    final arrow = t.flat || t.round ? 0.0 : 13.0;
+    final arrow = t.flat || t.round ? 0.0 : 13.0, side = t.hex ? 6.0 : 0.0;
     final p = _t(
-      _fit(t.text, max - 18 - arrow),
+      _fit(t.text, max - 18 - arrow - side * 2),
       bold: true,
       color: t.unset ? BlockPalette.error : BlockPalette.darkInk,
     );
-    final w = math.max(t.round ? 40.0 : 30.0, p.width + (t.round ? 22 : 18 + arrow)), h = t.round ? 28.0 : 26.0;
+    final w = math.max(t.round ? 40.0 : 30.0, p.width + (t.round ? 22 : 18 + arrow)) + side * 2;
+    final h = t.round || t.hex ? 28.0 : 26.0;
     return _Box(w, h, (x, y, s) {
       final rect = Rect.fromLTWH(x, y, w, h);
       s._path(
-        Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(t.round ? 14 : 8))),
+        t.hex
+            ? hexPath(w, h).shift(rect.topLeft)
+            : (Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(t.round ? 14 : 8)))),
         fill: t.flat ? const Color(0x55FFFFFF) : Colors.white,
         stroke: t.flat ? const Color(0x55000000) : const Color(0x33000000),
         width: 1,
       );
-      s._text(p, t.round || t.flat ? x + (w - p.width) / 2 : x + 9, y + h / 2);
+      s._text(p, t.round || t.flat ? x + (w - p.width) / 2 : x + 9 + side, y + h / 2);
       if (arrow > 0) {
         s._path(
           Path()
-            ..moveTo(rect.right - 15, y + h / 2 - 2)
+            ..moveTo(rect.right - 15 - side, y + h / 2 - 2)
             ..relativeLineTo(4, 4)
             ..relativeLineTo(4, -4),
           stroke: BlockPalette.darkInk,
@@ -477,12 +480,12 @@ class BlockLayouter {
     });
   }
 
-  /// Gniazdo: włożony blok albo puste miejsce w kształcie tego, co tu pasuje.
-  Lay _slot(SlotRef ref, double max, int depth, FieldToken? number) {
+  /// Gniazdo: włożony blok albo puste miejsce w kształcie tego, co tu pasuje; [also] - drugie gniazdo w tym miejscu.
+  Lay _slot(SlotRef ref, double max, int depth, FieldToken? number, {SlotRef? also}) {
     final v = doc.slotValue(ref) ?? _ghostDoc?.slotValue(ref), value = RuleDoc.isValueSlot(ref);
     final Lay inner = switch (v) {
       final CondBlock c => cond(c, max, depth: depth),
-      final ValueBlock o => _value(o, max),
+      final OvalBlock o => _oval(o, max, depth: depth + 1),
       _ when number != null => _field(number, max),
       _ => _Box(value ? 50 : 64, 32, (x, y, s) {
         final hot = s.marks.hotSlot == ref, sel = s.marks.selectedSlot == ref;
@@ -496,8 +499,9 @@ class BlockLayouter {
     };
     return _Box(inner.w, inner.h, (x, y, s) {
       inner.place(x, y, s);
-      s.slots.add((ref: ref, rect: Rect.fromLTWH(x, y, inner.w, inner.h)));
-      if ((v != null || number != null) && s.marks.hotSlot == ref) {
+      final rect = Rect.fromLTWH(x, y, inner.w, inner.h), hot = s.marks.hotSlot;
+      s.slots.addAll([(ref: ref, rect: rect), if (also != null) (ref: also, rect: rect)]);
+      if ((v != null || number != null) && hot != null && (hot == ref || hot == also)) {
         s._path(
           (value ? ovalPath(inner.w, inner.h) : hexPath(inner.w, inner.h)).shift(Offset(x, y)),
           stroke: s.colors.selection,
@@ -546,15 +550,26 @@ class BlockLayouter {
     );
   }
 
-  Lay _value(ValueBlock v, double max) {
-    const pad = 5.0;
-    final f = _flow(text.value(v), math.max(max, 140) - pad * 2, ink: BlockPalette.darkInk);
-    final w = f.w + pad * 2, h = f.h + 1;
+  Lay _oval(OvalBlock v, double max, {int depth = 0}) {
+    final calc = v is CalcBlock;
+    // Szerszy brzeg działania, żeby dało się chwycić je obok owalu w środku.
+    final pad = calc ? 9.0 : 5.0;
+    final f = _flow(
+      text.value(v),
+      math.max(max, calc ? 120 : 100) - pad * 2,
+      ink: BlockPalette.darkInk,
+      depth: calc ? depth : 0,
+    );
+    final w = f.w + pad * 2, h = f.h + (calc ? 3 : 1);
     return _shape(
       v.id,
       ovalPath(w, h),
-      _Box(w, h, (x, y, s) => f.place(x + pad, y + 0.5, s)),
-      v.isVar ? BlockColor.variable : BlockColor.cond,
+      _Box(w, h, (x, y, s) => f.place(x + pad, y + (calc ? 1.5 : 0.5), s)),
+      switch (v) {
+        CalcBlock() => BlockColor.op,
+        ValueBlock() => v.isVar ? BlockColor.variable : BlockColor.cond,
+      },
+      odd: calc && depth.isOdd,
     );
   }
 
@@ -675,7 +690,7 @@ class BlockLayouter {
   Lay aside(double max, {String? label}) {
     final Lay body = switch (doc.piece) {
       null => _list(doc.then, doc.mainRef, max),
-      final ValueBlock v => _value(v, max),
+      final OvalBlock v => _oval(v, max),
       _ => _slot(doc.pieceSlot, max, 0, null),
     };
     final tab = doc.piece == null ? blockTab : 0.0, top = label == null ? 0.0 : asideLabel;
@@ -732,7 +747,7 @@ class BlockLayouter {
   Lay piece(Block b, double max) => switch (b) {
     EventBlock() => hat(max),
     CondBlock() => cond(b, max),
-    ValueBlock() => _value(b, max),
+    OvalBlock() => _oval(b, max),
     StepBlock() => step(b, max),
   };
 }
@@ -808,8 +823,8 @@ Lay layoutPiece(Block b, BlockText text, TextStyle font, double max, {List<StepB
       doc.then.add(b);
     case CondBlock():
       doc.then.add(IfStep(b, []));
-    case ValueBlock():
-      break;
+    case OvalBlock():
+      doc.piece = b;
   }
   return BlockLayouter(doc: doc, text: text, font: font).piece(b, max);
 }

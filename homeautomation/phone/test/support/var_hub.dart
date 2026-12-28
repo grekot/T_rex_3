@@ -24,12 +24,13 @@ class VarHub implements DeviceConnection<Json, Json> {
     Json? values,
     bool knows = true,
     bool cmpPoint = true,
+    bool calc = false,
     this.slowConfig = false,
     this.kind = ConnectionKind.cloud,
   }) : config = {'name': 'Hub', if (vars.isNotEmpty) 'vars': vars},
        state = {
          'id': 'hub-dom',
-         'blocks': [if (knows) 'var', if (cmpPoint) 'cmpPoint', 'any', 'skip'],
+         'blocks': [if (knows) 'var', if (cmpPoint) 'cmpPoint', if (calc) 'calc', 'any', 'skip'],
          'timers': <Object>[],
          if (vars.isNotEmpty) 'vars': values ?? {'goscie': true, 'drzwi': 4, 'prog': 21.5},
        };

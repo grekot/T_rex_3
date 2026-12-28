@@ -134,6 +134,8 @@ const _codes = {
   'var': 'zła nazwa zmiennej',
   'var: set': 'zła wartość zmiennej',
   'var: add': 'zła liczba w „zmień o”',
+  'calc': 'źle zapisane działanie',
+  'if: brak warunkow': 'brakuje warunku',
   'var: toggle': 'źle zapisany blok „przełącz zmienną”',
   'skip': 'źle zapisany pominięty blok',
   'mode': 'zły sposób działania, gdy reguła już trwa',
@@ -146,7 +148,9 @@ const _codes = {
 String hubRemarkText(String remark, {bool scene = false}) {
   final m = RegExp(r'^((?:when|if|then|actions)\[\d+\]\S*) (.+)$').firstMatch(remark.trim());
   final code = m?.group(2) ?? remark.trim();
-  final said = _codes[code] ?? code;
+  // Działanie w kroku ma przed kodem miejsce: `var: set calc`.
+  if (code.startsWith('json: za gleboko')) return 'za dużo bloków jeden w drugim';
+  final said = _codes[code] ?? (RegExp(r'\bcalc$').hasMatch(code) ? _codes['calc']! : code);
   if (m == null) return said;
   final places = <String>[];
   for (final (i, part) in m.group(1)!.split('.').indexed) {

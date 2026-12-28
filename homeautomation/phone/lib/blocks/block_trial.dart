@@ -2,6 +2,7 @@
 // Warunki liczone jak w hubie (API.md pkt 11 „Bloki automatyzacji”): tak, nie albo brak danych (null);
 // spełnione jest tylko „tak”.
 
+import '../models/calc.dart';
 import '../models/hub.dart';
 import '../models/hub_var.dart';
 import 'block_catalog.dart';
@@ -27,13 +28,24 @@ class TrialEnv {
     return id != null && vars.containsKey(id) ? vars[id] : this.point(device, point);
   }
 
+  /// Wartość owalu: liczba, tak / nie, tekst albo powód, dla którego jej nie ma.
+  ({Object? value, CalcFail? fail}) oval(OvalBlock v) {
+    Object? read(Map<Object?, Object?> j) {
+      final p = placeOf(j.cast<String, dynamic>());
+      return value('${p.device}', '${p.point}');
+    }
+
+    if (v is CalcBlock) return calcValue(v.toJson(), read);
+    final now = read(v.toJson());
+    return (value: now, fail: now == null ? CalcFail.noData : null);
+  }
+
   /// Warunek zależy od zmiennej, którą próba już zmieniła, więc odpowiedź huba jest o czymś innym.
   bool _changed(CondBlock? c) {
-    bool of(ValueBlock? v) => v != null && v.isVar && vars.containsKey(varIdOf(v.point));
     return switch (c) {
       null => false,
       JoinCond() || NotCond() => c.parts.any(_changed),
-      CmpCond() => of(c.left) || of(c.other),
+      CmpCond() => c.ovals.any((v) => v is ValueBlock && v.isVar && vars.containsKey(varIdOf(v.point))),
       LeafCond() => c.isVar && vars.containsKey(c.json['var']),
     };
   }
@@ -116,11 +128,16 @@ TrialAnswer evalCond(CondBlock? c, TrialEnv env, {HubAnswers hub = const {}}) {
     case CmpCond():
       final l = c.left, o = c.other;
       if (l == null) return (ok: null, note: 'puste miejsce');
-      final v = env.value(l.device, l.point);
-      if (o == null) return _compare(v, c.op, c.right, condFor(c));
-      final want = env.value(o.device, o.point);
-      // Dwa pomiary porównuje się tylko jako liczby.
-      if (v != null && want != null && (v is! num || want is! num)) return (ok: null, note: 'to nie jest liczba');
+      final a = env.oval(l), b = o == null ? (value: c.right, fail: null) : env.oval(o);
+      final v = a.value, want = b.value;
+      if (a.fail ?? b.fail case final CalcFail why) return (ok: null, note: _why[why]);
+      // Dwa owale: dwie liczby albo dwa razy tak / nie.
+      if (o != null && !(v is num && want is num) && !(v is bool && want is bool)) {
+        return (ok: null, note: 'to nie jest liczba');
+      }
+      if (v is num && want is num && c.ovals.any((x) => x is CalcBlock)) {
+        return _compare(calcRound(v), c.op, calcRound(want), condFor(c));
+      }
       return _compare(v, c.op, want, condFor(c));
     case LeafCond():
       final j = c.json;
@@ -149,6 +166,48 @@ TrialAnswer evalCond(CondBlock? c, TrialEnv env, {HubAnswers hub = const {}}) {
       }
   }
 }
+
+/// Co krok [s] zrobi ze zmienną o wartości [was]; [number] - jej typ, null = nieznany. Bez wartości i bez powodu = nie
+/// wiadomo, ile zmienna ma teraz.
+({Object? value, CalcFail? fail, String? note}) varAfter(
+  VarStep s,
+  TrialEnv env, {
+  Object? was,
+  bool? number,
+  HubAnswers hub = const {},
+}) {
+  ({Object? value, CalcFail? fail, String? note}) fail(CalcFail f, [String? note]) =>
+      (value: null, fail: f, note: note);
+  var by = s.value as Object?;
+  if (s.asks) {
+    final r = evalCond(s.cond, env, hub: hub);
+    if (r.ok == null) return fail(CalcFail.noData, r.note);
+    by = r.ok;
+  } else if (s.other case final other?) {
+    final r = env.oval(other);
+    if (r.fail case final f?) {
+      return fail(f, f == CalcFail.noData && other is ValueBlock && !other.isVar ? 'urządzenie nic nie podaje' : null);
+    }
+    by = r.value;
+  }
+  if (s.op == VarOp.toggle) return (value: was is bool ? !was : null, fail: null, note: null);
+  if (s.op == VarOp.add) {
+    if (by is! num) return fail(CalcFail.type);
+    return (value: was is num ? varNumber(was + by) : null, fail: null, note: null);
+  }
+  final fits = number == null || (number ? by is num : by is bool);
+  if (!fits) return fail(CalcFail.type, 'wartość nie pasuje do zmiennej');
+  if (by is! num) return (value: by, fail: null, note: null);
+  if (by.abs() > maxVarNumber) return fail(CalcFail.range);
+  return (value: varNumber(by), fail: null, note: null);
+}
+
+const _why = {
+  CalcFail.noData: 'brak danych',
+  CalcFail.zero: 'dzielenie przez 0',
+  CalcFail.type: 'to nie jest liczba',
+  CalcFail.range: 'wynik jest poza zakresem',
+};
 
 const _noVar = 'hub nie podał wartości zmiennej';
 
@@ -180,19 +239,18 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers?
   /// Zmienna liczona na kopii: „Drzwi: było 4, będzie 5”.
   String change(VarStep s) {
     final id = s.variable, point = varPoint(id), was = env.value(varDevice, point);
-    final v = text.catalog.variable(id), other = s.other;
+    final v = text.catalog.variable(id);
     String show(Object? x) => v?.text(x) ?? (x is bool ? (x ? 'tak' : 'nie') : (x is num ? numberText(x) : '—'));
     if (text.catalog.varMissing(id)) return 'Hub nie ma takiej zmiennej, więc ten blok nic nie zrobi';
-    final Object? next = switch (s.op) {
-      VarOp.set => other == null ? s.value : env.value(other.device, other.point),
-      VarOp.add => was is num ? varNumber(was + (s.value as num)) : null,
-      VarOp.toggle => was is bool ? !was : null,
-    };
-    if (next == null && other != null) return 'Urządzenie nic nie podaje, więc zmienna zostałaby bez zmiany';
-    if (next == null) return 'Hub nie podał wartości zmiennej, więc wyniku nie znam';
-    final wrong = v != null && !v.accepts(next) || next is num && next.abs() > maxVarNumber;
-    if (wrong) return 'Ta wartość nie pasuje do zmiennej, więc zostałaby bez zmiany';
-    env.vars[id] = next is num ? varNumber(next) : next;
+    final r = varAfter(s, env, was: was, number: v?.number, hub: hub ?? const {}), next = r.value;
+    if (next == null) {
+      const same = 'więc zmienna zostałaby bez zmiany';
+      final why = r.note ?? _why[r.fail];
+      if (why == null) return 'Hub nie podał wartości zmiennej, więc wyniku nie znam';
+      final what = s.asks ? 'sprawdzić warunku' : (s.other is CalcBlock ? 'policzyć' : 'ustawić');
+      return 'Nie da się $what: $why, $same';
+    }
+    env.vars[id] = next;
     return was == null ? 'W próbie: ${show(env.vars[id])}' : 'W próbie: było ${show(was)}, jest ${show(env.vars[id])}';
   }
 

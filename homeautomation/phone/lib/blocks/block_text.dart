@@ -1,5 +1,6 @@
 // Treść bloków: z czego składa się zdanie na klocku (słowa, pola do dotknięcia, gniazda). Bez rysowania.
 
+import '../models/calc.dart';
 import '../models/clock.dart';
 import '../models/describe.dart';
 import '../models/hub_var.dart';
@@ -39,6 +40,10 @@ enum FieldKind {
   variable,
   change,
 
+  /// Liczba w pierwszym i drugim miejscu działania.
+  first,
+  second,
+
   /// Najdłużej w „czekaj, aż”.
   timeout,
 
@@ -65,27 +70,32 @@ class WordToken extends Token {
   final String text;
 }
 
-/// Białe pole z wartością; [flat] - pole operatora „i” / „lub” bez strzałki; [round] - liczba w owalu.
+/// Białe pole z wartością; [flat] - pole operatora („i”, „lub”, „+”) bez strzałki; [round] - wartość w owalu, [hex] -
+/// w sześciokącie (wejdzie tu warunek).
 class FieldToken extends Token {
-  const FieldToken(this.text, this.ref, {this.flat = false, this.round = false, this.unset = false});
+  const FieldToken(this.text, this.ref, {this.flat = false, this.round = false, this.hex = false, this.unset = false});
 
   final String text;
   final FieldRef ref;
   final bool flat;
   final bool round;
+  final bool hex;
 
   /// Jeszcze nie wybrano.
   final bool unset;
 }
 
-/// Gniazdo na warunek albo pomiar.
+/// Gniazdo na warunek albo owal.
 class SlotToken extends Token {
-  const SlotToken(this.ref, {this.number});
+  const SlotToken(this.ref, {this.number, this.also});
 
   final SlotRef ref;
 
-  /// Liczba, która siedzi w gnieździe, dopóki nie ma tam pomiaru.
+  /// Wartość, która siedzi w gnieździe, dopóki nie ma tam bloku.
   final FieldToken? number;
+
+  /// Drugi rodzaj bloku, który wejdzie w to samo miejsce.
+  final SlotRef? also;
 }
 
 /// Przerywany kafel z podpowiedzią (pusty „Kiedy”).
@@ -127,9 +137,12 @@ String _sunOffset(int o) {
 }
 
 class BlockText {
-  const BlockText(this.catalog, {this.scene = false, this.senders});
+  const BlockText(this.catalog, {this.scene = false, this.senders, this.calc = false});
 
   final BlockCatalog catalog;
+
+  /// Hub umie liczyć: w „ustaw” i „zmień o” są miejsca na bloki.
+  final bool calc;
 
   /// Kto wysyła sygnał [name], na który czeka zdarzenie [block]; null = nie wiadomo.
   final String? Function(String name, int block)? senders;
@@ -296,14 +309,7 @@ class BlockText {
         return [
           SlotToken((owner: id, key: 'left')),
           FieldToken(opSigns[c.op]!, (block: id, kind: FieldKind.op)),
-          SlotToken(
-            (owner: id, key: 'right'),
-            number: FieldToken(
-              c.left == null ? numberText(c.right) : catalog.number(c.left!.device, c.left!.point, c.right),
-              (block: id, kind: FieldKind.number),
-              round: true,
-            ),
-          ),
+          SlotToken((owner: id, key: 'right'), number: _right(c)),
           ..._held(id, c.rest['for']),
         ];
       case LeafCond():
@@ -333,9 +339,49 @@ class BlockText {
     }
   }
 
-  List<Token> value(ValueBlock v) => [
-    v.isVar ? _variable(v.id, varIdOf(v.point) ?? '') : _place(v.id, v.device, v.point),
-  ];
+  /// Wartość po prawej stronie porównania: z jednostką i słowami tego, co po lewej.
+  FieldToken _right(CmpCond c) {
+    final left = c.left, v = c.right;
+    final (device, point) = left is ValueBlock ? (left.device, left.point) : (null, '');
+    return FieldToken(v is num ? catalog.number(device, point, v) : catalog.stateValue(device, point, v), (
+      block: c.id,
+      kind: v is num ? FieldKind.number : FieldKind.value,
+    ), round: true);
+  }
+
+  List<Token> value(OvalBlock v) => switch (v) {
+    ValueBlock() => [v.isVar ? _variable(v.id, varIdOf(v.point) ?? '') : _place(v.id, v.device, v.point)],
+    CalcBlock() => _calc(v),
+  };
+
+  List<Token> _calc(CalcBlock c) {
+    final id = c.id;
+    FieldToken op(String text) => FieldToken(text, (block: id, kind: FieldKind.op), flat: true);
+    SlotToken slot(String key, num v, FieldKind kind) =>
+        SlotToken((owner: id, key: key), number: FieldToken(numberText(v), (block: id, kind: kind), round: true));
+    final a = slot('x', c.first, FieldKind.first), b = slot('y', c.second, FieldKind.second);
+    return switch (c.op) {
+      'mod' => [op('reszta z'), a, const WordToken('÷'), b],
+      'min' => [op('mniejsza z'), a, const WordToken('i'), b],
+      'max' => [op('większa z'), a, const WordToken('i'), b],
+      'round' => [op('zaokrąglij'), a],
+      'abs' => [a, op('bez znaku')],
+      _ => [a, op(calcSigns[c.op] ?? '?'), b],
+    };
+  }
+
+  /// Działanie zwykłym zapisem.
+  String _written(CalcBlock c) => calcText(
+    c.toJson(),
+    number: numberText,
+    place: (j) {
+      final p = placeOf(j.cast<String, dynamic>());
+      return switch (value(ValueBlock('${p.device}', '${p.point}')).single) {
+        FieldToken(:final text) => text,
+        _ => '?',
+      };
+    },
+  );
 
   /// Wartość do ustawienia słowami: „21,5 °C”, „AUTO”.
   String setValue(Object? device, SetTarget t) => switch (t.value) {
@@ -373,6 +419,7 @@ class BlockText {
 
   List<Token> _var(VarStep s) {
     final id = s.id, variable = _variable(id, s.variable), v = s.value;
+    final right = (owner: id, key: 'right'), set = (owner: id, key: 'set');
     FieldToken number(FieldKind kind, {bool round = false, String sign = ''}) => FieldToken(
       '$sign${catalog.number(varDevice, varPoint(s.variable), v as num)}',
       (block: id, kind: kind),
@@ -384,15 +431,27 @@ class BlockText {
         const WordToken('zmień'),
         variable,
         const WordToken('o'),
-        number(FieldKind.change, sign: (v as num) > 0 ? '+' : ''),
+        if (calc || s.other != null)
+          SlotToken(right, number: number(FieldKind.change, round: true, sign: (v as num) > 0 ? '+' : ''))
+        else
+          number(FieldKind.change, sign: (v as num) > 0 ? '+' : ''),
       ],
       VarOp.set => [
         const WordToken('ustaw'),
         variable,
         const WordToken('na'),
-        s.hasSlot
-            ? SlotToken((owner: id, key: 'right'), number: v is num ? number(FieldKind.number, round: true) : null)
-            : FieldToken(v == true ? 'tak' : 'nie', (block: id, kind: FieldKind.value)),
+        if (s.asks)
+          SlotToken(set)
+        else if (s.other != null || v is num)
+          SlotToken(right, number: v is num ? number(FieldKind.number, round: true) : null)
+        else if (calc)
+          SlotToken(
+            set,
+            number: FieldToken(v == true ? 'tak' : 'nie', (block: id, kind: FieldKind.value), hex: true),
+            also: right,
+          )
+        else
+          FieldToken(v == true ? 'tak' : 'nie', (block: id, kind: FieldKind.value)),
       ],
     };
   }
@@ -476,10 +535,11 @@ class BlockText {
         )
         .where((s) => s.isNotEmpty)
         .join(' ');
+    if (b is CalcBlock) return _written(b);
     return join(switch (b) {
       EventBlock() => event(b),
       CondBlock() => cond(b),
-      ValueBlock() => value(b),
+      OvalBlock() => value(b),
       StepBlock() => step(b),
     });
   }

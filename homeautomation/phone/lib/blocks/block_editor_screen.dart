@@ -19,6 +19,7 @@ import '../data/errors.dart';
 import '../data/hub_api.dart';
 import '../data/hub_vars.dart';
 import '../data/room_store.dart';
+import '../models/calc.dart';
 import '../models/clock.dart';
 import '../models/dashboard.dart' show newLocalId;
 import '../models/describe.dart';
@@ -250,7 +251,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   /// Zmienne, dla których powstała półka.
   late String _varsSeen = _varsNow();
   String _varsNow() =>
-      '${_features.contains(varFeature)} ${[for (final v in _withVars(_catalog).vars ?? const <HubVar>[]) '${v.id} ${v.toJson()}']}';
+      '${_features.contains(varFeature)} $_calc ${[for (final v in _withVars(_catalog).vars ?? const <HubVar>[]) '${v.id} ${v.toJson()}']}';
 
   /// Config z definicjami może przyjść po otwarciu edytora, a zmienną można też dodać gdzie indziej.
   void _varsChanged() {
@@ -266,6 +267,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   BlockText _newText() => BlockText(
     _catalog,
     scene: _isScene,
+    calc: _calc,
     senders: (name, block) => _signals.caption(name, exceptRule: doc.stackOf(block)?.source.id),
   );
 
@@ -374,6 +376,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     }
     return _info.blocks;
   }
+
+  /// Hub umie liczyć.
+  bool get _calc => _features.contains(calcFeature);
 
   @override
   void initState() {
@@ -488,6 +493,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   // ---------------------------------------------------------------------------------------------- zmiany i historia
 
   void _mutate(VoidCallback change) {
+    doc.settle(_yesNo);
     final before = doc.clone();
     setState(() {
       _stopTrial();
@@ -499,6 +505,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   /// Po zmianie: historia, szkic; oznaczone kłopoty już nieaktualne.
   void _commit(AutomationDoc before) {
     doc.tidy();
+    doc.settle(_yesNo, before: before);
     if (_same(before, doc)) return;
     _undo.add(before);
     if (_undo.length > 100) _undo.removeAt(0);
@@ -524,6 +531,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       null => (0, 0),
       final s => (s.ifDepth, s.condDepth),
     };
+    doc.settle(_yesNo);
     final before = doc.clone();
     final (steps, conds) = depth();
     String? stop;
@@ -540,6 +548,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   static const _tooDeep = 'Za głęboko: „jeżeli” i „powtórz” mogą być razem na $maxIfDepth poziomach.';
   static const _tooDeepCond = 'Za głęboko: „i”, „lub” i „nie” mogą być razem na $maxCondDepth poziomach.';
+
+  static const _tooDeepCalc = 'Za głęboko: działania mogą być jedno w drugim na $maxCalcDepth poziomach.';
 
   void _step(List<AutomationDoc> from, List<AutomationDoc> to) {
     if (from.isEmpty || _drag != null) return;
@@ -684,16 +694,42 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           );
         }
         _putCond(slot, b);
-      case ValueBlock():
+      case OvalBlock():
         final slot = _slotFor(b);
-        if (slot == null) return _say('Pomiar pasuje do porównania, np. „… > 20”. Dodaj je z grupy Operatory.');
+        if (slot == null) {
+          return _say(
+            b is CalcBlock
+                ? 'Najpierw dotknij miejsca na działanie: liczby w „ustaw … na”, „zmień … o” albo w porównaniu.'
+                : 'Pomiar pasuje do porównania, np. „… > 20”. Dodaj je z grupy Operatory.',
+          );
+        }
+        if (!_open(slot, b, wrap: true)) return _say(_whyNot(slot, b));
+        var pushed = false;
         _mutate(() {
-          doc.setSlot(slot, b);
+          pushed = _put(slot, b, wrap: true);
           _sel = b.id;
           _slot = null;
         });
+        if (pushed) _say(_pushedText);
     }
   }
+
+  /// Wkłada owal; działanie, które przez to wypadło, zostaje na boku. True = coś wypadło.
+  bool _put(SlotRef slot, OvalBlock b, {bool wrap = false}) {
+    final old = wrap && b is CalcBlock ? null : doc.slotValue(slot);
+    final at = _asideBelow ? null : scene.slots.where((s) => s.ref == slot).firstOrNull?.rect.topLeft;
+    doc.putOval(slot, b, wrap: wrap);
+    if (old is! CalcBlock) return false;
+    doc.putAside(
+      steps: const [],
+      piece: old,
+      x: at == null ? null : _stacksRight + 24,
+      y: at == null ? null : math.max(_padTop, at.dy - asideLabel),
+    );
+    return true;
+  }
+
+  static const _pushedText = 'Poprzednie działanie leży teraz na boku i się nie liczy.';
 
   void _putCond(SlotRef slot, CondBlock b) {
     if (!doc.canPut(slot, b)) return _say(_tooDeepCond);
@@ -725,47 +761,146 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     return tries.where((g) => doc.canInsert(g, b)).firstOrNull;
   }
 
-  /// Miejsce na pomiar [v], a bez niego na warunek.
-  SlotRef? _slotFor([ValueBlock? v]) {
-    final value = v != null;
-    final slots = doc.slots.where(
-      (s) => RuleDoc.isValueSlot(s) == value && _open(s, v) && (v == null || doc.accepts(s, v)),
-    );
+  /// Miejsce na owal [v], a bez niego na warunek. Zaznaczone miejsce wygrywa także wtedy, gdy [v] do niego nie pasuje:
+  /// lepiej powiedzieć dlaczego, niż wstawić gdzie indziej.
+  SlotRef? _slotFor([OvalBlock? v]) {
+    final value = v != null, sel = doc.find(_sel);
+    final slots = [
+      for (final s in doc.slots)
+        if (RuleDoc.isValueSlot(s) == value && (value || _open(s, null))) s,
+    ];
     if (_slot != null && slots.contains(_slot)) return _slot;
-    final sel = doc.find(_sel);
-    if (sel is CondStep && !value) return (owner: sel.id, key: 'if');
-    final into = sel is VarStep ? (owner: sel.id, key: 'right') : null;
-    if (value && slots.contains(into)) return into;
-    if (sel is CmpCond && value) {
-      final right = (owner: sel.id, key: 'right');
-      return sel.left != null && _open(right, v) ? right : (owner: sel.id, key: 'left');
+    SlotRef of(String key) => (owner: sel!.id, key: key);
+    if (value) {
+      switch (sel) {
+        case VarStep() when slots.contains(of('right')):
+          return of('right');
+        case CmpCond(:final left):
+          return left != null && _open(of('right'), v, wrap: true) ? of('right') : of('left');
+        // Pomiar wchodzi w zaznaczone działanie, a nowe działanie je obejmuje.
+        case CalcBlock(:final a, :final unary) when v is ValueBlock:
+          return of(a == null || unary ? 'x' : 'y');
+        default:
+      }
+    } else if (sel is CondStep) {
+      return of('if');
+    } else if (sel is VarStep && slots.contains(of('set'))) {
+      return of('set');
     }
-    if (sel is ValueBlock == value && sel is! StepBlock && sel != null) {
+    if (sel is OvalBlock == value && sel is! StepBlock && sel != null) {
       final own = doc.slotOf(sel.id);
       if (own != null && slots.contains(own)) return own;
     }
     // Puste miejsca na boku tylko, gdy użytkownik właśnie tam pracuje.
-    return slots.where((s) => doc.isHole(s) && (doc.asideOf(s.owner) == null || doc.asideOf(_sel) != null)).firstOrNull;
+    return slots
+        .where(
+          (s) =>
+              doc.isHole(s) &&
+              (doc.asideOf(s.owner) == null || doc.asideOf(_sel) != null) &&
+              (v == null || _open(s, v, wrap: true)),
+        )
+        .firstOrNull;
   }
 
-  /// Gniazdo przyjmuje bloki: pomiar [v] po prawej stronie porównania dopiero, gdy hub to umie.
-  bool _open(SlotRef s, ValueBlock? v) =>
-      s.key != 'right' ||
-      switch (doc.find(s.owner)) {
-        final CmpCond c =>
-          _features.contains('cmpPoint') ||
-              // Dwa pomiary już są w regule, więc drugi wolno wymienić.
-              (c.other != null && !c.withVar) ||
-              (_features.contains(varFeature) && ((v?.isVar ?? false) || (c.left?.isVar ?? false))),
-        _ => _features.contains(varFeature),
-      };
+  /// true = tak / nie, false = liczba, null = nie wiadomo.
+  bool? _yesNo(OvalBlock v) => switch (v) {
+    CalcBlock() => false,
+    ValueBlock(:final device, :final point) => _catalog.isYesNo(device, point),
+  };
 
-  /// Z czym da się porównać [b]: dwa pomiary wymagają `cmpPoint`, zmienna z czymkolwiek - samych zmiennych.
-  List<CatalogPoint> _others(CmpCond b) => [
-    if (_features.contains(varFeature)) ..._catalog.varNumbers,
-    if (_features.contains('cmpPoint') || (_features.contains(varFeature) && (b.left?.isVar ?? false)))
-      ..._catalog.numbers,
+  /// Jakiego typu owal pasuje do gniazda; null = każdy.
+  bool? _want(SlotRef? s) {
+    if (s == null) return null;
+    bool? of(OvalBlock? v) => v == null ? null : _yesNo(v);
+    return switch (doc.find(s.owner)) {
+      CalcBlock() => false,
+      VarStep(:final op, :final variable) => op == VarOp.add ? false : of(ValueBlock.variable(variable)),
+      final CmpCond c => of(s.key == 'left' ? c.other : c.left),
+      _ => null,
+    };
+  }
+
+  /// Owal [v] jest tego typu, co trzeba; dwa razy „tak / nie” hub porównuje razem z działaniami.
+  bool _fits(SlotRef s, OvalBlock v) {
+    final want = _want(s), got = _yesNo(v);
+    if (want != null && got != null && want != got) return false;
+    return !(want == true && doc.find(s.owner) is CmpCond) || _calc;
+  }
+
+  /// Gniazdo przyjmuje blok: owal [v], a bez niego warunek. [wrap] jak w [RuleDoc.putOval].
+  bool _open(SlotRef s, OvalBlock? v, {bool wrap = false}) => v == null
+      ? s.key != 'set' || _calc || ((doc.find(s.owner) as VarStep?)?.asks ?? false)
+      : _fits(s, v) && doc.canTake(s, v, _features, wrap: wrap);
+
+  String _whyNot(SlotRef s, OvalBlock v) => !_fits(s, v)
+      ? (_want(s) ?? false ? 'Tu pasuje tylko coś, co jest „tak” albo „nie”.' : 'Tu pasuje tylko liczba.')
+      : v is CalcBlock || doc.find(s.owner) is CalcBlock
+      ? _tooDeepCalc
+      : 'Hub nie zna jeszcze takiego porównania. Zaktualizuj go.';
+
+  /// Zmienne i pomiary, które można włożyć w gniazdo [s]; null = blok leży sam na boku.
+  List<CatalogPoint> _places(SlotRef? s) {
+    if (s == null) return _measures;
+    final want = _want(s);
+    bool can(CatalogPoint? p) => p != null && _open(s, ValueBlock(p.device.id, p.point.key));
+    return [
+      for (final group in [
+        if (want != true) _catalog.varNumbers,
+        if (want ?? _calc) _catalog.varYesNo,
+        want ?? false ? _catalog.yesNoStates : _catalog.numbers,
+      ])
+        if (can(group.firstOrNull)) ...group,
+    ];
+  }
+
+  bool _canPick(SlotRef s) => _places(s).isNotEmpty || (_calc && _want(s) != true);
+
+  void _setOval(SlotRef s, OvalBlock? v, {bool wrap = false}) => _mutate(() {
+    if (doc.find(s.owner) == null) return;
+    v == null ? doc.setSlot(s, null) : doc.putOval(s, v, wrap: wrap);
+    if (v is CalcBlock) _sel = v.id;
+  });
+
+  /// Zamiast liczby w gnieździe [s]: zmienna, pomiar albo działanie.
+  Future<void> _pickOval(SlotRef s, String title) async {
+    final places = _places(s);
+    var op = '';
+    if (_calc && _want(s) != true) {
+      final v = await pickOption<String>(context, title, [
+        if (places.isNotEmpty) (value: '', label: 'Zmienna albo pomiar…', note: null),
+        ..._ops,
+      ]);
+      if (v == null || !mounted) return;
+      op = v;
+    }
+    if (op.isNotEmpty) return _wrap(s, op);
+    final p = await pickPlace(context, title, _catalog, places, rooms: _rooms);
+    if (p != null && mounted) _setOval(s, ValueBlock(p.device.id, p.point.key));
+  }
+
+  static const List<SheetOption<String>> _ops = [
+    (value: 'add', label: '+  dodaj', note: null),
+    (value: 'sub', label: '−  odejmij', note: null),
+    (value: 'mul', label: '×  pomnóż', note: null),
+    (value: 'div', label: '÷  podziel', note: null),
+    (value: 'mod', label: 'reszta z dzielenia', note: 'Np. co trzecie otwarcie drzwi.'),
+    (value: 'min', label: 'mniejsza z dwóch', note: null),
+    (value: 'max', label: 'większa z dwóch', note: null),
+    (value: 'round', label: 'zaokrąglij do całości', note: null),
+    (value: 'abs', label: 'bez znaku minus', note: null),
   ];
+
+  /// Nowe działanie obejmuje to, co siedzi w gnieździe [s].
+  void _wrap(SlotRef s, String op) {
+    final c = CalcBlock.fresh(op);
+    if (!_open(s, c, wrap: true)) return _say(_whyNot(s, c));
+    _setOval(s, c, wrap: true);
+  }
+
+  Future<void> _pickWrap(SlotRef s) async {
+    final op = await pickOption<String>(context, 'Działanie', _ops);
+    if (op != null && mounted) _wrap(s, op);
+  }
 
   // ---------------------------------------------------------------------------------------------- pasek czynności
 
@@ -808,6 +943,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       ];
     }
     final b = doc.find(_sel);
+    SlotRef right(Block b) => (owner: b.id, key: 'right');
     void remove() => _mutate(() {
       doc.remove(b!.id);
       _sel = b is EventBlock ? stack.hat : null;
@@ -833,10 +969,24 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       case StepBlock():
         return [
           if (b is WaitStep) ?_heldAction(b, b.held),
-          if (b is VarStep && b.other != null)
-            a('number', 'Ustaw na liczbę', Icons.pin_outlined, () => _setSaved(b, null))
-          else if (b is VarStep && b.hasSlot)
-            a('other', 'Zapisz pomiar', Icons.save_alt, () => unawaited(_pickSaved(b))),
+          if (b is VarStep && (b.other != null || b.asks))
+            a(
+              'number',
+              b.op == VarOp.add
+                  ? 'Zmień o liczbę'
+                  : (b.yesNo || _want(right(b)) == true)
+                  ? 'Ustaw na tak / nie'
+                  : 'Ustaw na liczbę',
+              Icons.pin_outlined,
+              () => _setOval(right(b), null),
+            )
+          else if (b is VarStep && b.op != VarOp.toggle && !b.yesNo && _canPick(right(b)))
+            a(
+              'other',
+              _calc ? 'Zmienna, pomiar albo działanie' : 'Zapisz pomiar',
+              _calc ? Icons.calculate_outlined : Icons.save_alt,
+              () => unawaited(_pickSaved(b)),
+            ),
           if (b is IfStep)
             b.otherwise == null
                 ? a('else', 'Dodaj „w przeciwnym razie”', Icons.alt_route, () => _toggleElse(b))
@@ -862,8 +1012,19 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           ...aside,
           delete,
         ];
-      case ValueBlock():
-        return [...aside, delete];
+      case OvalBlock():
+        final slot = doc.slotOf(b.id);
+        return [
+          if (_calc && slot != null && _yesNo(b) != true)
+            a('calc', 'Policz z tym…', Icons.calculate_outlined, () => unawaited(_pickWrap(slot))),
+          if (b case CalcBlock(a: final first?) when slot != null)
+            a('first', 'Zostaw pierwsze', Icons.filter_1, () {
+              _setOval(slot, first);
+              _select(first.id);
+            }),
+          ...aside,
+          delete,
+        ];
       case CondBlock():
         void wrap(CondBlock op) => _putCond(doc.slotOf(b.id)!, op);
         void replace(CondBlock? c) => _guarded(b.id, () {
@@ -880,9 +1041,19 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
             a('not', 'nie …', Icons.block, () => wrap(NotCond(null))),
           if (b is JoinCond) a('first', 'Zostaw pierwszy', Icons.filter_1, () => replace(b.a ?? b.b)),
           if (b is CmpCond && b.other != null)
-            a('number', 'Porównaj z liczbą', Icons.pin_outlined, () => _setOther(b, null))
-          else if (b is CmpCond && _others(b).isNotEmpty)
-            a('other', 'Porównaj z pomiarem', Icons.compare_arrows, () => unawaited(_pickOther(b))),
+            a(
+              'number',
+              b.right is bool ? 'Porównaj z tak / nie' : 'Porównaj z liczbą',
+              Icons.pin_outlined,
+              () => _setOval(right(b), null),
+            )
+          else if (b is CmpCond && _canPick(right(b)))
+            a(
+              'other',
+              _calc ? 'Porównaj z czymś innym' : 'Porównaj z pomiarem',
+              Icons.compare_arrows,
+              () => unawaited(_pickOther(b)),
+            ),
           if (b is CmpCond || (b is LeafCond && b.kind == LeafKind.state)) ?_heldAction(b, condFor(b)),
           ...aside,
           delete,
@@ -916,24 +1087,15 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _say(_asideText);
   }
 
-  void _setOther(CmpCond b, ValueBlock? v) => _mutate(() => (doc.find(b.id)! as CmpCond).other = v);
-
-  /// Drugi pomiar zamiast liczby.
-  Future<void> _pickOther(CmpCond b) async {
-    final p = await pickPlace(context, 'Z czym porównać', _catalog, _others(b), rooms: _rooms);
-    if (p != null && mounted && doc.find(b.id) != null) _setOther(b, ValueBlock(p.device.id, p.point.key));
-  }
+  /// Drugi pomiar, zmienna albo działanie zamiast wartości.
+  Future<void> _pickOther(CmpCond b) => _pickOval((owner: b.id, key: 'right'), 'Z czym porównać');
 
   /// Pomiary i zmienne do porównań.
   List<CatalogPoint> get _measures => [if (_features.contains(varFeature)) ..._catalog.varNumbers, ..._catalog.numbers];
 
-  void _setSaved(VarStep b, ValueBlock? v) => _mutate(() => (doc.find(b.id)! as VarStep).other = v);
-
-  /// „ustaw zmienną na” pomiar zamiast liczby.
-  Future<void> _pickSaved(VarStep b) async {
-    final p = await pickPlace(context, 'Co zapisać', _catalog, _catalog.numbers, rooms: _rooms);
-    if (p != null && mounted && doc.find(b.id) != null) _setSaved(b, ValueBlock(p.device.id, p.point.key));
-  }
+  /// „ustaw zmienną na” i „zmień o” coś innego niż wpisana wartość.
+  Future<void> _pickSaved(VarStep b) =>
+      _pickOval((owner: b.id, key: 'right'), b.op == VarOp.add ? 'O ile zmienić' : 'Co zapisać');
 
   /// Zmienna z listy albo nowa; [number] - tylko tego typu. null = anulowano.
   Future<HubVar?> _pickVariable(String now, {bool? number}) async {
@@ -985,7 +1147,13 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           VarOp.toggle => false,
         },
       ),
-      ValueBlock(:final point) => (varIdOf(point) ?? '', true),
+      ValueBlock(:final id, :final point) => (
+        varIdOf(point) ?? '',
+        switch (_want(doc.slotOf(id))) {
+          final want? => !want,
+          null => _calc ? null : true,
+        },
+      ),
       _ => ('', null),
     };
     final v = await _pickVariable(now, number: number);
@@ -998,9 +1166,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           if (!v.accepts(json[op])) replaceOp(json, v.number ? 'gte' : 'eq', v.number ? 1 : true);
         case final VarStep s:
           s.json['var'] = v.id;
-          if (s.op == VarOp.set && v.number != s.hasSlot) {
+          if (s.op == VarOp.set && v.number == s.value is bool) {
             s
-              ..other = null
+              ..clear()
               ..value = v.number ? 0 : true;
           }
         case final ValueBlock o:
@@ -1017,14 +1185,30 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   /// Wartość w bloku „ustaw” i „zmień o”.
   Future<Object?> _pickVarValue(VarStep b, FieldKind kind) async {
-    if (kind == FieldKind.value) return _pickYesNo(b.value);
+    if (kind == FieldKind.value) {
+      if (!_calc) return _pickYesNo(b.value);
+      final right = (owner: b.id, key: 'right');
+      final v = await pickOption<String>(context, 'Wartość', [
+        (value: 'true', label: 'tak', note: null),
+        (value: 'false', label: 'nie', note: null),
+        (value: 'if', label: 'zależnie od warunku…', note: '„tak”, gdy warunek jest spełniony, inaczej „nie”.'),
+        if (_places(right).isNotEmpty) (value: 'other', label: 'jak inna zmienna albo czujnik…', note: null),
+      ], selected: '${b.value}');
+      if (!mounted) return null;
+      if (v == 'other') unawaited(_pickSaved(b));
+      if (v == 'if') {
+        _mutate(() => (doc.find(b.id) as VarStep?)?.asks = true);
+        _select(null, slot: (owner: b.id, key: 'set'));
+      }
+      return v == 'true' || v == 'false' ? v == 'true' : null;
+    }
     final add = kind == FieldKind.change;
     final v = await _pickValueNumber(
       varDevice,
       varPoint(b.variable),
       b.value as num,
-      onOther: add ? null : () => unawaited(_pickSaved(b)),
-      otherText: 'Zapisz pomiar zamiast liczby…',
+      onOther: _canPick((owner: b.id, key: 'right')) ? () => unawaited(_pickSaved(b)) : null,
+      otherText: _calc ? _otherText : 'Zapisz pomiar zamiast liczby…',
     );
     if (add && v == 0) {
       _say('„Zmień o 0” nic by nie zmieniło.');
@@ -1033,13 +1217,36 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     return v == null ? null : varNumber(v);
   }
 
+  static const _otherText = 'Zmienna, pomiar albo działanie…';
+
+  /// Znak i liczby w działaniu.
+  Future<void> _editCalc(CalcBlock b, FieldKind kind) async {
+    if (kind == FieldKind.op) {
+      final v = await pickOption<String>(context, 'Działanie', _ops, selected: b.op);
+      if (v == null || !mounted) return;
+      _mutate(() => (doc.find(b.id) as CalcBlock?)?.op = v);
+    } else {
+      final slot = (owner: b.id, key: kind == FieldKind.first ? 'x' : 'y');
+      final v = await _pickValueNumber(
+        null,
+        null,
+        doc.numberAt(slot)!,
+        onOther: _canPick(slot) ? () => unawaited(_pickOval(slot, 'Co policzyć')) : null,
+        otherText: _otherText,
+      );
+      if (v == null || !mounted) return;
+      _mutate(() => doc.setNumber(slot, varNumber(v)));
+    }
+    if (doc.find(b.id) case CalcBlock(byZero: true)) _say('Nie da się dzielić przez 0. Wpisz inną liczbę.');
+  }
+
   _Action? _heldAction(Block b, Object? now) {
     if (now is num && now > 0) return null;
     if (b is CondBlock) {
       // „przez …” w warunku działa tylko w warunku całej reguły (albo gdy hub zna `condFor`).
       final trial = doc.clone();
       _setHeld(trial.find(b.id)!, 60);
-      if (trial.problems(features: _features).any((p) => p.block == b.id && p.slot == null)) return null;
+      if (trial.problems(features: _features, yesNo: _yesNo).any((p) => p.block == b.id && p.slot == null)) return null;
     }
     return _action(
       'held',
@@ -1278,16 +1485,22 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           if (v != null) set((x) => (x as VarStep).value = v);
           return;
         }
+        if (b is CalcBlock) return _editCalc(b, f.kind);
         if (b is CmpCond) {
           if (f.kind == FieldKind.op) {
-            final v = await _pickOp(b.op, 1);
+            final v = await _pickOp(b.op, b.right, signs: true);
             if (v != null) set((x) => (x as CmpCond).op = v);
+          } else if (f.kind == FieldKind.value) {
+            final v = await _pickYesNo(b.right);
+            if (v != null) set((x) => (x as CmpCond).right = v);
           } else if (f.kind == FieldKind.number) {
+            final left = b.left is ValueBlock ? b.left! as ValueBlock : null;
             final v = await _pickValueNumber(
-              b.left?.device,
-              b.left?.point,
-              b.right,
-              onOther: _others(b).isNotEmpty ? () => unawaited(_pickOther(b)) : null,
+              left?.device,
+              left?.point,
+              b.right as num,
+              onOther: _canPick((owner: b.id, key: 'right')) ? () => unawaited(_pickOther(b)) : null,
+              otherText: _calc ? _otherText : null,
             );
             if (v != null) set((x) => (x as CmpCond).right = v);
           }
@@ -1306,10 +1519,15 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     }
   }
 
-  Future<String?> _pickOp(String now, Object? value) => pickOption<String>(context, 'Porównanie', [
-    for (final o in opsFor(value))
-      (value: o, label: value is num ? '${opSigns[o]}  ${opNames[o]}' : (o == 'eq' ? 'jest' : 'nie jest'), note: null),
-  ], selected: now);
+  Future<String?> _pickOp(String now, Object? value, {bool signs = false}) =>
+      pickOption<String>(context, 'Porównanie', [
+        for (final o in opsFor(value))
+          (
+            value: o,
+            label: signs || value is num ? '${opSigns[o]}  ${opNames[o]}' : (o == 'eq' ? 'jest' : 'nie jest'),
+            note: null,
+          ),
+      ], selected: now);
 
   Future<num?> _pickValueNumber(
     String? device,
@@ -1337,10 +1555,14 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final (title, list) = switch (b) {
       EventBlock(kind: EventKind.input) => ('Czujka albo przycisk', _catalog.inputs),
       EventBlock(kind: EventKind.number) => ('Co mierzyć', _catalog.numbers),
-      ValueBlock() => switch (doc.find(doc.slotOf(b.id)?.owner)) {
-        VarStep() => ('Co zapisać', _catalog.numbers),
-        _ => ('Co mierzyć', _measures),
-      },
+      ValueBlock() => (
+        switch (doc.find(doc.slotOf(b.id)?.owner)) {
+          VarStep(:final op) => op == VarOp.add ? 'O ile zmienić' : 'Co zapisać',
+          CalcBlock() => 'Co policzyć',
+          _ => 'Co mierzyć',
+        },
+        _places(doc.slotOf(b.id)),
+      ),
       EventBlock() || LeafCond() => ('Co sprawdzić', _catalog.states),
       LeafStep(kind: StepKind.bubble) => ('Zegar', const <CatalogPoint>[]),
       _ => ('Urządzenie', _catalog.outputs),
@@ -1563,6 +1785,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       case FieldKind.place ||
           FieldKind.variable ||
           FieldKind.change ||
+          FieldKind.first ||
+          FieldKind.second ||
           FieldKind.held ||
           FieldKind.mode ||
           FieldKind.name ||
@@ -1663,6 +1887,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     if (_drag != null) return null;
     final p = _toCanvas(global), id = scene.bodyAt(p), b = isHat(id) ? _eventAt(p, id!) : doc.find(id);
     if (b == null) return null;
+    doc.settle(_yesNo);
     final before = doc.clone();
     final rect = scene.bodies.lastWhere((x) => x.id == id).rect;
     // Z Shiftem idzie też wszystko poniżej; pierwszy klocek grupy na boku niesie całą grupę.
@@ -1692,7 +1917,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       kind: switch (b) {
         StepBlock() => _DragKind.step,
         CondBlock() => _DragKind.cond,
-        ValueBlock() => _DragKind.value,
+        OvalBlock() => _DragKind.value,
         EventBlock() => _DragKind.event,
       },
       grab: Offset(grab.dx.clamp(0, 60 * _scale), grab.dy.clamp(0, 34 * _scale)),
@@ -1712,8 +1937,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       ..slots = [
         for (final s in still.slots)
           if (switch (b) {
-            CondBlock() => !RuleDoc.isValueSlot(s.ref) && doc.canPut(s.ref, b),
-            ValueBlock() => RuleDoc.isValueSlot(s.ref) && _open(s.ref, b) && doc.accepts(s.ref, b),
+            CondBlock() => !RuleDoc.isValueSlot(s.ref) && _open(s.ref, null) && doc.canPut(s.ref, b),
+            OvalBlock() => RuleDoc.isValueSlot(s.ref) && _open(s.ref, b, wrap: before == null),
             _ => false,
           })
             s,
@@ -1820,7 +2045,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
             final near = Offset(p.dx.clamp(r.left, r.right), p.dy.clamp(r.top, r.bottom));
             final away = (near - p).distance;
             // Z bliska wygrywa puste i mniejsze (głębsze) gniazdo.
-            final dist = away + (doc.isHole(s.ref) ? 0 : 7) + r.width * r.height / 1e5;
+            // Brzeg działania nie wygrywa z miejscem w środku, bo upuszczony owal zastąpiłby całe działanie.
+            final whole = !d.fresh && d.kind == _DragKind.value && doc.slotValue(s.ref) is CalcBlock;
+            final dist = away + (doc.isHole(s.ref) ? 0 : (whole ? 27 : 7)) + r.width * r.height / 1e5;
             if (away < 34 && dist < best) {
               best = dist;
               slot = s.ref;
@@ -1872,7 +2099,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _scrollTimer?.cancel();
     _fly?.remove();
     _fly = null;
-    var joined = false;
+    var joined = false, pushed = false;
     setState(() {
       _drag = null;
       final before = d.before ?? doc.clone(), b = d.block;
@@ -1886,8 +2113,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
             joined = doc.putCond(d.slot!, b);
             _sel = b.hole == null ? b.id : null;
             _slot = b.hole == null ? null : (owner: b.id, key: b.hole!);
-          case ValueBlock() when d.slot != null:
-            doc.setSlot(d.slot!, b);
+          case OvalBlock() when d.slot != null:
+            // Nowe działanie obejmuje liczbę albo owal, na który spadło; przeniesione zajmuje jego miejsce.
+            pushed = _put(d.slot!, b, wrap: d.fresh);
             _sel = b.id;
           case EventBlock() when d.overHat != null && d.overHat == d.before?.stackOf(b.id)?.hat:
             // Wraca do swojego „Kiedy”, na to samo miejsce.
@@ -1919,6 +2147,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       }
     });
     if (joined) _say(_joinedText);
+    if (pushed) _say(_pushedText);
     if (d.aside && !cancel) {
       _say(_asideText);
       if (_asideBelow) _reveal(d.block.id);
@@ -1959,7 +2188,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     }
     final answers = test == null ? null : hubAnswers(stack, test);
     // Brakujące miejsca wskazuje zapis, po ludzku; tu tylko to, czego sama aplikacja nie zauważyła.
-    final problems = stack.problems(features: _features).isEmpty
+    final problems = stack.problems(features: _features, yesNo: _yesNo).isEmpty
         ? test?.problems ?? const <String>[]
         : const <String>[];
     _messageTimer?.cancel();
@@ -2024,7 +2253,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   /// Pokazuje pierwszy kłopot; true = reguła kompletna.
   bool _complete() {
-    final problems = doc.problems(features: _features);
+    final problems = doc.problems(features: _features, yesNo: _yesNo);
     if (problems.isEmpty) return true;
     final p = problems.first;
     _select(p.slot == null ? p.block : null, slot: p.slot);
@@ -2184,7 +2413,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         if (s != null && mounted) await _pickMode(s.hat);
       case 'form':
         // Formularz nie zna pustych miejsc.
-        if (doc.problems(features: _features).any((p) => p.slot != null)) {
+        if (doc.problems(features: _features, yesNo: _yesNo).any((p) => p.slot != null)) {
           _complete();
           return;
         }
@@ -2394,7 +2623,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final tokens = switch (b) {
       EventBlock() => _text.event(b),
       CondBlock() => _text.cond(b),
-      ValueBlock() => _text.value(b),
+      OvalBlock() => _text.value(b),
       StepBlock() => _text.step(b),
       // Pola podglądu, którego nie ma jeszcze w regule, nie mają swojego bloku.
       null => switch (doc.stackOf(f.block)) {

@@ -33,7 +33,7 @@ class AsideGroup {
     if (x != null && y != null) ...{'x': x!.roundToDouble(), 'y': y!.roundToDouble()},
     ...switch (doc.piece) {
       final CondBlock c => {'if': CondBlock.toList(c)},
-      final ValueBlock v => v.toJson(),
+      final OvalBlock v => v.toJson(),
       _ => {
         'then': [for (final s in doc.then) s.toJson()],
       },
@@ -53,8 +53,8 @@ class AsideGroup {
       steps: StepBlock.fromList(list(j['then'])),
       piece: conds.isNotEmpty
           ? CondBlock.fromList(conds)
-          : ValueBlock.fromJson({
-              for (final k in const ['device', 'point', 'var'])
+          : OvalBlock.fromJson({
+              for (final k in const ['device', 'point', 'var', 'calc', 'a', 'b'])
                 if (j.containsKey(k)) k: j[k],
             }),
     );
@@ -245,7 +245,20 @@ class AutomationDoc {
 
   void setSlot(SlotRef s, Block? v) => _of(s.owner).setSlot(s, v);
 
-  bool accepts(SlotRef s, ValueBlock v) => stackOf(s.owner)?.accepts(s, v) ?? false;
+  bool canTake(SlotRef s, OvalBlock v, Set<String> features, {bool wrap = false}) =>
+      stackOf(s.owner)?.canTake(s, v, features, wrap: wrap) ?? false;
+
+  void putOval(SlotRef s, OvalBlock v, {bool wrap = false}) => _of(s.owner).putOval(s, v, wrap: wrap);
+
+  num? numberAt(SlotRef s) => stackOf(s.owner)?.numberAt(s);
+
+  void setNumber(SlotRef s, num v) => _of(s.owner).setNumber(s, v);
+
+  void settle(bool? Function(OvalBlock v) yesNo, {AutomationDoc? before}) {
+    for (final s in _docs) {
+      s.settle(yesNo, before: before?.find);
+    }
+  }
 
   bool isHole(SlotRef s) => stackOf(s.owner)?.isHole(s) ?? false;
 
@@ -264,9 +277,9 @@ class AutomationDoc {
 
   void move(int id, {required bool up}) => _of(id).move(id, up: up);
 
-  List<BlockProblem> problems({Set<String> features = const {}}) => [
+  List<BlockProblem> problems({Set<String> features = const {}, bool? Function(OvalBlock v)? yesNo}) => [
     for (final s in stacks)
-      for (final p in s.problems(features: features))
+      for (final p in s.problems(features: features, yesNo: yesNo))
         // Przy kilku stosach „Dodaj, co ma się stać” musi pokazać, którego dotyczy.
         (block: p.block ?? (p.slot == null && stacks.length > 1 ? s.hat : null), slot: p.slot, text: p.text),
   ];
