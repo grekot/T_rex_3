@@ -1,5 +1,6 @@
 // Półka: grupy klocków do wstawienia, z wartościami z tego domu. Czysty Dart (rysuje edytor).
 
+import '../models/calc.dart';
 import '../models/describe.dart';
 import '../models/hub_var.dart';
 import '../models/json_utils.dart';
@@ -17,7 +18,7 @@ class ShelfItem {
   /// Świeży egzemplarz do wstawienia.
   Block create() => switch (block) {
     final EventBlock b => b.clone(fresh: true),
-    final ValueBlock b => b.clone(fresh: true),
+    final OvalBlock b => b.clone(fresh: true),
     final CondBlock b => b.clone(fresh: true),
     final StepBlock b => b.clone(fresh: true),
   };
@@ -40,7 +41,8 @@ class ShelfGroup {
 /// Klocki zmiennych z tego domu; [newest] - świeżo utworzona, na wszystkich klockach swojego typu.
 ShelfGroup variableGroup(BlockCatalog c, {bool scene = false, String? newest}) {
   final all = [...?c.vars]..sort((a, b) => (a.id == newest ? 0 : 1).compareTo(b.id == newest ? 0 : 1));
-  final flag = all.where((v) => !v.number).firstOrNull?.id, count = all.where((v) => v.number).firstOrNull?.id;
+  final flags = [...all.where((v) => !v.number)];
+  final flag = flags.firstOrNull?.id, count = all.where((v) => v.number).firstOrNull?.id;
   return ShelfGroup(
     'Zmienne',
     BlockColor.variable,
@@ -59,7 +61,13 @@ ShelfGroup variableGroup(BlockCatalog c, {bool scene = false, String? newest}) {
       ],
       if (flag != null) ShelfItem(LeafCond({'var': flag, 'eq': true})),
       if (count != null) ShelfItem(CmpCond(ValueBlock.variable(count), 'gt', 0)),
+      if (flags.length > 1)
+        ShelfItem(
+          CmpCond(ValueBlock.variable(flags[0].id), 'eq', true, other: ValueBlock.variable(flags[1].id)),
+          requires: calcFeature,
+        ),
       for (final v in all.where((v) => v.number).take(8)) ShelfItem(ValueBlock.variable(v.id)),
+      for (final v in flags.take(8)) ShelfItem(ValueBlock.variable(v.id), requires: calcFeature),
     ],
     hint: all.isEmpty
         ? 'Zmienna pamięta jedną wartość dla wszystkich automatyk i scen, np. „Goście” (tak / nie) albo '
@@ -222,6 +230,7 @@ List<ShelfGroup> shelfGroups(
         CmpCond(sample(), 'lt', 20, other: ValueBlock(second?.device.id ?? '', second?.point.key ?? '')),
         requires: 'cmpPoint',
       ),
+      for (final op in calcOps) ShelfItem(CalcBlock.fresh(op), requires: calcFeature),
     ]),
     if (features.contains(varFeature)) variableGroup(c, scene: scene, newest: newVar),
     ShelfGroup(hub && features.contains('event') ? 'Sceny i sygnały' : 'Sceny', BlockColor.scene, [

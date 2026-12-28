@@ -449,6 +449,10 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   automatyk i scen. Definicje z Config, wartości ze State (`data/hub_vars.dart`, `models/hub_var.dart`), zmiana przez Set
   `varDef` / `vars`. Grupa „Zmienne” na półce, nowa zmienna także z pola wyboru w bloku, ekran „Zmienne” z listy
   automatyk (przed usunięciem pokazuje, co z niej korzysta), kafelek na pulpicie. Próba ▶ zmienia tylko kopię wartości.
+  Działania (gdy hub ma `calc` w `blocks`, `models/calc.dart`): owale `+ − × ÷`, reszta, mniejsza, większa, zaokrąglij, bez
+  znaku w „Operatory”, jeden w drugim do 5 poziomów, w „ustaw … na”, „zmień … o” i po obu stronach porównania. Nowe
+  działanie obejmuje to, na co spadło; stuknięcie znaku go zmienia. „ustaw [tak / nie] na” przyjmuje też warunek
+  (`{"set":{"if":[…]}}`) i inną wartość tak / nie. Liczenie i zaokrąglanie jak w hubie, sprawdzane wspólnymi przykładami.
 - **Panel ścienny** (`panel_pages.dart`): akcja klawisza to urządzenie, scena albo „Automatyka” (sygnał; tylko gdy
   panel ma `event` w `keyActions`, a hub w `blocks`). Stamtąd „Ułóż automatykę” zapisuje klawisz i otwiera puzle
   z gotowym „Kiedy”. „Wygląd kafli” (`look`: `keys` / `oled`) jest, gdy `describe` panelu ma ten punkt; podgląd strony

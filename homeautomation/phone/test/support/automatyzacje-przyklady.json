@@ -351,6 +351,47 @@
         "name": "Wychodzę",
         "actions": [{"var": "goscie", "set": false}, {"skip": {"var": "drzwi", "add": 1}}]
       }
+    },
+    {
+      "name": "działania: w krokach ustaw i zmień, po obu stronach warunku, jedno w drugim",
+      "stage": 2,
+      "blocks": ["any", "var", "calc"],
+      "rule": {
+        "name": "Działania",
+        "enabled": true,
+        "when": [{"time": "21:00"}],
+        "if": [
+          {"any": [
+            {"calc": "mod", "a": {"var": "drzwi"}, "b": 3, "eq": 0},
+            {"device": "czujnik-salon", "point": "temp", "gt": {"calc": "add", "a": {"var": "prog"}, "b": 1}}
+          ]},
+          {"var": "prog", "lt": {"calc": "max", "a": {"var": "rano"}, "b": 25}}
+        ],
+        "then": [
+          {"var": "prog", "set": {"calc": "sub", "a": {"device": "czujnik-salon", "point": "temp"}, "b": 0.5}},
+          {"var": "suma", "add": {"device": "czujnik-taras", "point": "temp"}},
+          {"var": "suma", "add": {"var": "drzwi"}},
+          {"var": "srednia", "set": {"calc": "div", "a": {"var": "suma"}, "b": {"var": "drzwi"}}},
+          {"var": "srednia", "set": {"calc": "round", "a": {"calc": "abs", "a": {"calc": "min", "a": {"var": "suma"}, "b": {"calc": "mul", "a": {"var": "rano"}, "b": -2.5}}}}},
+          {"var": "rano", "set": {"var": "prog"}}
+        ]
+      }
+    },
+    {
+      "name": "scena: tak/nie z warunków i przepisane z innej zmiennej",
+      "stage": 2,
+      "blocks": ["any", "not", "condFor", "skip", "var", "calc"],
+      "scene": {
+        "name": "Alarm",
+        "actions": [
+          {"var": "alarm", "set": {"if": [
+            {"any": [{"var": "urlop", "eq": true}, {"not": {"device": "czujnik-salon", "point": "motion", "eq": true, "for": 600}}]},
+            {"sun": "night"},
+            {"calc": "sub", "a": {"var": "prog"}, "b": {"device": "czujnik-salon", "point": "temp"}, "gte": 2}
+          ]}},
+          {"skip": {"var": "urlop", "set": {"var": "goscie"}}}
+        ]
+      }
     }
   ],
   "invalid": [
@@ -645,6 +686,75 @@
       }
     },
     {
+      "name": "działania: błędne wyrażenie w kroku",
+      "problems": ["then[0] var: set calc", "then[1] var: set calc", "then[2] var: set calc", "then[3] var: set calc", "then[4] var: set calc", "then[5] var: add calc", "then[6] var: set", "then[7] var: add", "then[8] var: add", "then[9] var: set"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"var": "suma", "set": {"calc": "pow", "a": 2, "b": 3}},
+          {"var": "suma", "set": {"calc": "add", "a": 2}},
+          {"var": "suma", "set": {"calc": "abs", "a": 2, "b": 3}},
+          {"var": "suma", "set": {"calc": "add", "a": true, "b": "3"}},
+          {"var": "suma", "set": {"calc": "add", "a": 1, "b": 1000001}},
+          {"var": "suma", "add": {"calc": "add", "a": 1, "b": {"var": "Zła"}}},
+          {"var": "suma", "set": {"var": "Zła"}},
+          {"var": "suma", "add": {"device": "czujnik-taras"}},
+          {"var": "suma", "add": {"if": [{"sun": "night"}]}},
+          {"var": "suma", "set": {"var": "prog", "device": "czujnik-taras", "point": "temp"}}
+        ]
+      }
+    },
+    {
+      "name": "działania: 6 poziomów (5 jest dobrze)",
+      "problems": ["then[1] var: set calc"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"var": "suma", "set": {"calc": "abs", "a": {"calc": "abs", "a": {"calc": "abs", "a": {"calc": "abs", "a": {"calc": "abs", "a": 1}}}}}},
+          {"var": "suma", "set": {"calc": "abs", "a": {"calc": "abs", "a": {"calc": "abs", "a": {"calc": "abs", "a": {"calc": "abs", "a": {"calc": "abs", "a": 1}}}}}}}
+        ]
+      }
+    },
+    {
+      "name": "działania: błędny warunek",
+      "problems": ["if[0] calc", "if[1] op", "if[2] calc", "if[3] for", "if[4] op", "if[5] for"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "if": [
+          {"calc": "mod", "a": {"var": "drzwi"}, "eq": 0},
+          {"calc": "mod", "a": {"var": "drzwi"}, "b": 3},
+          {"var": "prog", "gt": {"calc": "add", "a": {"var": "prog"}}},
+          {"calc": "mod", "a": {"var": "drzwi"}, "b": 3, "eq": 0, "for": 60},
+          {"calc": "mod", "a": {"var": "drzwi"}, "b": 3, "eq": true},
+          {"device": "czujnik-salon", "point": "temp", "gt": {"calc": "abs", "a": -1}, "for": 60}
+        ],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "działania: w wyzwalaczu ich nie ma",
+      "problems": ["when[0] unknown", "when[1] op", "brak wyzwalaczy"],
+      "rule": {
+        "when": [
+          {"calc": "mod", "a": {"var": "drzwi"}, "b": 3, "eq": 0},
+          {"var": "drzwi", "gt": {"calc": "add", "a": 1, "b": 2}}
+        ],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "tak/nie z warunków: błędy jak w kroku if",
+      "problems": ["then[0].set if: brak warunkow", "then[1].set.if[0] op", "then[1].set.if[1].any[0] calc", "then[2] var: set"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"var": "alarm", "set": {"if": []}},
+          {"var": "alarm", "set": {"if": [{"var": "goscie"}, {"any": [{"calc": "add", "a": 1, "eq": 1}]}]}},
+          {"var": "alarm", "set": {"if": [{"sun": "night"}], "var": "goscie"}}
+        ]
+      }
+    },
+    {
       "name": "bez wyzwalaczy",
       "problems": ["brak wyzwalaczy"],
       "rule": {"when": [], "then": [{"log": "a"}]}
@@ -664,7 +774,7 @@
       "czujnik-salon": {"temp": 21.0, "motion": false, "mode": "auto"},
       "czujnik-okno": null
     },
-    "vars": {"goscie": true, "urlop": false, "drzwi": 4, "prog": 20.5, "rano": 3.5},
+    "vars": {"goscie": true, "urlop": false, "drzwi": 4, "prog": 20.5, "rano": 3.5, "trzecia": 0.333},
     "cases": [
       {"cond": {"device": "czujnik-salon", "point": "temp", "gt": 20}, "result": true},
       {"cond": {"device": "czujnik-salon", "point": "temp", "lt": 20}, "result": false},
@@ -689,7 +799,7 @@
       {"cond": {"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-salon", "point": "temp"}}, "result": true},
       {"cond": {"device": "czujnik-taras", "point": "temp", "gte": {"device": "czujnik-salon", "point": "temp"}}, "result": false},
       {"cond": {"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-okno", "point": "temp"}}, "result": null},
-      {"cond": {"device": "czujnik-taras", "point": "door", "eq": {"device": "czujnik-salon", "point": "motion"}}, "result": null},
+      {"cond": {"device": "czujnik-taras", "point": "door", "eq": {"device": "czujnik-salon", "point": "motion"}}, "result": true},
       {"cond": {"not": {"device": "czujnik-salon", "point": "mode", "gt": 5}}, "result": null},
       {"cond": {"not": {"device": "czujnik-salon", "point": "mode", "eq": "off"}}, "result": true},
       {"cond": {"var": "goscie", "eq": true}, "result": true},
@@ -705,7 +815,73 @@
       {"cond": {"device": "czujnik-salon", "point": "temp", "gt": {"var": "nieznana"}}, "result": null},
       {"cond": {"var": "rano", "eq": {"device": "czujnik-taras", "point": "temp"}}, "result": true},
       {"cond": {"var": "drzwi", "lt": {"var": "prog"}}, "result": true},
-      {"cond": {"var": "goscie", "eq": {"var": "urlop"}}, "result": null}
+      {"cond": {"var": "goscie", "eq": {"var": "urlop"}}, "result": false},
+      {"cond": {"var": "goscie", "ne": {"var": "urlop"}}, "result": true},
+      {"cond": {"var": "urlop", "eq": {"device": "czujnik-taras", "point": "door"}}, "result": true},
+      {"cond": {"var": "goscie", "gt": {"var": "urlop"}}, "result": null},
+      {"cond": {"var": "goscie", "eq": {"var": "drzwi"}}, "result": null},
+      {"cond": {"var": "goscie", "eq": {"device": "czujnik-okno", "point": "open"}}, "result": null},
+      {"cond": {"calc": "mod", "a": {"var": "drzwi"}, "b": 3, "eq": 1}, "result": true},
+      {"cond": {"device": "czujnik-salon", "point": "temp", "gt": {"calc": "add", "a": {"var": "prog"}, "b": 1}}, "result": false},
+      {"cond": {"device": "czujnik-salon", "point": "temp", "gte": {"calc": "add", "a": {"var": "prog"}, "b": 0.5}}, "result": true},
+      {"cond": {"calc": "div", "a": 1, "b": 3, "eq": {"var": "trzecia"}}, "result": true},
+      {"cond": {"var": "trzecia", "gte": {"calc": "div", "a": 1, "b": 3}}, "result": true},
+      {"cond": {"calc": "add", "a": 0.1, "b": 0.2, "eq": 0.3}, "result": true},
+      {"cond": {"calc": "div", "a": 1, "b": {"calc": "sub", "a": {"var": "drzwi"}, "b": 4}, "gt": 0}, "result": null},
+      {"cond": {"not": {"calc": "add", "a": {"device": "czujnik-okno", "point": "temp"}, "b": 1, "gt": 0}}, "result": null},
+      {"cond": {"calc": "add", "a": {"var": "goscie"}, "b": 1, "eq": 2}, "result": null},
+      {"cond": {"calc": "mul", "a": 1000000, "b": 1000000, "gt": 1000000}, "result": true}
+    ],
+    "valuesAbout": "Krok „ustaw” (set) albo „zmień o” (add) na zmiennej podanego typu; add zaczyna od start. result = wartość po kroku, error = powód w dzienniku po „zmienna <id>: ” i wartość bez zmian. Dane jak wyżej.",
+    "values": [
+      {"type": "number", "set": {"calc": "sub", "a": {"device": "czujnik-salon", "point": "temp"}, "b": 0.5}, "result": 20.5},
+      {"type": "number", "set": {"var": "prog"}, "result": 20.5},
+      {"type": "number", "set": {"calc": "div", "a": 1, "b": 3}, "result": 0.333},
+      {"type": "number", "set": {"calc": "add", "a": 0.1, "b": 0.2}, "result": 0.3},
+      {"type": "number", "set": {"calc": "mul", "a": {"calc": "div", "a": 1, "b": 3}, "b": 3}, "result": 1},
+      {"type": "number", "set": {"calc": "mul", "a": 4000, "b": 0.0001}, "result": 0.4},
+      {"type": "number", "set": {"calc": "mod", "a": -1, "b": 3}, "result": 2},
+      {"type": "number", "set": {"calc": "mod", "a": 1, "b": -3}, "result": -2},
+      {"type": "number", "set": {"calc": "mod", "a": -7, "b": -3}, "result": -1},
+      {"type": "number", "set": {"calc": "mod", "a": 7.5, "b": 2}, "result": 1.5},
+      {"type": "number", "set": {"calc": "mod", "a": 0.3, "b": 0.1}, "result": 0},
+      {"type": "number", "set": {"calc": "mod", "a": -6, "b": 3}, "result": 0},
+      {"type": "number", "set": {"calc": "min", "a": {"var": "rano"}, "b": {"var": "drzwi"}}, "result": 3.5},
+      {"type": "number", "set": {"calc": "max", "a": {"var": "rano"}, "b": {"var": "drzwi"}}, "result": 4},
+      {"type": "number", "set": {"calc": "round", "a": 2.5}, "result": 3},
+      {"type": "number", "set": {"calc": "round", "a": -2.5}, "result": -3},
+      {"type": "number", "set": {"calc": "round", "a": 2.4}, "result": 2},
+      {"type": "number", "set": {"calc": "round", "a": {"calc": "mul", "a": 4.35, "b": 10}}, "result": 44},
+      {"type": "number", "set": {"calc": "abs", "a": -3.25}, "result": 3.25},
+      {"type": "number", "set": {"calc": "sub", "a": {"device": "czujnik-salon", "point": "temp"}, "b": {"device": "czujnik-salon", "point": "temp"}}, "result": 0},
+      {"type": "number", "set": {"calc": "div", "a": 1, "b": 0}, "error": "dzielenie przez 0"},
+      {"type": "number", "set": {"calc": "mod", "a": 1, "b": {"calc": "sub", "a": {"var": "drzwi"}, "b": 4}}, "error": "dzielenie przez 0"},
+      {"type": "number", "set": {"calc": "div", "a": 1, "b": {"calc": "sub", "a": {"calc": "add", "a": 0.1, "b": 0.2}, "b": 0.3}}, "error": "dzielenie przez 0"},
+      {"type": "number", "set": {"calc": "add", "a": 1, "b": {"calc": "abs", "a": {"calc": "mul", "a": 2, "b": {"device": "czujnik-okno", "point": "temp"}}}}, "error": "brak danych"},
+      {"type": "number", "set": {"var": "nieznana"}, "error": "brak danych"},
+      {"type": "number", "set": {"device": "czujnik-okno", "point": "temp"}, "error": "brak danych"},
+      {"type": "number", "set": {"calc": "add", "a": {"var": "goscie"}, "b": 1}, "error": "typ"},
+      {"type": "number", "set": {"calc": "abs", "a": {"device": "czujnik-salon", "point": "mode"}}, "error": "typ"},
+      {"type": "number", "set": {"var": "goscie"}, "error": "typ"},
+      {"type": "bool", "set": {"calc": "add", "a": 1, "b": 1}, "error": "typ"},
+      {"type": "number", "set": {"if": [{"sun": "night"}]}, "error": "typ"},
+      {"type": "number", "set": {"calc": "mul", "a": 1000000, "b": 2}, "error": "zakres"},
+      {"type": "number", "set": {"calc": "mul", "a": 1000000, "b": 1}, "result": 1000000},
+      {"type": "bool", "set": {"var": "goscie"}, "result": true},
+      {"type": "bool", "set": {"device": "czujnik-taras", "point": "door"}, "result": false},
+      {"type": "bool", "set": {"if": [{"sun": "night"}, {"var": "goscie", "eq": true}]}, "result": true},
+      {"type": "bool", "set": {"if": [{"var": "goscie", "eq": {"var": "urlop"}}]}, "result": false},
+      {"type": "bool", "set": {"if": [{"calc": "mod", "a": {"var": "drzwi"}, "b": 2, "eq": 0}, {"not": {"var": "urlop", "eq": true}}]}, "result": true},
+      {"type": "bool", "set": {"if": [{"device": "czujnik-okno", "point": "temp", "gt": 1}]}, "error": "brak danych"},
+      {"type": "bool", "set": {"if": [{"not": {"device": "czujnik-okno", "point": "temp", "gt": 1}}]}, "error": "brak danych"},
+      {"type": "bool", "set": {"if": [{"device": "czujnik-okno", "point": "temp", "gt": 1}, {"var": "urlop", "eq": true}]}, "result": false},
+      {"type": "number", "start": 10, "add": {"device": "czujnik-salon", "point": "temp"}, "result": 31},
+      {"type": "number", "start": 10, "add": {"calc": "mul", "a": {"var": "drzwi"}, "b": -1}, "result": 6},
+      {"type": "number", "start": 1, "add": {"calc": "div", "a": 1, "b": 3}, "result": 1.333},
+      {"type": "number", "start": 999990, "add": {"calc": "mul", "a": 100, "b": 100}, "result": 1000000},
+      {"type": "number", "start": 5, "add": {"calc": "div", "a": 1, "b": 0}, "error": "dzielenie przez 0"},
+      {"type": "number", "start": 5, "add": {"var": "goscie"}, "error": "typ"},
+      {"type": "number", "start": 5, "add": {"calc": "sub", "a": {"device": "czujnik-salon", "point": "temp"}, "b": {"device": "czujnik-salon", "point": "temp"}}, "result": 5}
     ]
   }
 }

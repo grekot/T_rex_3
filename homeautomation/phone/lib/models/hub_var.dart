@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 
+import 'calc.dart';
 import 'describe.dart';
 import 'home.dart';
 import 'hub.dart';
@@ -30,7 +31,7 @@ String? varIdOf(String? point) =>
 
 /// Liczba zaokrąglona jak w hubie i w jego zakresie.
 num varNumber(num v) {
-  final r = ((v * 1000).round() / 1000).clamp(-maxVarNumber, maxVarNumber);
+  final r = calcRound(v).clamp(-maxVarNumber, maxVarNumber);
   return r == r.roundToDouble() ? r.round() : r;
 }
 

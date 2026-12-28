@@ -10,6 +10,7 @@ import 'dart:math' as math;
 
 import 'dart:convert';
 
+import '../models/calc.dart';
 import '../models/hub.dart';
 import '../models/hub_var.dart';
 import '../models/json_utils.dart';
@@ -66,6 +67,18 @@ bool _isVar(Json j) => _isText(j['var']) && !j.containsKey('device') && !j.conta
 /// Urządzenie i punkt z JSON-a zdarzenia albo warunku; zmienna to punkt `vars.<id>` urządzenia [varDevice].
 ({Object? device, Object? point}) placeOf(Json j) =>
     _isVar(j) ? (device: varDevice, point: varPoint(j['var'] as String)) : (device: j['device'], point: j['point']);
+
+/// Działanie po lewej stronie porównania.
+bool _isCalc(Json j) =>
+    j.containsKey('calc') &&
+    !j.containsKey('device') &&
+    !j.containsKey('var') &&
+    CalcBlock._parse(_calcPart(j)) != null;
+
+Json _calcPart(Json j) => {
+  for (final k in const ['calc', 'a', 'b'])
+    if (j.containsKey(k)) k: j[k],
+};
 
 /// Zmienna z wartością, którą da się porównać: liczba albo tak / nie.
 bool _isVarState(Json j, {required bool number}) {
@@ -135,8 +148,90 @@ class EventBlock extends Block {
 
 // ------------------------------------------------------------------------------------------------ warunki
 
+/// Owal: coś, co ma wartość.
+sealed class OvalBlock extends Block {
+  OvalBlock(super.id);
+
+  /// null = to nie pomiar, nie zmienna i nie działanie, które ta wersja zna.
+  static OvalBlock? fromJson(Object? j) =>
+      j is Map && j.containsKey('calc') ? CalcBlock._parse(j) : ValueBlock.fromJson(j);
+
+  Json toJson();
+
+  OvalBlock clone({bool fresh = false});
+
+  /// Ten owal i wszystkie w środku.
+  Iterable<OvalBlock> get all sync* {
+    yield this;
+  }
+
+  /// Ile działań jest jedno w drugim.
+  static int depth(OvalBlock? v) => v is CalcBlock ? 1 + v.parts.fold<int>(0, (m, p) => math.max(m, depth(p))) : 0;
+}
+
+/// Działanie. W każdym miejscu siedzi liczba ([first], [second]), a zamiast niej pomiar, zmienna albo następne
+/// działanie; liczba czeka wtedy pod spodem.
+class CalcBlock extends OvalBlock {
+  CalcBlock(this.op, {this.a, this.b, this.first = 0, this.second = 0, int? id}) : super(id);
+
+  /// Nowe działanie z liczbami, które od razu coś znaczą.
+  CalcBlock.fresh(String op)
+    : this(
+        op,
+        second: switch (op) {
+          'add' || 'sub' => 1,
+          'mul' || 'div' || 'mod' => 2,
+          _ => 0,
+        },
+      );
+
+  static CalcBlock? _parse(Map<Object?, Object?> j) {
+    final op = j['calc'];
+    if (op is! String || !calcOps.contains(op)) return null;
+    final keys = {'calc', 'a', if (!isUnaryCalc(op)) 'b'};
+    if (j.length != keys.length || !keys.every(j.containsKey)) return null;
+    final x = j['a'], y = j['b'], a = OvalBlock.fromJson(x), b = OvalBlock.fromJson(y);
+    bool ok(Object? v, OvalBlock? o) => o != null || (v is num && v.abs() <= maxVarNumber);
+    if (!ok(x, a) || !isUnaryCalc(op) && !ok(y, b)) return null;
+    return CalcBlock(op, a: a, b: b, first: x is num ? x : 0, second: y is num ? y : CalcBlock.fresh(op).second);
+  }
+
+  String op;
+  OvalBlock? a, b;
+  num first, second;
+
+  bool get unary => isUnaryCalc(op);
+
+  /// Zajęte i puste miejsca; drugie miejsce działania na jednej liczbie się nie liczy.
+  List<OvalBlock?> get parts => [a, if (!unary) b];
+
+  @override
+  Iterable<OvalBlock> get all sync* {
+    yield this;
+    for (final p in parts) {
+      if (p != null) yield* p.all;
+    }
+  }
+
+  /// Dzielenie przez wpisane 0.
+  bool get byZero => (op == 'div' || op == 'mod') && b == null && second == 0;
+
+  @override
+  Json toJson() => {'calc': op, 'a': a?.toJson() ?? first, if (!unary) 'b': b?.toJson() ?? second};
+
+  @override
+  CalcBlock clone({bool fresh = false}) => CalcBlock(
+    op,
+    a: a?.clone(fresh: fresh),
+    b: b?.clone(fresh: fresh),
+    first: first,
+    second: second,
+    id: fresh ? null : id,
+  );
+}
+
 /// Pomiar (owal): urządzenie i punkt z liczbą albo zmienna ([varDevice]).
-class ValueBlock extends Block {
+class ValueBlock extends OvalBlock {
   ValueBlock(this.device, this.point, {int? id}) : super(id);
   ValueBlock.variable(String variable) : this(varDevice, varPoint(variable));
 
@@ -150,8 +245,10 @@ class ValueBlock extends Block {
 
   bool get isVar => device == varDevice;
 
+  @override
   Json toJson() => isVar ? {'var': varIdOf(point) ?? ''} : {'device': device, 'point': point};
 
+  @override
   ValueBlock clone({bool fresh = false}) => ValueBlock(device, point, id: fresh ? null : id);
 }
 
@@ -172,9 +269,9 @@ sealed class CondBlock extends Block {
 
   static CondBlock? fromJson(Json j) {
     if (j.isEmpty) return null;
-    if (_isState(j, (v) => v is num || ValueBlock.fromJson(v) != null) ||
-        _isVarState(j, number: true) ||
-        (_isVar(j) && ValueBlock.fromJson(j[opOf(j)]) != null)) {
+    final value = j[opOf(j)];
+    final compares = value is num || OvalBlock.fromJson(value) != null;
+    if (compares && (_isCalc(j) || (!j.containsKey('calc') && (_isState(j, (_) => true) || _isVar(j))))) {
       return CmpCond.fromJson(j);
     }
     if (j.length == 1) {
@@ -236,6 +333,7 @@ class LeafCond extends CondBlock {
 
   LeafKind get kind {
     final j = json;
+    if (j.containsKey('calc')) return LeafKind.unknown;
     if (j.containsKey('time')) {
       return _isText(j['time']) && _clockWindow.hasMatch(j['time'] as String) && _daysOk(j['days'])
           ? LeafKind.window
@@ -253,32 +351,39 @@ class LeafCond extends CondBlock {
   LeafCond clone({bool fresh = false}) => LeafCond(_copy(json), id: fresh ? null : id);
 }
 
-/// Porównanie pomiaru z liczbą albo z drugim pomiarem. Pomiar siedzi w gnieździe [left]; `null` = puste.
+/// Porównanie owalu z wartością albo z drugim owalem. Owal siedzi w gnieździe [left]; `null` = puste.
 class CmpCond extends CondBlock {
   CmpCond(this.left, this.op, this.right, {this.other, this.rest = const {}, int? id}) : super(id);
 
   factory CmpCond.fromJson(Json j) {
-    final op = opOf(j)!;
-    final p = placeOf(j), device = p.device! as String, point = p.point! as String, right = j[op];
+    final op = opOf(j)!, right = j[op], calc = j.containsKey('calc');
+    final OvalBlock? left;
+    if (calc) {
+      left = CalcBlock._parse(_calcPart(j));
+    } else {
+      final p = placeOf(j), device = p.device! as String, point = p.point! as String;
+      left = device.isEmpty || point.isEmpty ? null : ValueBlock(device, point);
+    }
+    final own = calc ? const {'calc', 'a', 'b'} : const {'device', 'point', 'var'};
     return CmpCond(
-      device.isEmpty || point.isEmpty ? null : ValueBlock(device, point),
+      left,
       op,
-      right is num ? right : (_isVar(j) ? 0 : 20),
-      other: ValueBlock.fromJson(right),
-      rest: _copy(j)..removeWhere((k, _) => k == 'device' || k == 'point' || k == 'var' || k == op),
+      right is num ? right : (calc || _isVar(j) ? 0 : 20),
+      other: OvalBlock.fromJson(right),
+      rest: _copy(j)..removeWhere((k, _) => own.contains(k) || k == op),
     );
   }
 
-  ValueBlock? left;
+  OvalBlock? left;
   String op;
 
-  /// Liczba; czeka też pod drugim pomiarem i wraca po jego wyjęciu.
-  num right;
+  /// Liczba albo tak / nie; czeka też pod drugim owalem i wraca po jego wyjęciu.
+  Object right;
 
-  /// Drugi pomiar zamiast liczby.
-  ValueBlock? other;
+  /// Drugi owal zamiast wartości.
+  OvalBlock? other;
 
-  bool get withVar => (left?.isVar ?? false) || (other?.isVar ?? false);
+  Iterable<OvalBlock> get ovals => [...?left?.all, ...?other?.all];
 
   /// Pozostałe pola, np. `for`.
   Json rest;
@@ -558,19 +663,28 @@ enum VarOp { set, add, toggle }
 
 /// „ustaw zmienną na …”, „zmień zmienną o …”, „przełącz zmienną”.
 class VarStep extends StepBlock {
-  VarStep(this.json, {this.other, int? id}) : super(id);
+  VarStep(this.json, {this.other, this.cond, this.asks = false, int? id}) : super(id);
 
   static VarStep? _parse(Json j) {
     if (!_isText(j['var']) || _others.any(j.containsKey)) return null;
     final ops = VarOp.values.where((o) => j.containsKey(o.name));
     if (ops.length != 1) return null;
-    final v = j[ops.single.name], other = ops.single == VarOp.set && _isPoint(v) ? ValueBlock.fromJson(v) : null;
-    final known = switch (ops.single) {
-      VarOp.set => v is bool || v is num || other != null,
-      VarOp.add => v is num && v != 0,
+    final op = ops.single, v = j[op.name], other = op == VarOp.toggle ? null : OvalBlock.fromJson(v);
+    final conds = op == VarOp.set && v is Map && v.length == 1 ? _maps(v['if']) : null;
+    final asks = conds != null && conds.isNotEmpty;
+    final known = switch (op) {
+      VarOp.set => v is bool || v is num || other != null || asks,
+      VarOp.add => (v is num && v != 0) || other != null,
       VarOp.toggle => v == true,
     };
-    return known ? VarStep(_copy(j), other: other) : null;
+    if (!known) return null;
+    final json = _copy(j);
+    if (asks) {
+      json['set'] = true;
+    } else if (other != null) {
+      json[op.name] = op == VarOp.add ? 1 : 0;
+    }
+    return VarStep(json, other: other, asks: asks, cond: asks ? CondBlock.fromList(conds) : null);
   }
 
   /// Pola innych kroków: hub sprawdza je wcześniej.
@@ -578,22 +692,33 @@ class VarStep extends StepBlock {
     'if', 'wait', 'repeat', 'skip', 'device', 'delay', 'scene', 'log', 'notify', 'event', 'stop', 'timer', //
   };
 
-  /// `var`, jedno z `set`, `add`, `toggle` i pola nieznane tej wersji.
+  /// `var`, jedno z `set`, `add`, `toggle` i pola nieznane tej wersji. Wartość czeka tu też pod owalem i warunkiem.
   final Json json;
 
-  /// Pomiar do zapisania zamiast wartości; po jego wyjęciu wraca liczba 0.
-  ValueBlock? other;
+  /// Owal zamiast wartości.
+  OvalBlock? other;
+
+  /// „tak”, gdy warunek jest spełniony ([asks]); `null` = puste gniazdo.
+  CondBlock? cond;
+  bool asks;
 
   VarOp get op => VarOp.values.firstWhere((o) => json.containsKey(o.name));
 
   String get variable => json['var'] as String;
 
-  /// Wartość do ustawienia albo o ile zmienić; pomiar jest w [other].
-  Object get value => json[op.name] is Map ? 0 : json[op.name] as Object;
+  /// Wartość do ustawienia albo o ile zmienić, gdy nie ma [other] ani [cond].
+  Object get value => json[op.name] as Object;
   set value(Object v) => json[op.name] = v;
 
-  /// Ma miejsce na pomiar: liczba w „ustaw”.
-  bool get hasSlot => op == VarOp.set && (other != null || value is num);
+  /// Ustawia zmienną tak / nie.
+  bool get yesNo => op == VarOp.set && value is bool;
+
+  /// Znowu sama wartość.
+  void clear() {
+    other = null;
+    cond = null;
+    asks = false;
+  }
 
   bool get hasUnknown => json.keys.any((k) => k != 'var' && k != op.name);
 
@@ -602,13 +727,17 @@ class VarStep extends StepBlock {
     for (final e in _copy(json).entries)
       e.key: e.key != op.name
           ? e.value
-          : (op == VarOp.set && other != null ? other!.toJson() : (e.value is Map ? 0 : e.value)),
+          : asks
+          ? {'if': CondBlock.toList(cond)}
+          : other?.toJson() ?? e.value,
   };
 
   @override
   VarStep _clone(bool fresh) => VarStep(
     _copy(json),
     other: other?.clone(fresh: fresh),
+    cond: cond?.clone(fresh: fresh),
+    asks: asks,
     id: fresh ? null : id,
   );
 }
@@ -621,8 +750,8 @@ typedef ListRef = ({int owner, String key});
 /// Miejsce między krokami: przed krokiem [index] listy [list].
 typedef GapRef = ({ListRef list, int index});
 
-/// Gniazdo: `if` bloku „jeżeli” i „czekaj, aż”, `a` / `b` operatora, `left` / `right` porównania (na pomiar), `right`
-/// bloku „ustaw zmienną na” (też na pomiar).
+/// Gniazdo na warunek: `if` bloku „jeżeli” i „czekaj, aż”, `a` / `b` operatora, `set` bloku „ustaw [tak / nie] na”.
+/// Gniazdo na owal: `left` / `right` porównania, `right` bloków „ustaw … na” i „zmień … o”, `x` / `y` działania.
 typedef SlotRef = ({int owner, String key});
 
 /// Główna lista pierwszego stosu.
@@ -642,6 +771,7 @@ const blockNames = {
   'timer': 'timera',
   'event': 'sygnałów',
   varFeature: 'zmiennych',
+  calcFeature: 'działań na zmiennych',
 };
 
 /// Kłopot z regułą; [block] - blok do wskazania, [slot] - puste gniazdo.
@@ -795,7 +925,7 @@ class RuleDoc {
     loaded: _loaded,
     piece: switch (piece) {
       final CondBlock c => c.clone(),
-      final ValueBlock v => v.clone(),
+      final OvalBlock v => v.clone(),
       _ => null,
     },
   );
@@ -899,6 +1029,14 @@ class RuleDoc {
   Map<String, int> get needs {
     final out = <String, int>{};
     void need(String name, Block b) => out.putIfAbsent(name, () => b.id);
+    // Działanie wskazuje siebie, a zmienna blok, w którym siedzi.
+    void ovals(OvalBlock? v, Block owner) {
+      for (final x in v?.all ?? const <OvalBlock>[]) {
+        if (x is CalcBlock) need(calcFeature, x);
+        if (x is ValueBlock && x.isVar) need(varFeature, owner);
+      }
+    }
+
     void cond(CondBlock? c, {required bool top, required bool rule}) {
       if (c == null) return;
       final same = top && c is JoinCond && !c.any;
@@ -908,12 +1046,11 @@ class RuleDoc {
         case NotCond():
           need('not', c);
         case CmpCond():
-          // Porównanie ze zmienną hub zna razem ze zmiennymi, `cmpPoint` to dwa pomiary.
-          if (c.withVar) {
-            need(varFeature, c);
-          } else if (c.other != null) {
-            need('cmpPoint', c);
-          }
+          // `cmpPoint` to dwa pomiary; porównanie ze zmienną albo działaniem hub zna razem z nimi.
+          final plain = c.ovals.every((v) => v is ValueBlock && !v.isVar);
+          if (plain && c.other != null) need('cmpPoint', c);
+          ovals(c.left, c);
+          ovals(c.other, c);
         case LeafCond():
           if (c.isVar) need(varFeature, c);
       }
@@ -947,6 +1084,11 @@ class RuleDoc {
           need('repeat', s);
         case VarStep():
           need(varFeature, s);
+          // Zmienna w zmiennej i warunek też należą do działań, sam pomiar w „ustaw” - nie.
+          final v = s.other;
+          if (s.asks || v is CalcBlock || (v is ValueBlock && (v.isVar || s.op == VarOp.add))) need(calcFeature, s);
+          ovals(v, s);
+          cond(s.cond, top: true, rule: false);
         case LeafStep():
           if (s.kind == StepKind.stop) need('stop', s);
           if (s.kind == StepKind.signal) need('event', s);
@@ -981,23 +1123,23 @@ class RuleDoc {
     for (final p in c.parts) {
       yield* _conds(p);
     }
-    if (c is CmpCond) {
-      if (c.left != null) yield c.left!;
-      if (c.other != null) yield c.other!;
-    }
+    if (c is CmpCond) yield* c.ovals;
   }
 
   Iterable<Block> get blocks sync* {
     yield* when;
     if (piece case final CondBlock c) {
       yield* _conds(c);
-    } else if (piece != null) {
-      yield piece!;
+    } else if (piece case final OvalBlock v) {
+      yield* v.all;
     }
     for (final s in steps) {
       yield s;
       if (s is CondStep) yield* _conds(s.cond);
-      if (s is VarStep && s.other != null) yield s.other!;
+      if (s is VarStep) {
+        yield* _conds(s.cond);
+        if (s.other != null) yield* s.other!.all;
+      }
     }
   }
 
@@ -1044,7 +1186,8 @@ class RuleDoc {
     final JoinCond o => s.key == 'a' ? o.a : o.b,
     final NotCond o => o.a,
     final CmpCond o => s.key == 'left' ? o.left : o.other,
-    final VarStep o => o.other,
+    final VarStep o => s.key == 'set' ? o.cond : o.other,
+    final CalcBlock o => s.key == 'x' ? o.a : o.b,
     _ => null,
   };
 
@@ -1061,38 +1204,131 @@ class RuleDoc {
       case final NotCond o:
         o.a = v as CondBlock?;
       case final CmpCond o:
-        s.key == 'left' ? o.left = v as ValueBlock? : o.other = v as ValueBlock?;
+        s.key == 'left' ? o.left = v as OvalBlock? : o.other = v as OvalBlock?;
       case final VarStep o:
-        o.other = v as ValueBlock?;
+        o.clear();
+        if (s.key == 'set') {
+          o
+            ..cond = v as CondBlock?
+            ..asks = v != null;
+        } else {
+          o.other = v as OvalBlock?;
+        }
+      case final CalcBlock o:
+        s.key == 'x' ? o.a = v as OvalBlock? : o.b = v as OvalBlock?;
       default:
     }
   }
 
-  /// Gniazdo na pomiar (owal), a nie na warunek.
-  static bool isValueSlot(SlotRef s) => s.key == 'left' || s.key == 'right';
+  /// Liczba, która siedzi w gnieździe [s] albo czeka pod owalem; null = to nie takie gniazdo.
+  num? numberAt(SlotRef s) => switch (find(s.owner)) {
+    CmpCond(:final num right) when s.key == 'right' => right,
+    VarStep(:final num value) when s.key == 'right' => value,
+    CalcBlock(:final first, :final second) => s.key == 'x' ? first : second,
+    _ => null,
+  };
 
-  /// Pomiar [v] pasuje do gniazda: hub zapisuje do zmiennej pomiar z urządzenia, a nie drugą zmienną.
-  bool accepts(SlotRef s, ValueBlock v) => !(v.isVar && find(s.owner) is VarStep);
+  void setNumber(SlotRef s, num v) {
+    switch (find(s.owner)) {
+      case final CmpCond o when s.key == 'right':
+        o.right = v;
+      case final VarStep o when s.key == 'right':
+        // „Zmień o 0” hub odrzuca.
+        o.value = o.op == VarOp.add && v == 0 ? 1 : v;
+      case final CalcBlock o:
+        s.key == 'x' ? o.first = v : o.second = v;
+      default:
+    }
+  }
 
-  /// Puste i czeka na blok. Prawa strona porównania bez pomiaru ma po prostu liczbę.
-  bool isHole(SlotRef s) => s.key != 'right' && slotValue(s) == null;
+  /// Wkłada owal w gniazdo. [wrap] - nowe działanie obejmuje to, co już tam było: owal albo liczbę.
+  void putOval(SlotRef s, OvalBlock v, {bool wrap = false}) {
+    if (wrap && v is CalcBlock && v.a == null) {
+      final old = slotValue(s) as OvalBlock?, number = numberAt(s);
+      if (old != null) {
+        v.a = old;
+      } else if (number != null) {
+        v.first = number;
+      }
+    }
+    setSlot(s, v);
+  }
+
+  /// Po włożeniu [v] w [s] hub dalej zna każdy blok, a działania nie są za głębokie. To, co reguła już miała, zostaje.
+  bool canTake(SlotRef s, OvalBlock v, Set<String> features, {bool wrap = false}) {
+    final work = clone()..putOval(s, v.clone(), wrap: wrap), had = needs;
+    if (work.needs.keys.any((n) => !features.contains(n) && !had.containsKey(n))) return false;
+    return work.calcDepth <= maxCalcDepth || work.calcDepth <= calcDepth;
+  }
+
+  /// Dopasowuje wartości do typów z huba ([yesNo]: true = tak / nie, false = liczba, null = nie wiadomo): te, które
+  /// czekają pod owalem, zawsze (nie ma ich w zapisie), a widoczną i znak tylko w porównaniu, którego owale są inne niż
+  /// w [before].
+  void settle(bool? Function(OvalBlock v) yesNo, {Block? Function(int id)? before}) {
+    String ovals(CmpCond c) => '${c.left?.toJson()} ${c.other?.toJson()}';
+    for (final b in blocks) {
+      switch (b) {
+        case final VarStep s when s.op == VarOp.set && s.other != null:
+          final want = yesNo(ValueBlock.variable(s.variable));
+          if (want != null && want != s.value is bool) s.value = want ? true : 0;
+        case final CmpCond c:
+          final left = c.left, other = c.other;
+          final want = (left == null ? null : yesNo(left)) ?? (other == null ? null : yesNo(other));
+          if (want == null) continue;
+          final was = before?.call(c.id), touched = before != null && !(was is CmpCond && ovals(was) == ovals(c));
+          if (want != c.right is bool && (other != null || touched)) c.right = want ? true : 0;
+          if (want && touched && c.op != 'eq' && c.op != 'ne') c.op = 'eq';
+        default:
+      }
+    }
+  }
+
+  /// Gniazdo na owal, a nie na warunek.
+  static bool isValueSlot(SlotRef s) => const {'left', 'right', 'x', 'y'}.contains(s.key);
+
+  /// Puste i czeka na blok. Inne miejsca bez bloku mają po prostu wartość.
+  bool isHole(SlotRef s) =>
+      slotValue(s) == null &&
+      switch (s.key) {
+        'right' || 'x' || 'y' => false,
+        'set' => (find(s.owner) as VarStep?)?.asks ?? false,
+        _ => true,
+      };
 
   /// Wszystkie gniazda, z góry na dół.
   List<SlotRef> get slots {
     final out = <SlotRef>[];
+    void oval(OvalBlock? v) {
+      if (v is! CalcBlock) return;
+      out.add((owner: v.id, key: 'x'));
+      oval(v.a);
+      if (v.unary) return;
+      out.add((owner: v.id, key: 'y'));
+      oval(v.b);
+    }
+
     void walk(SlotRef ref, CondBlock? c) {
       out.add(ref);
       if (c == null) return;
       for (final (i, p) in c.parts.indexed) {
         walk((owner: c.id, key: i == 0 ? 'a' : 'b'), p);
       }
-      if (c is CmpCond) out.addAll([(owner: c.id, key: 'left'), (owner: c.id, key: 'right')]);
+      if (c is! CmpCond) return;
+      out.add((owner: c.id, key: 'left'));
+      oval(c.left);
+      out.add((owner: c.id, key: 'right'));
+      oval(c.other);
     }
 
     if (piece case final CondBlock c) walk(pieceSlot, c);
+    if (piece case final OvalBlock v) oval(v);
     for (final s in steps) {
       if (s is CondStep) walk((owner: s.id, key: 'if'), s.cond);
-      if (s is VarStep && s.hasSlot) out.add((owner: s.id, key: 'right'));
+      if (s is! VarStep || s.op == VarOp.toggle) continue;
+      // Pole tak / nie przyjmuje i warunek, i owal; zajęte - tylko to, co już w nim jest.
+      if (s.yesNo && s.other == null) walk((owner: s.id, key: 'set'), s.cond);
+      if (!s.asks) out.add((owner: s.id, key: 'right'));
+      oval(s.other);
     }
     return out;
   }
@@ -1154,8 +1390,14 @@ class RuleDoc {
 
   /// Najgłębszy warunek w regule.
   int get condDepth => steps.fold<int>(piece is CondBlock ? CondBlock.depth(piece! as CondBlock) : 0, (m, s) {
-    return s is CondStep ? math.max(m, CondBlock.depth(s.cond)) : m;
+    return switch (s) {
+      CondStep(:final cond) || VarStep(:final cond) => math.max(m, CondBlock.depth(cond)),
+      _ => m,
+    };
   });
+
+  /// Najgłębsze działanie w regule.
+  int get calcDepth => blocks.whereType<CalcBlock>().fold(0, (m, c) => math.max(m, OvalBlock.depth(c)));
 
   /// Warunek [node] włożony w [slot] nie przekroczy [maxCondDepth] poziomów operatorów.
   bool canPut(SlotRef slot, CondBlock node) {
@@ -1205,7 +1447,8 @@ class RuleDoc {
   // ---- sprawdzanie
 
   /// Dlaczego reguły nie da się jeszcze zapisać (w kolejności na ekranie). [features] - bloki z listy `blocks` huba.
-  List<BlockProblem> problems({Set<String> features = const {}}) {
+  /// [yesNo] jak w [settle]: porównania dwóch wartości tak / nie nie widać po samym zapisie.
+  List<BlockProblem> problems({Set<String> features = const {}, bool? Function(OvalBlock v)? yesNo}) {
     final out = <BlockProblem>[];
     void add(int? block, String text, [SlotRef? slot]) => out.add((block: block, slot: slot, text: text));
     bool empty(Json j, List<String> keys) => keys.any((k) => j[k] == '');
@@ -1222,7 +1465,19 @@ class RuleDoc {
     if (then.isEmpty) add(null, 'Dodaj, co ma się stać.');
 
     final root = _single;
-    void cond(CondStep owner, SlotRef ref, CondBlock? c) {
+    void ovals(OvalBlock? v, String unset) {
+      for (final x in v?.all ?? const <OvalBlock>[]) {
+        if (x is ValueBlock && (x.device.isEmpty || x.point.isEmpty)) {
+          add(x.id, x == v ? unset : 'Wybierz, co policzyć.');
+        }
+        if (x is CalcBlock && x.byZero) add(x.id, 'Nie da się dzielić przez 0.');
+      }
+      if (OvalBlock.depth(v) > maxCalcDepth) {
+        add(v!.id, 'Działania mogą być jedno w drugim najwyżej na $maxCalcDepth poziomach.');
+      }
+    }
+
+    void cond(StepBlock owner, SlotRef ref, CondBlock? c) {
       switch (c) {
         case null:
           add(owner.id, 'Uzupełnij puste miejsce w warunku.', ref);
@@ -1232,8 +1487,10 @@ class RuleDoc {
           }
         case CmpCond():
           if (c.left == null) add(c.id, 'Wybierz, co porównać.', (owner: c.id, key: 'left'));
-          if (c.other case ValueBlock(:final id, device: '') || ValueBlock(:final id, point: '')) {
-            add(id, 'Wybierz, z czym porównać.');
+          ovals(c.left, 'Wybierz, co porównać.');
+          ovals(c.other, 'Wybierz, z czym porównać.');
+          if (condFor(c) != null && c.ovals.any((v) => v is CalcBlock)) {
+            add(c.id, 'Przy porównaniu z działaniem nie może być „przez …”. Zapisz wynik w zmiennej i sprawdzaj ją.');
           }
         case LeafCond():
           if (empty(c.json, const ['device', 'point'])) add(c.id, 'Wybierz urządzenie w warunku.');
@@ -1267,15 +1524,14 @@ class RuleDoc {
             }
           case CondStep():
             cond(s, (owner: s.id, key: 'if'), s.cond);
-            if (CondBlock.depth(s.cond) > maxCondDepth) {
-              add(s.id, '„i”, „lub” i „nie” mogą być razem najwyżej na $maxCondDepth poziomach.');
-            }
           case VarStep():
             if (s.variable.isEmpty) add(s.id, 'Wybierz zmienną.');
-            if (s.other case ValueBlock(:final id, device: '') || ValueBlock(:final id, point: '')) {
-              add(id, 'Wybierz, co zapisać w zmiennej.');
-            }
+            ovals(s.other, s.op == VarOp.add ? 'Wybierz, o ile zmienić.' : 'Wybierz, co zapisać w zmiennej.');
+            if (s.asks) cond(s, (owner: s.id, key: 'set'), s.cond);
           case RepeatStep():
+        }
+        if (s case CondStep(cond: final c) || VarStep(cond: final c) when CondBlock.depth(c) > maxCondDepth) {
+          add(s.id, '„i”, „lub” i „nie” mogą być razem najwyżej na $maxCondDepth poziomach.');
         }
         if (s.lists.isNotEmpty && s.lists.every((l) => l.steps.isEmpty)) {
           add(s.id, 'Włóż w ${s is IfStep ? '„jeżeli”' : '„powtórz”'} przynajmniej jeden blok.');
@@ -1288,11 +1544,23 @@ class RuleDoc {
 
     walk(then);
     // Bloki, które hub już ma w tej regule, przepuszcza: bez połączenia lista `blocks` bywa pusta.
-    final known = RuleDoc.of(source, scene: scene).needs;
+    final had = RuleDoc.of(source, scene: scene), known = had.needs;
+    bool bools(CmpCond c) => c.left != null && c.other != null && (yesNo?.call(c.left!) ?? false);
+    if (!features.contains(calcFeature) && !had.blocks.whereType<CmpCond>().any(bools)) {
+      final c = blocks.whereType<CmpCond>().where(bools).firstOrNull;
+      if (c != null) add(c.id, 'Ten hub nie umie jeszcze porównać dwóch wartości „tak / nie”. Zaktualizuj hub.');
+    }
     for (final e in needs.entries) {
       if (e.key == 'condFor' || features.contains(e.key) || known.containsKey(e.key)) continue;
       final what = scene && e.key == 'stop' ? '„zakończ scenę”' : blockNames[e.key];
       add(e.value, 'Ten hub nie zna jeszcze $what. Zaktualizuj hub.');
+    }
+    final levels = jsonLevels(toAutomation().toJson()), most = maxRuleLevels(features);
+    if (levels > most && levels > jsonLevels(source.toJson())) {
+      add(
+        null,
+        'Za dużo bloków jeden w drugim (poziomów zapisu: $levels, hub czyta $most). Zapisz część wyniku w zmiennej.',
+      );
     }
     if (ifDepth > maxIfDepth) add(null, '„jeżeli” i „powtórz” mogą być razem najwyżej na $maxIfDepth poziomach.');
     return out;
@@ -1323,7 +1591,7 @@ class RuleDoc {
       final m = RegExp(r'^(\w+)(?:\[(\d+)\])?$').firstMatch(part);
       if (m == null) return (id: id, exact: false);
       final key = m.group(1)!, index = int.tryParse(m.group(2) ?? '') ?? 0;
-      if (key == 'skip') continue;
+      if (key == 'skip' || (key == 'set' && find(id) is VarStep)) continue;
       if (i == 0 && key == 'when') {
         return index < when.length ? (id: when[index].id, exact: true) : (id: null, exact: false);
       }
@@ -1341,6 +1609,8 @@ class RuleDoc {
       } else if (i > 0) {
         final s = find(id);
         if (s is CondStep && key == (s is WaitStep ? 'wait' : 'if')) {
+          conds = CondBlock.flatten(s.cond);
+        } else if (s is VarStep && s.asks && key == 'if') {
           conds = CondBlock.flatten(s.cond);
         } else {
           final l = s is StepBlock ? s.lists.where((l) => l.key == key).firstOrNull : null;

@@ -169,6 +169,15 @@ class BlockCatalog {
     ];
   }
 
+  /// Zmienne tak / nie do porównań i przepisania.
+  List<CatalogPoint> get varYesNo {
+    final d = _varDevice;
+    return [
+      for (final p in d.points)
+        if (p.kind != PointKind.sensor) (device: d, point: p),
+    ];
+  }
+
   static List<SignalPanel> _noPanels() => const [];
 
   final List<CatalogDevice> devices;
@@ -274,6 +283,34 @@ class BlockCatalog {
 
   /// Stany: włączone, otwarte, tryb, odpowiedź z dymka.
   List<CatalogPoint> get states => _points((d, p) => _isStateKind(p) && !_isPanelPress(d, p));
+
+  /// Stany, które są po prostu „tak” albo „nie”.
+  List<CatalogPoint> get yesNoStates => [
+    for (final p in states)
+      if (isYesNo(p.device.id, p.point.key) ?? false) p,
+  ];
+
+  /// Co podaje punkt: true = tak / nie, false = liczba, null = nie wiadomo albo tekst.
+  bool? isYesNo(String device, String key) {
+    if (device == varDevice) {
+      final v = variable(varIdOf(key) ?? '');
+      return v == null ? null : !v.number;
+    }
+    final d = this.device(device);
+    if (d == null || key.isEmpty) return null;
+    Object? now = d.state();
+    for (final part in key.split('.')) {
+      now = now is Map ? now[part] : null;
+    }
+    if (now is bool) return true;
+    if (now is num) return false;
+    return switch (point(device, key).kind) {
+      PointKind.switchKind => true,
+      PointKind.status => now == null && key != 'bubbleReply' ? true : null,
+      PointKind.sensor || PointKind.setpoint => now == null ? false : null,
+      _ => null,
+    };
+  }
 
   /// Pomiary i nastawy (liczby).
   List<CatalogPoint> get numbers => _points(

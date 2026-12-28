@@ -13,6 +13,7 @@ import '../data/hub_api.dart';
 import '../data/hub_vars.dart';
 import '../data/device_store.dart';
 import '../models/automation_templates.dart';
+import '../models/calc.dart';
 import '../models/clock.dart';
 import '../models/dashboard.dart' show reorder;
 import '../models/describe.dart';
@@ -70,15 +71,18 @@ HubVar? _variable(DeviceHub hub, Object? id) =>
 
 String _varName(DeviceHub hub, Object? id) => _variable(hub, id)?.name ?? '$id';
 
-/// Pomiar albo zmienna, z którą coś jest porównywane.
+/// Pomiar, zmienna albo działanie, z którym coś jest porównywane.
 String _measure(DeviceHub hub, Map<Object?, Object?> v) => v['var'] is String
     ? _varName(hub, v['var'])
-    : '${_deviceName(hub, v['device'])}: ${_pointName(hub, v['device'], v['point'] as String?)}';
+    : v['calc'] is String
+    ? calcText(v, place: (p) => _measure(hub, p), number: numberText)
+    : '${_deviceName(hub, v['device'])}: ${_pointName(hub, v['device'], v['point'] is String ? v['point'] as String : null)}';
 
 String _stateText(DeviceHub hub, Json j) {
   final op = _ops.keys.firstWhere(j.containsKey, orElse: () => 'eq');
   final forS = j['for'] is num ? ' przez ${j['for']} s' : '';
   final v = j[op];
+  if (j['calc'] is String) return '${_measure(hub, j)} ${_ops[op]} ${v is Map ? _measure(hub, v) : v is num ? numberText(v) : _value(v)}$forS';
   if (j['var'] is String) {
     final value = v is Map ? _measure(hub, v) : _variable(hub, j['var'])?.text(v) ?? _value(v);
     return '${_varName(hub, j['var'])} ${_ops[op]} $value$forS';
@@ -152,7 +156,7 @@ String describeCondition(DeviceHub hub, Json j) {
   if (j['not'] is Map) return 'nie: ${describeCondition(hub, (j['not'] as Map).cast<String, dynamic>())}';
   if (j['time'] is String) return 'pora ${j['time']}${_days(j['days'])}';
   if (j['sun'] is String) return j['sun'] == 'night' ? 'po zmroku' : 'za dnia';
-  if (j['device'] != null || j['var'] is String) return _stateText(hub, j);
+  if (j['device'] != null || j['var'] is String || j['calc'] is String) return _stateText(hub, j);
   if (j['days'] is List) return 'dni${_days(j['days'])}';
   return '$j';
 }
@@ -214,6 +218,10 @@ String describeAction(DeviceHub hub, Json j) {
     String text(Object? x) => v?.text(x) ?? _value(x);
     if (j['toggle'] == true) return 'przełącz zmienną $name';
     if (j['add'] case final num n) return 'zmień zmienną $name o ${n > 0 ? '+' : ''}${text(n)}';
+    if (j['add'] case final Map<Object?, Object?> m) return 'zmień zmienną $name o ${_measure(hub, m)}';
+    if (j['set'] case {'if': final List<Object?> conds}) {
+      return 'zapisz w zmiennej $name, czy ${_describeConditions(hub, conds)}';
+    }
     if (j['set'] case final Map<Object?, Object?> m) return 'zapisz w zmiennej $name: ${_measure(hub, m)}';
     if (j.containsKey('set')) return 'ustaw zmienną $name na ${text(j['set'])}';
   }
