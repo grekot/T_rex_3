@@ -39,6 +39,8 @@ import 'package:homeautomation/services.dart';
 import 'package:homeautomation/ui/automations_screen.dart';
 import 'package:homeautomation/ui/widget_editor.dart' show ScenePickerScreen;
 
+import 'var_hub.dart';
+
 DataPoint _p(String key, String name, PointKind kind, {String? unit, int? decimals, List<String> options = const []}) =>
     DataPoint(
       key: key,
@@ -296,15 +298,11 @@ class EditorBench {
     this.panels = const [],
     this.sceneBodies = const [],
     this.catalog,
+    this.varHub,
+    this.hubDevice = const PairedDevice(id: 'hub-dom', name: 'Hub', type: DeviceType.hub),
   }) {
     hub = DeviceHub(store: _store, manager: _manager, cloud: NoCloudAccess(), sceneStore: scenes);
-    rules = MemRules(
-      DeviceController(
-        device: const PairedDevice(id: 'hub-dom', name: 'Hub', type: DeviceType.hub),
-        manager: _manager,
-        codec: rawCodec,
-      ),
-    );
+    rules = MemRules(DeviceController(device: hubDevice, manager: _manager, codec: rawCodec));
   }
 
   final Json? initial;
@@ -328,9 +326,23 @@ class EditorBench {
   final cache = MemCache();
   late final RuleDrafts drafts = RuleDrafts('dom', cache: cache);
   final _store = MemoryDeviceStore();
-  late final _manager = ConnectionManager(store: _store, discovery: _NoDiscovery());
+  late final ConnectionManager _manager = varHub == null
+      ? ConnectionManager(store: _store, discovery: _NoDiscovery())
+      : VarManager(varHub!, _store);
   late final DeviceHub hub;
-  late final MemRules rules;
+  late MemRules rules;
+
+  /// Hub w pamięci ze zmiennymi; przed ekranem trzeba go połączyć ([connect]).
+  final VarHub? varHub;
+  final PairedDevice hubDevice;
+
+  Future<void> connect() async {
+    await _store.saveDevice(hubDevice);
+    hub.start();
+    await hub.load();
+    await pumpEventQueue();
+    rules = MemRules(hub.controller('hub-dom')!);
+  }
 
   /// Wynik ekranu po zamknięciu.
   final results = <bool?>[];

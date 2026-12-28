@@ -9,12 +9,14 @@ import '../controllers/device_hub.dart';
 import '../controllers/thermostat_controller.dart';
 import '../data/history.dart';
 import '../data/hub_api.dart';
+import '../data/hub_vars.dart';
 import '../data/hub_weather.dart';
 import '../models/dashboard.dart';
 import '../models/describe.dart';
 import '../models/device_type.dart';
 import '../models/home.dart';
 import '../models/hub.dart';
+import '../models/hub_var.dart';
 import '../models/hub_weather.dart';
 import '../models/json_utils.dart';
 import '../models/light.dart';
@@ -575,7 +577,8 @@ class _DashTileState extends State<DashTile> {
 
   DataPoint? get _point => w.point == null ? null : _pointFor(w.point!);
 
-  DataPoint _pointFor(String key) => withChannelName(_desc?.point(key) ?? fallbackPoint(key), _c, _desc);
+  DataPoint _pointFor(String key) =>
+      varTilePoint(_c, key) ?? withChannelName(_desc?.point(key) ?? fallbackPoint(key), _c, _desc);
 
   Object? _value(String key, Json? state) =>
       _pending.containsKey(key) ? _pending[key] : (_pointFor(key).valueIn(state) ?? configValue(_c, key));
@@ -783,9 +786,12 @@ class _DashTileState extends State<DashTile> {
         final offIn = on ? _channelLeft(state, p.key, 'OffIn') : null;
         final wait = on ? null : _channelLeft(state, p.key, 'Wait');
         // Odliczanie w hubie dla tego wyjścia (pkt 11) - najbliższe; przytrzymanie kafelka ustawia nowe.
-        final timers = p.kind == PointKind.switchKind ? widget.hub.timersFor(c.device.id) : null;
+        final variable = varIdOf(p.key) != null;
+        final timers = p.kind == PointKind.switchKind && !variable ? widget.hub.timersFor(c.device.id) : null;
         final timer = timers?.forDevice(c.device.id).where((t) => t.output?.point == p.key).firstOrNull;
-        final what = wait != null
+        final what = variable
+            ? p.format(_value(p.key, state))
+            : wait != null
             ? 'Włączy się za ${fmtLeftShort(wait)}'
             : on
             ? 'Włączone$level0${offIn == null ? '' : ' · wył. za ${fmtLeftShort(offIn)}'}'

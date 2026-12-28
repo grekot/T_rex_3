@@ -281,6 +281,76 @@
         "name": "Dobranoc",
         "actions": [{"timer": "pranie", "cancel": true}, {"skip": {"timer": "światło w holu", "start": 1}}]
       }
+    },
+    {
+      "name": "zmienna: wyzwalacz i warunek tak/nie",
+      "stage": 2,
+      "blocks": ["var"],
+      "rule": {
+        "name": "Goście przyszli",
+        "enabled": true,
+        "when": [{"var": "goscie", "eq": true}],
+        "if": [{"var": "urlop", "ne": true}, {"var": "urlop", "eq": false, "for": 60}],
+        "then": [{"scene": "wieczor"}, {"var": "goscie-byli", "set": true}]
+      }
+    },
+    {
+      "name": "zmienna: licznik z progiem",
+      "stage": 2,
+      "blocks": ["var"],
+      "rule": {
+        "name": "Drzwi otwarte piąty raz",
+        "enabled": true,
+        "mode": "restart",
+        "when": [{"var": "drzwi", "gte": 5}, {"var": "drzwi", "gt": 0, "for": 3600}],
+        "then": [{"notify": "Dużo wchodzenia", "level": "info"}, {"var": "drzwi", "set": 0}]
+      }
+    },
+    {
+      "name": "zmienna: wszystkie kroki",
+      "stage": 2,
+      "blocks": ["var"],
+      "rule": {
+        "name": "Kroki zmiennych",
+        "enabled": true,
+        "when": [{"time": "06:00"}],
+        "then": [
+          {"var": "rano", "set": {"device": "czujnik-taras", "point": "outdoor.temp"}},
+          {"var": "goscie", "set": false},
+          {"var": "goscie", "toggle": true},
+          {"var": "drzwi", "add": 1},
+          {"var": "prog", "add": -0.5},
+          {"var": "prog", "set": -1000000}
+        ]
+      }
+    },
+    {
+      "name": "zmienna w porównaniach: z pomiarem, pomiar ze zmienną, dwie zmienne, przez N sekund w kroku",
+      "stage": 2,
+      "blocks": ["any", "not", "wait", "condFor", "var"],
+      "rule": {
+        "name": "Porównania",
+        "enabled": true,
+        "when": [{"time": "12:00"}],
+        "if": [{"any": [
+          {"device": "czujnik-salon", "point": "temp", "gt": {"var": "prog"}},
+          {"var": "rano", "lt": {"device": "czujnik-taras", "point": "temp"}},
+          {"not": {"var": "rano", "gte": {"var": "prog"}}}
+        ]}],
+        "then": [
+          {"wait": [{"var": "goscie", "eq": false, "for": 60}], "timeout": 600},
+          {"if": [{"var": "drzwi", "lte": 3}], "then": [{"log": "spokój"}]}
+        ]
+      }
+    },
+    {
+      "name": "scena: zmienna, a druga pominięta",
+      "stage": 2,
+      "blocks": ["skip", "var"],
+      "scene": {
+        "name": "Wychodzę",
+        "actions": [{"var": "goscie", "set": false}, {"skip": {"var": "drzwi", "add": 1}}]
+      }
     }
   ],
   "invalid": [
@@ -500,6 +570,81 @@
       }
     },
     {
+      "name": "zmienna: złe id (puste, wielka litera, cyfra na początku, 25 znaków, nie tekst)",
+      "problems": ["then[0] var", "then[1] var", "then[2] var", "then[3] var", "then[4] var"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"var": "", "set": true},
+          {"var": "Goscie", "set": true},
+          {"var": "1", "set": true},
+          {"var": "abcdefghijklmnopqrstuvwxy", "set": true},
+          {"var": 5, "set": true}
+        ]
+      }
+    },
+    {
+      "name": "zmienna: nie dokładnie jedno z set, add, toggle",
+      "problems": ["then[0] var", "then[1] var", "then[2] var", "then[3] var"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"var": "drzwi"},
+          {"var": "drzwi", "set": 0, "add": 1},
+          {"var": "goscie", "toggle": true, "set": true},
+          {"var": "drzwi", "add": 1, "stop": true}
+        ]
+      }
+    },
+    {
+      "name": "zmienna: zła wartość kroku",
+      "problems": ["then[0] var: set", "then[1] var: set", "then[2] var: set", "then[3] var: set", "then[4] var: add", "then[5] var: add",
+                   "then[6] var: add", "then[7] var: add", "then[8] var: toggle"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "then": [
+          {"var": "drzwi", "set": "5"},
+          {"var": "drzwi", "set": 1000001},
+          {"var": "rano", "set": {"device": "czujnik-taras"}},
+          {"var": "drzwi", "set": null},
+          {"var": "drzwi", "add": 0},
+          {"var": "drzwi", "add": true},
+          {"var": "drzwi", "add": 1000001},
+          {"var": "drzwi", "add": 0.0001},
+          {"var": "goscie", "toggle": false}
+        ]
+      }
+    },
+    {
+      "name": "zmienna: zły warunek",
+      "problems": ["if[0] var", "if[1] op", "if[2] op", "if[3] op", "if[4] op", "if[5] for"],
+      "rule": {
+        "when": [{"time": "07:00"}],
+        "if": [
+          {"var": "", "eq": true},
+          {"var": "goscie"},
+          {"var": "goscie", "eq": "tak"},
+          {"var": "rano", "lt": {"device": "czujnik-taras"}},
+          {"device": "czujnik-taras", "point": "temp", "gt": {"var": "Prog"}},
+          {"var": "goscie", "eq": true, "for": 86401}
+        ],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
+      "name": "zmienna: zły wyzwalacz (id, brak porównania, porównanie z pomiarem albo zmienną)",
+      "problems": ["when[0] var", "when[1] op", "when[2] op", "when[3] op", "brak wyzwalaczy"],
+      "rule": {
+        "when": [
+          {"var": "Goscie", "eq": true},
+          {"var": "goscie"},
+          {"var": "rano", "lt": {"device": "czujnik-taras", "point": "temp"}},
+          {"var": "rano", "lt": {"var": "prog"}}
+        ],
+        "then": [{"log": "a"}]
+      }
+    },
+    {
       "name": "bez wyzwalaczy",
       "problems": ["brak wyzwalaczy"],
       "rule": {"when": [], "then": [{"log": "a"}]}
@@ -519,6 +664,7 @@
       "czujnik-salon": {"temp": 21.0, "motion": false, "mode": "auto"},
       "czujnik-okno": null
     },
+    "vars": {"goscie": true, "urlop": false, "drzwi": 4, "prog": 20.5, "rano": 3.5},
     "cases": [
       {"cond": {"device": "czujnik-salon", "point": "temp", "gt": 20}, "result": true},
       {"cond": {"device": "czujnik-salon", "point": "temp", "lt": 20}, "result": false},
@@ -545,7 +691,21 @@
       {"cond": {"device": "czujnik-taras", "point": "temp", "lt": {"device": "czujnik-okno", "point": "temp"}}, "result": null},
       {"cond": {"device": "czujnik-taras", "point": "door", "eq": {"device": "czujnik-salon", "point": "motion"}}, "result": null},
       {"cond": {"not": {"device": "czujnik-salon", "point": "mode", "gt": 5}}, "result": null},
-      {"cond": {"not": {"device": "czujnik-salon", "point": "mode", "eq": "off"}}, "result": true}
+      {"cond": {"not": {"device": "czujnik-salon", "point": "mode", "eq": "off"}}, "result": true},
+      {"cond": {"var": "goscie", "eq": true}, "result": true},
+      {"cond": {"var": "urlop", "eq": true}, "result": false},
+      {"cond": {"var": "goscie", "ne": true}, "result": false},
+      {"cond": {"var": "drzwi", "gte": 4}, "result": true},
+      {"cond": {"var": "drzwi", "gt": 4}, "result": false},
+      {"cond": {"var": "nieznana", "eq": true}, "result": null},
+      {"cond": {"not": {"var": "nieznana", "eq": true}}, "result": null},
+      {"cond": {"var": "goscie", "gt": 1}, "result": null},
+      {"cond": {"device": "czujnik-salon", "point": "temp", "gt": {"var": "prog"}}, "result": true},
+      {"cond": {"device": "czujnik-okno", "point": "temp", "gt": {"var": "prog"}}, "result": null},
+      {"cond": {"device": "czujnik-salon", "point": "temp", "gt": {"var": "nieznana"}}, "result": null},
+      {"cond": {"var": "rano", "eq": {"device": "czujnik-taras", "point": "temp"}}, "result": true},
+      {"cond": {"var": "drzwi", "lt": {"var": "prog"}}, "result": true},
+      {"cond": {"var": "goscie", "eq": {"var": "urlop"}}, "result": null}
     ]
   }
 }

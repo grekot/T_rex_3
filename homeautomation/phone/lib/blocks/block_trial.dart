@@ -3,6 +3,7 @@
 // spełnione jest tylko „tak”.
 
 import '../models/hub.dart';
+import '../models/hub_var.dart';
 import 'block_catalog.dart';
 import 'block_model.dart';
 import 'block_text.dart';
@@ -11,12 +12,31 @@ import 'block_text.dart';
 typedef TrialStep = ({int block, String text});
 
 class TrialEnv {
-  const TrialEnv({required this.now, required this.point, this.night});
+  TrialEnv({required this.now, required this.point, this.night});
 
   final DateTime now;
 
   /// Bieżąca wartość punktu; null = brak danych.
   final Object? Function(String device, String point) point;
+
+  /// Zmienne zmienione przez bloki próby: tylko tutaj, hub o nich nie wie.
+  final vars = <String, Object?>{};
+
+  Object? value(String device, String point) {
+    final id = device == varDevice ? varIdOf(point) : null;
+    return id != null && vars.containsKey(id) ? vars[id] : this.point(device, point);
+  }
+
+  /// Warunek zależy od zmiennej, którą próba już zmieniła, więc odpowiedź huba jest o czymś innym.
+  bool _changed(CondBlock? c) {
+    bool of(ValueBlock? v) => v != null && v.isVar && vars.containsKey(varIdOf(v.point));
+    return switch (c) {
+      null => false,
+      JoinCond() || NotCond() => c.parts.any(_changed),
+      CmpCond() => of(c.left) || of(c.other),
+      LeafCond() => c.isVar && vars.containsKey(c.json['var']),
+    };
+  }
 
   /// Czy jest po zmroku; null = hub nie podał wschodu i zachodu.
   final bool? night;
@@ -81,7 +101,7 @@ HubAnswers hubAnswers(RuleDoc doc, RuleTest test) => {
 
 /// [hub] - wyniki z huba; pierwszeństwo przed liczeniem w telefonie.
 TrialAnswer evalCond(CondBlock? c, TrialEnv env, {HubAnswers hub = const {}}) {
-  if (hub[c?.id] case final TrialAnswer known) return known;
+  if (hub[c?.id] case final TrialAnswer known when !env._changed(c)) return known;
   switch (c) {
     case null:
       return (ok: null, note: 'puste miejsce');
@@ -96,9 +116,9 @@ TrialAnswer evalCond(CondBlock? c, TrialEnv env, {HubAnswers hub = const {}}) {
     case CmpCond():
       final l = c.left, o = c.other;
       if (l == null) return (ok: null, note: 'puste miejsce');
-      final v = env.point(l.device, l.point);
+      final v = env.value(l.device, l.point);
       if (o == null) return _compare(v, c.op, c.right, condFor(c));
-      final want = env.point(o.device, o.point);
+      final want = env.value(o.device, o.point);
       // Dwa pomiary porównuje się tylko jako liczby.
       if (v != null && want != null && (v is! num || want is! num)) return (ok: null, note: 'to nie jest liczba');
       return _compare(v, c.op, want, condFor(c));
@@ -120,13 +140,17 @@ TrialAnswer evalCond(CondBlock? c, TrialEnv env, {HubAnswers hub = const {}}) {
         case LeafKind.days:
           return (ok: day(j['days'], env.now), note: null);
         case LeafKind.state:
-          final op = opOf(j)!;
-          return _compare(env.point('${j['device']}', '${j['point']}'), op, j[op], condFor(c));
+          final op = opOf(j)!, p = placeOf(j);
+          final v = env.value('${p.device}', '${p.point}');
+          if (v == null && c.isVar) return (ok: null, note: _noVar);
+          return _compare(v, op, j[op], condFor(c));
         case LeafKind.unknown:
           return (ok: null, note: 'nie znam tego warunku');
       }
   }
 }
+
+const _noVar = 'hub nie podał wartości zmiennej';
 
 TrialAnswer _compare(Object? v, String op, Object? want, num? held) {
   final ok = compareValues(v, op, want);
@@ -152,6 +176,25 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers?
     ),
   ];
   void add(Block b, String t) => out.add((block: b.id, text: t));
+
+  /// Zmienna liczona na kopii: „Drzwi: było 4, będzie 5”.
+  String change(VarStep s) {
+    final id = s.variable, point = varPoint(id), was = env.value(varDevice, point);
+    final v = text.catalog.variable(id), other = s.other;
+    String show(Object? x) => v?.text(x) ?? (x is bool ? (x ? 'tak' : 'nie') : (x is num ? numberText(x) : '—'));
+    if (text.catalog.varMissing(id)) return 'Hub nie ma takiej zmiennej, więc ten blok nic nie zrobi';
+    final Object? next = switch (s.op) {
+      VarOp.set => other == null ? s.value : env.value(other.device, other.point),
+      VarOp.add => was is num ? varNumber(was + (s.value as num)) : null,
+      VarOp.toggle => was is bool ? !was : null,
+    };
+    if (next == null && other != null) return 'Urządzenie nic nie podaje, więc zmienna zostałaby bez zmiany';
+    if (next == null) return 'Hub nie podał wartości zmiennej, więc wyniku nie znam';
+    final wrong = v != null && !v.accepts(next) || next is num && next.abs() > maxVarNumber;
+    if (wrong) return 'Ta wartość nie pasuje do zmiennej, więc zostałaby bez zmiany';
+    env.vars[id] = next is num ? varNumber(next) : next;
+    return was == null ? 'W próbie: ${show(env.vars[id])}' : 'W próbie: było ${show(was)}, jest ${show(env.vars[id])}';
+  }
 
   /// „jest po zmroku? Tak (dopisek)” i czy spełnione.
   (String, bool) ask(CondStep s) {
@@ -186,6 +229,8 @@ List<TrialStep> runTrial(RuleDoc doc, BlockText text, TrialEnv env, {HubAnswers?
         case RepeatStep():
           add(s, '${doc.scene ? 'Scena' : 'Reguła'} powtórzy to, co w środku, ${s.count} razy. Pokazuję raz.');
           if (!walk(s.steps)) return false;
+        case VarStep():
+          add(s, '$does: ${text.sentence(doc, s)}. ${change(s)}.');
         case LeafStep(kind: StepKind.stop):
           add(s, 'Tu $what się kończy. Dalszych bloków nie wykona.');
           return false;

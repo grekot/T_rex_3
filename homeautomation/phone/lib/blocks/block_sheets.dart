@@ -127,6 +127,7 @@ Future<num?> pickNumber(
   double step = 1,
   bool whole = false,
   VoidCallback? onOther,
+  String otherText = 'Porównaj z innym pomiarem…',
 }) {
   var v = value;
   num clamp(num x) {
@@ -161,7 +162,7 @@ Future<num?> pickNumber(
                   Navigator.pop(ctx);
                   onOther();
                 },
-                child: const Text('Porównaj z innym pomiarem…'),
+                child: Text(otherText),
               ),
             _done(() => Navigator.pop(ctx, v)),
           ],

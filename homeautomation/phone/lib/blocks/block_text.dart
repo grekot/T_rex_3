@@ -2,6 +2,7 @@
 
 import '../models/clock.dart';
 import '../models/describe.dart';
+import '../models/hub_var.dart';
 import '../models/json_utils.dart';
 import 'block_catalog.dart';
 import 'block_model.dart';
@@ -33,6 +34,10 @@ enum FieldKind {
 
   /// Nazwa sygnału.
   signal,
+
+  /// Zmienna, a w bloku „zmień o” także o ile.
+  variable,
+  change,
 
   /// Najdłużej w „czekaj, aż”.
   timeout,
@@ -140,7 +145,32 @@ class BlockText {
     ), unset: unset);
   }
 
+  /// Zmienna [id]; usunięta z huba ma dopisek.
+  FieldToken _variable(int block, String id) => FieldToken(
+    id.isEmpty
+        ? 'wybierz…'
+        : catalog.varMissing(id)
+        ? '$id (nie ma takiej)'
+        : catalog.placeName(varDevice, varPoint(id)),
+    (block: block, kind: FieldKind.variable),
+    unset: id.isEmpty || catalog.varMissing(id),
+  );
+
+  /// „[Goście] [=] [tak]”, „[Drzwi] [≥] [5]”.
+  List<Token> _varState(int id, Json j) {
+    final op = opOf(j)!, v = j[op], variable = '${j['var']}';
+    return [
+      _variable(id, variable),
+      FieldToken(opSigns[op]!, (block: id, kind: FieldKind.op)),
+      v is num
+          ? FieldToken(catalog.number(varDevice, varPoint(variable), v), (block: id, kind: FieldKind.number))
+          : FieldToken(v == true ? 'tak' : 'nie', (block: id, kind: FieldKind.value)),
+      ..._held(id, j['for']),
+    ];
+  }
+
   List<Token> _state(int id, Json j, {bool event = false}) {
+    if (j.containsKey('var')) return _varState(id, j);
     final op = opOf(j)!, v = j[op];
     final point = '${j['point']}';
     final held = j['for'] is num && (j['for'] as num) > 0;
@@ -206,6 +236,7 @@ class BlockText {
       case EventKind.state:
         return _state(id, j, event: true);
       case EventKind.number:
+        if (w.isVar) return _varState(id, j);
         final op = opOf(j)!;
         return [
           _place(id, j['device'], j['point']),
@@ -302,7 +333,9 @@ class BlockText {
     }
   }
 
-  List<Token> value(ValueBlock v) => [_place(v.id, v.device, v.point)];
+  List<Token> value(ValueBlock v) => [
+    v.isVar ? _variable(v.id, varIdOf(v.point) ?? '') : _place(v.id, v.device, v.point),
+  ];
 
   /// Wartość do ustawienia słowami: „21,5 °C”, „AUTO”.
   String setValue(Object? device, SetTarget t) => switch (t.value) {
@@ -331,9 +364,37 @@ class BlockText {
           FieldToken('${s.count}', (block: id, kind: FieldKind.count)),
           const WordToken('razy'),
         ];
+      case VarStep():
+        return _var(s);
       case LeafStep():
         return _leaf(s);
     }
+  }
+
+  List<Token> _var(VarStep s) {
+    final id = s.id, variable = _variable(id, s.variable), v = s.value;
+    FieldToken number(FieldKind kind, {bool round = false, String sign = ''}) => FieldToken(
+      '$sign${catalog.number(varDevice, varPoint(s.variable), v as num)}',
+      (block: id, kind: kind),
+      round: round,
+    );
+    return switch (s.op) {
+      VarOp.toggle => [const WordToken('przełącz'), variable],
+      VarOp.add => [
+        const WordToken('zmień'),
+        variable,
+        const WordToken('o'),
+        number(FieldKind.change, sign: (v as num) > 0 ? '+' : ''),
+      ],
+      VarOp.set => [
+        const WordToken('ustaw'),
+        variable,
+        const WordToken('na'),
+        s.hasSlot
+            ? SlotToken((owner: id, key: 'right'), number: v is num ? number(FieldKind.number, round: true) : null)
+            : FieldToken(v == true ? 'tak' : 'nie', (block: id, kind: FieldKind.value)),
+      ],
+    };
   }
 
   List<Token> _leaf(LeafStep s) {

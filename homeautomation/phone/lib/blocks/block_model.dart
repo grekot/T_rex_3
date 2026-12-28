@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'dart:convert';
 
 import '../models/hub.dart';
+import '../models/hub_var.dart';
 import '../models/json_utils.dart';
 
 /// Operatory porównania w kolejności, w jakiej szuka ich hub.
@@ -56,6 +57,22 @@ bool _textOrBool(Object? v) => v is bool || v is String;
 /// Drugi pomiar w porównaniu: samo urządzenie i punkt.
 bool _isPoint(Object? v) => v is Map && v.length == 2 && _isText(v['device']) && _isText(v['point']);
 
+/// Urządzenie, pod którym w blokach występują zmienne huba; w zapisie jest samo `{"var": id}`.
+const varDevice = 'var';
+
+/// Zmienna zamiast urządzenia i punktu.
+bool _isVar(Json j) => _isText(j['var']) && !j.containsKey('device') && !j.containsKey('point');
+
+/// Urządzenie i punkt z JSON-a zdarzenia albo warunku; zmienna to punkt `vars.<id>` urządzenia [varDevice].
+({Object? device, Object? point}) placeOf(Json j) =>
+    _isVar(j) ? (device: varDevice, point: varPoint(j['var'] as String)) : (device: j['device'], point: j['point']);
+
+/// Zmienna z wartością, którą da się porównać: liczba albo tak / nie.
+bool _isVarState(Json j, {required bool number}) {
+  final op = opOf(j), v = j[op];
+  return _isVar(j) && (number ? v is num : v is bool && (op == 'eq' || op == 'ne'));
+}
+
 /// Lista map (warunków albo kroków); null = to nie ona.
 List<Json>? _maps(Object? v) =>
     v is List && v.every((x) => x is Map) ? [for (final x in v) (x as Map).cast<String, dynamic>()] : null;
@@ -94,6 +111,10 @@ class EventBlock extends Block {
           ? EventKind.input
           : EventKind.unknown;
     }
+    if (j.containsKey('var')) {
+      if (_isVarState(j, number: true)) return EventKind.number;
+      return _isVarState(j, number: false) ? EventKind.state : EventKind.unknown;
+    }
     if (j.containsKey('device')) {
       if (_isState(j, (v) => v is num)) return EventKind.number;
       return _isState(j, _textOrBool) ? EventKind.state : EventKind.unknown;
@@ -103,6 +124,9 @@ class EventBlock extends Block {
     return _isText(j['event']) ? EventKind.signal : EventKind.unknown;
   }
 
+  /// Zdarzenie zmiennej, a nie urządzenia.
+  bool get isVar => json.containsKey('var') && (kind == EventKind.state || kind == EventKind.number);
+
   /// Hub przyjmuje wejście i przycisk pod `input` albo `button`; zostaje to, co było w regule.
   String? get inputKey => json.containsKey('input') ? 'input' : (json.containsKey('button') ? 'button' : null);
 
@@ -111,12 +135,22 @@ class EventBlock extends Block {
 
 // ------------------------------------------------------------------------------------------------ warunki
 
-/// Pomiar (owal): urządzenie i punkt z liczbą.
+/// Pomiar (owal): urządzenie i punkt z liczbą albo zmienna ([varDevice]).
 class ValueBlock extends Block {
   ValueBlock(this.device, this.point, {int? id}) : super(id);
+  ValueBlock.variable(String variable) : this(varDevice, varPoint(variable));
+
+  /// null = to nie pomiar.
+  static ValueBlock? fromJson(Object? j) => _isPoint(j)
+      ? ValueBlock((j! as Map)['device'] as String, (j as Map)['point'] as String)
+      : (j is Map && j.length == 1 && _isText(j['var']) ? ValueBlock.variable(j['var'] as String) : null);
 
   String device;
   String point;
+
+  bool get isVar => device == varDevice;
+
+  Json toJson() => isVar ? {'var': varIdOf(point) ?? ''} : {'device': device, 'point': point};
 
   ValueBlock clone({bool fresh = false}) => ValueBlock(device, point, id: fresh ? null : id);
 }
@@ -138,7 +172,11 @@ sealed class CondBlock extends Block {
 
   static CondBlock? fromJson(Json j) {
     if (j.isEmpty) return null;
-    if (_isState(j, (v) => v is num || _isPoint(v))) return CmpCond.fromJson(j);
+    if (_isState(j, (v) => v is num || ValueBlock.fromJson(v) != null) ||
+        _isVarState(j, number: true) ||
+        (_isVar(j) && ValueBlock.fromJson(j[opOf(j)]) != null)) {
+      return CmpCond.fromJson(j);
+    }
     if (j.length == 1) {
       final key = j.keys.single, v = j[key];
       if (key == 'not' && v is Map) return NotCond(fromJson(v.cast<String, dynamic>()));
@@ -204,9 +242,12 @@ class LeafCond extends CondBlock {
           : LeafKind.unknown;
     }
     if (j.containsKey('sun')) return j['sun'] == 'day' || j['sun'] == 'night' ? LeafKind.sun : LeafKind.unknown;
+    if (j.containsKey('var')) return _isVarState(j, number: false) ? LeafKind.state : LeafKind.unknown;
     if (j.containsKey('device')) return _isState(j, _textOrBool) ? LeafKind.state : LeafKind.unknown;
     return j['days'] != null && _daysOk(j['days']) ? LeafKind.days : LeafKind.unknown;
   }
+
+  bool get isVar => json.containsKey('var') && kind == LeafKind.state;
 
   @override
   LeafCond clone({bool fresh = false}) => LeafCond(_copy(json), id: fresh ? null : id);
@@ -218,13 +259,13 @@ class CmpCond extends CondBlock {
 
   factory CmpCond.fromJson(Json j) {
     final op = opOf(j)!;
-    final device = j['device'] as String, point = j['point'] as String, right = j[op];
+    final p = placeOf(j), device = p.device! as String, point = p.point! as String, right = j[op];
     return CmpCond(
       device.isEmpty || point.isEmpty ? null : ValueBlock(device, point),
       op,
-      right is num ? right : 20,
-      other: right is Map ? ValueBlock(right['device'] as String, right['point'] as String) : null,
-      rest: _copy(j)..removeWhere((k, _) => k == 'device' || k == 'point' || k == op),
+      right is num ? right : (_isVar(j) ? 0 : 20),
+      other: ValueBlock.fromJson(right),
+      rest: _copy(j)..removeWhere((k, _) => k == 'device' || k == 'point' || k == 'var' || k == op),
     );
   }
 
@@ -237,16 +278,14 @@ class CmpCond extends CondBlock {
   /// Drugi pomiar zamiast liczby.
   ValueBlock? other;
 
+  bool get withVar => (left?.isVar ?? false) || (other?.isVar ?? false);
+
   /// Pozostałe pola, np. `for`.
   Json rest;
 
   Json toJson() => {
-    'device': left?.device ?? '',
-    'point': left?.point ?? '',
-    op: switch (other) {
-      null => right,
-      final o => {'device': o.device, 'point': o.point},
-    },
+    ...left?.toJson() ?? const {'device': '', 'point': ''},
+    op: other?.toJson() ?? right,
     ...rest,
   };
 
@@ -345,7 +384,7 @@ sealed class StepBlock extends Block {
   static StepBlock fromJson(Json j) {
     final inner = j.length == 1 ? j['skip'] : null;
     if (inner is Map && !inner.containsKey('skip')) return fromJson(inner.cast<String, dynamic>())..skipped = true;
-    return IfStep._parse(j) ?? WaitStep._parse(j) ?? RepeatStep._parse(j) ?? LeafStep(_copy(j));
+    return IfStep._parse(j) ?? WaitStep._parse(j) ?? RepeatStep._parse(j) ?? VarStep._parse(j) ?? LeafStep(_copy(j));
   }
 
   static List<StepBlock> fromList(List<Json> list) => [for (final j in list) fromJson(j)];
@@ -515,6 +554,65 @@ class RepeatStep extends StepBlock {
   );
 }
 
+enum VarOp { set, add, toggle }
+
+/// „ustaw zmienną na …”, „zmień zmienną o …”, „przełącz zmienną”.
+class VarStep extends StepBlock {
+  VarStep(this.json, {this.other, int? id}) : super(id);
+
+  static VarStep? _parse(Json j) {
+    if (!_isText(j['var']) || _others.any(j.containsKey)) return null;
+    final ops = VarOp.values.where((o) => j.containsKey(o.name));
+    if (ops.length != 1) return null;
+    final v = j[ops.single.name], other = ops.single == VarOp.set && _isPoint(v) ? ValueBlock.fromJson(v) : null;
+    final known = switch (ops.single) {
+      VarOp.set => v is bool || v is num || other != null,
+      VarOp.add => v is num && v != 0,
+      VarOp.toggle => v == true,
+    };
+    return known ? VarStep(_copy(j), other: other) : null;
+  }
+
+  /// Pola innych kroków: hub sprawdza je wcześniej.
+  static const _others = {
+    'if', 'wait', 'repeat', 'skip', 'device', 'delay', 'scene', 'log', 'notify', 'event', 'stop', 'timer', //
+  };
+
+  /// `var`, jedno z `set`, `add`, `toggle` i pola nieznane tej wersji.
+  final Json json;
+
+  /// Pomiar do zapisania zamiast wartości; po jego wyjęciu wraca liczba 0.
+  ValueBlock? other;
+
+  VarOp get op => VarOp.values.firstWhere((o) => json.containsKey(o.name));
+
+  String get variable => json['var'] as String;
+
+  /// Wartość do ustawienia albo o ile zmienić; pomiar jest w [other].
+  Object get value => json[op.name] is Map ? 0 : json[op.name] as Object;
+  set value(Object v) => json[op.name] = v;
+
+  /// Ma miejsce na pomiar: liczba w „ustaw”.
+  bool get hasSlot => op == VarOp.set && (other != null || value is num);
+
+  bool get hasUnknown => json.keys.any((k) => k != 'var' && k != op.name);
+
+  @override
+  Json get _body => {
+    for (final e in _copy(json).entries)
+      e.key: e.key != op.name
+          ? e.value
+          : (op == VarOp.set && other != null ? other!.toJson() : (e.value is Map ? 0 : e.value)),
+  };
+
+  @override
+  VarStep _clone(bool fresh) => VarStep(
+    _copy(json),
+    other: other?.clone(fresh: fresh),
+    id: fresh ? null : id,
+  );
+}
+
 // ------------------------------------------------------------------------------------------------ reguła
 
 /// Lista kroków: główna (`owner` = [RuleDoc.hat]), `then` / `else` bloku „jeżeli” albo `do` bloku „powtórz”.
@@ -523,7 +621,8 @@ typedef ListRef = ({int owner, String key});
 /// Miejsce między krokami: przed krokiem [index] listy [list].
 typedef GapRef = ({ListRef list, int index});
 
-/// Gniazdo: `if` bloku „jeżeli” i „czekaj, aż”, `a` / `b` operatora, `left` / `right` porównania (na pomiar).
+/// Gniazdo: `if` bloku „jeżeli” i „czekaj, aż”, `a` / `b` operatora, `left` / `right` porównania (na pomiar), `right`
+/// bloku „ustaw zmienną na” (też na pomiar).
 typedef SlotRef = ({int owner, String key});
 
 /// Główna lista pierwszego stosu.
@@ -542,6 +641,7 @@ const blockNames = {
   'skip': 'pomijania bloków',
   'timer': 'timera',
   'event': 'sygnałów',
+  varFeature: 'zmiennych',
 };
 
 /// Kłopot z regułą; [block] - blok do wskazania, [slot] - puste gniazdo.
@@ -790,6 +890,7 @@ class RuleDoc {
           LeafStep() => s.kind == StepKind.unknown,
           IfStep(:final rest) || RepeatStep(:final rest) => rest.isNotEmpty,
           WaitStep() => s.json.keys.any((k) => k != 'for' && k != 'timeout'),
+          VarStep() => s.hasUnknown,
         },
       ) ||
       blocks.any((b) => b is LeafCond && b.kind == LeafKind.unknown);
@@ -807,8 +908,14 @@ class RuleDoc {
         case NotCond():
           need('not', c);
         case CmpCond():
-          if (c.other != null) need('cmpPoint', c);
+          // Porównanie ze zmienną hub zna razem ze zmiennymi, `cmpPoint` to dwa pomiary.
+          if (c.withVar) {
+            need(varFeature, c);
+          } else if (c.other != null) {
+            need('cmpPoint', c);
+          }
         case LeafCond():
+          if (c.isVar) need(varFeature, c);
       }
       if (!rule && condFor(c) != null) need('condFor', c);
       for (final p in c.parts) {
@@ -827,6 +934,7 @@ class RuleDoc {
     for (final w in when) {
       if (w.kind == EventKind.timer) need('timer', w);
       if (w.kind == EventKind.signal) need('event', w);
+      if (w.isVar) need(varFeature, w);
     }
     final root = _single;
     for (final s in steps) {
@@ -837,6 +945,8 @@ class RuleDoc {
           cond(s.cond, top: true, rule: s == root);
         case RepeatStep():
           need('repeat', s);
+        case VarStep():
+          need(varFeature, s);
         case LeafStep():
           if (s.kind == StepKind.stop) need('stop', s);
           if (s.kind == StepKind.signal) need('event', s);
@@ -887,6 +997,7 @@ class RuleDoc {
     for (final s in steps) {
       yield s;
       if (s is CondStep) yield* _conds(s.cond);
+      if (s is VarStep && s.other != null) yield s.other!;
     }
   }
 
@@ -933,6 +1044,7 @@ class RuleDoc {
     final JoinCond o => s.key == 'a' ? o.a : o.b,
     final NotCond o => o.a,
     final CmpCond o => s.key == 'left' ? o.left : o.other,
+    final VarStep o => o.other,
     _ => null,
   };
 
@@ -950,12 +1062,17 @@ class RuleDoc {
         o.a = v as CondBlock?;
       case final CmpCond o:
         s.key == 'left' ? o.left = v as ValueBlock? : o.other = v as ValueBlock?;
+      case final VarStep o:
+        o.other = v as ValueBlock?;
       default:
     }
   }
 
   /// Gniazdo na pomiar (owal), a nie na warunek.
   static bool isValueSlot(SlotRef s) => s.key == 'left' || s.key == 'right';
+
+  /// Pomiar [v] pasuje do gniazda: hub zapisuje do zmiennej pomiar z urządzenia, a nie drugą zmienną.
+  bool accepts(SlotRef s, ValueBlock v) => !(v.isVar && find(s.owner) is VarStep);
 
   /// Puste i czeka na blok. Prawa strona porównania bez pomiaru ma po prostu liczbę.
   bool isHole(SlotRef s) => s.key != 'right' && slotValue(s) == null;
@@ -975,6 +1092,7 @@ class RuleDoc {
     if (piece case final CondBlock c) walk(pieceSlot, c);
     for (final s in steps) {
       if (s is CondStep) walk((owner: s.id, key: 'if'), s.cond);
+      if (s is VarStep && s.hasSlot) out.add((owner: s.id, key: 'right'));
     }
     return out;
   }
@@ -989,7 +1107,7 @@ class RuleDoc {
     int depth(List<StepBlock> l) => l.fold<int>(0, (m, s) {
       final int d = switch (s) {
         IfStep() || RepeatStep() => 1 + s.lists.fold(0, (m, l) => math.max(m, depth(l.steps))),
-        WaitStep() => 0,
+        WaitStep() || VarStep() => 0,
         LeafStep() => _rawDepth(s.json),
       };
       return math.max(m, d);
@@ -1099,6 +1217,7 @@ class RuleDoc {
       }
       if (empty(w.json, const ['timer'])) add(w.id, 'Nazwij timer w „Kiedy”.');
       if (empty(w.json, const ['event'])) add(w.id, 'Wybierz sygnał w „Kiedy”.');
+      if (empty(w.json, const ['var'])) add(w.id, 'Wybierz zmienną w „Kiedy”.');
     }
     if (then.isEmpty) add(null, 'Dodaj, co ma się stać.');
 
@@ -1118,6 +1237,7 @@ class RuleDoc {
           }
         case LeafCond():
           if (empty(c.json, const ['device', 'point'])) add(c.id, 'Wybierz urządzenie w warunku.');
+          if (empty(c.json, const ['var'])) add(c.id, 'Wybierz zmienną w warunku.');
       }
       if (c != null && condFor(c) != null && owner != root && !features.contains('condFor')) {
         add(
@@ -1149,6 +1269,11 @@ class RuleDoc {
             cond(s, (owner: s.id, key: 'if'), s.cond);
             if (CondBlock.depth(s.cond) > maxCondDepth) {
               add(s.id, '„i”, „lub” i „nie” mogą być razem najwyżej na $maxCondDepth poziomach.');
+            }
+          case VarStep():
+            if (s.variable.isEmpty) add(s.id, 'Wybierz zmienną.');
+            if (s.other case ValueBlock(:final id, device: '') || ValueBlock(:final id, point: '')) {
+              add(id, 'Wybierz, co zapisać w zmiennej.');
             }
           case RepeatStep():
         }

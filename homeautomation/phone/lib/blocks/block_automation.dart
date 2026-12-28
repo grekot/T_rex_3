@@ -33,7 +33,7 @@ class AsideGroup {
     if (x != null && y != null) ...{'x': x!.roundToDouble(), 'y': y!.roundToDouble()},
     ...switch (doc.piece) {
       final CondBlock c => {'if': CondBlock.toList(c)},
-      final ValueBlock v => {'device': v.device, 'point': v.point},
+      final ValueBlock v => v.toJson(),
       _ => {
         'then': [for (final s in doc.then) s.toJson()],
       },
@@ -47,13 +47,16 @@ class AsideGroup {
       for (final x in (v is List ? v : const []))
         if (x is Map) x.cast<String, dynamic>(),
     ];
-    final x = j['x'], y = j['y'], device = j['device'], point = j['point'], conds = list(j['if']);
+    final x = j['x'], y = j['y'], conds = list(j['if']);
     final doc = RuleDoc.aside(
       hat,
       steps: StepBlock.fromList(list(j['then'])),
       piece: conds.isNotEmpty
           ? CondBlock.fromList(conds)
-          : (device is String && point is String ? ValueBlock(device, point) : null),
+          : ValueBlock.fromJson({
+              for (final k in const ['device', 'point', 'var'])
+                if (j.containsKey(k)) k: j[k],
+            }),
     );
     return doc.isEmpty ? null : AsideGroup(doc, x: x is num ? x.toDouble() : null, y: y is num ? y.toDouble() : null);
   }
@@ -241,6 +244,8 @@ class AutomationDoc {
   Block? slotValue(SlotRef s) => stackOf(s.owner)?.slotValue(s);
 
   void setSlot(SlotRef s, Block? v) => _of(s.owner).setSlot(s, v);
+
+  bool accepts(SlotRef s, ValueBlock v) => stackOf(s.owner)?.accepts(s, v) ?? false;
 
   bool isHole(SlotRef s) => stackOf(s.owner)?.isHole(s) ?? false;
 

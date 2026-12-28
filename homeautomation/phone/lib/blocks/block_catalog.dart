@@ -9,6 +9,7 @@ import '../models/describe.dart';
 import '../models/device_type.dart';
 import '../models/home.dart';
 import '../models/hub.dart';
+import '../models/hub_var.dart';
 import '../models/json_utils.dart';
 import '../models/light.dart';
 import '../models/scene.dart';
@@ -122,7 +123,51 @@ class BlockCatalog {
     this.scenes = const [],
     this.sceneBodies = const [],
     this.panels = _noPanels,
+    this.vars,
+    this.varValue = _noValue,
   });
+
+  static Object? _noValue(HubVar v) => null;
+
+  /// Zmienne huba; null = jeszcze nieznane.
+  final List<HubVar>? vars;
+
+  /// Bieżąca wartość zmiennej (próba); null = nie wiadomo.
+  final Object? Function(HubVar v) varValue;
+
+  BlockCatalog withVars(List<HubVar>? vars, Object? Function(HubVar v) value) => BlockCatalog(
+    devices: devices,
+    scenes: scenes,
+    sceneBodies: sceneBodies,
+    panels: panels,
+    vars: vars,
+    varValue: value,
+  );
+
+  HubVar? variable(String id) => vars?.where((v) => v.id == id).firstOrNull;
+
+  /// Hub na pewno nie ma zmiennej [id].
+  bool varMissing(String id) => vars != null && variable(id) == null;
+
+  /// Zmienne jako urządzenie, żeby wybór i nazwy działały tak samo jak dla pomiarów.
+  CatalogDevice get _varDevice => CatalogDevice(
+    id: varDevice,
+    name: 'Zmienne',
+    type: DeviceType.hub,
+    points: [for (final v in vars ?? const <HubVar>[]) v.point],
+    state: () => {
+      'vars': {for (final v in vars ?? const <HubVar>[]) v.id: varValue(v)},
+    },
+  );
+
+  /// Zmienne liczbowe do porównań.
+  List<CatalogPoint> get varNumbers {
+    final d = _varDevice;
+    return [
+      for (final p in d.points)
+        if (p.kind == PointKind.sensor) (device: d, point: p),
+    ];
+  }
 
   static List<SignalPanel> _noPanels() => const [];
 
@@ -192,22 +237,27 @@ class BlockCatalog {
     panels: () => signalPanels(hub),
   );
 
-  CatalogDevice? device(Object? id) => devices.where((d) => d.id == id).firstOrNull;
+  CatalogDevice? device(Object? id) => id == varDevice ? _varDevice : devices.where((d) => d.id == id).firstOrNull;
 
   String deviceName(Object? id) => device(id)?.name ?? '$id';
 
   String sceneName(Object? id) => scenes.where((s) => s.id == id).firstOrNull?.name ?? '$id';
 
   /// Punkt z opisu urządzenia albo ze znanych pól.
-  DataPoint point(Object? device, String key) => this.device(device)?.point(key) ?? fallbackPoint(key);
+  DataPoint point(Object? device, String key) => switch (varIdOf(key)) {
+    final id? when device == varDevice || this.device(device)?.type == DeviceType.hub =>
+      variable(id)?.point ?? DataPoint(key: key, name: id, kind: PointKind.sensor),
+    _ => this.device(device)?.point(key) ?? fallbackPoint(key),
+  };
 
   // ---- co gdzie wybrać
 
+  /// Bez punktów `vars.<id>` huba: zmienne wybiera się osobno, a w regule są jako `var`.
   List<CatalogPoint> _points(bool Function(CatalogDevice, DataPoint) keep) => [
     for (final d in devices)
       if (d.access.canView)
         for (final p in d.points)
-          if (keep(d, p)) (device: d, point: p),
+          if ((d.type != DeviceType.hub || varIdOf(p.key) == null) && keep(d, p)) (device: d, point: p),
   ];
 
   /// Wejścia węzłów i przyciski (zdarzenie „naciśnięty”, „wykryje ruch”).
@@ -252,7 +302,7 @@ class BlockCatalog {
     final d = this.device(device), p = point(device, key), name = deviceName(device);
     if (key == 'on' && (d?.points.any((x) => x.key == 'on1') ?? false)) return '$name: wszystkie';
     if (key == 'on' || _wordKey(key) != null) return name;
-    if (_skyPrefixes.any(key.startsWith)) return p.name;
+    if (_skyPrefixes.any(key.startsWith) || varIdOf(key) != null) return p.name;
     final generic = p.name == fallbackPoint(key).name;
     if ((_channel.hasMatch(key) || _input.hasMatch(key)) && !generic) return p.name;
     // Jedyny przycisk czujnika: sama nazwa urządzenia.

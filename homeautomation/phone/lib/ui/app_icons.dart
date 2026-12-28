@@ -140,6 +140,8 @@ String widgetIconKey({required WidgetView view, String? point, DeviceType? type}
   final p = point ?? '';
   if (RegExp(r'^on\d*$').hasMatch(p) || p == 'toggle') return 'light';
   if (RegExp(r'^in\d+$').hasMatch(p)) return 'button';
+  // Zmienna huba.
+  if (p.startsWith('vars.')) return view == WidgetView.toggle ? 'switch' : 'sensor';
   return switch (p) {
     'temp' => 'temperature',
     'outdoor.temp' => 'outdoor',

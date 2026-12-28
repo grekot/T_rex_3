@@ -4,15 +4,18 @@ import 'package:flutter/material.dart';
 
 import '../blocks/block_drafts.dart';
 import '../blocks/block_editor_screen.dart';
+import '../blocks/block_sheets.dart' show pickOption;
 import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
 import '../data/device_store.dart';
 import '../data/errors.dart';
+import '../data/hub_vars.dart';
 import '../data/rule_acks.dart';
 import '../models/dashboard.dart';
 import '../models/describe.dart';
 import '../models/device_type.dart';
 import '../models/home.dart';
+import '../models/hub_var.dart';
 import '../models/hub_weather.dart';
 import '../models/json_utils.dart';
 import '../models/light.dart';
@@ -45,7 +48,8 @@ List<WidgetView> viewsFor(DataPoint p) => switch (p.kind) {
   PointKind.status => [WidgetView.status, WidgetView.value],
   PointKind.setpoint => [
     WidgetView.stepper,
-    WidgetView.slider,
+    // Zmienna ma za szeroki zakres na suwak.
+    if (varIdOf(p.key) == null) WidgetView.slider,
     if (p.min != null && p.max != null) WidgetView.dial,
     WidgetView.value,
     if (p.history != null) WidgetView.chart,
@@ -604,6 +608,14 @@ class _AddWidgetScreenState extends State<AddWidgetScreen> {
             onTap: _room,
           ),
         ],
+        if (!widget.forWatch && _varHubs.isNotEmpty)
+          ListTile(
+            key: const Key('pickVariable'),
+            leading: const Icon(Icons.inventory_2_outlined),
+            title: const Text('Zmienna'),
+            subtitle: const Text('Wartość wspólna dla automatyk, np. „Goście”'),
+            onTap: _variable,
+          ),
         ListTile(
           key: const Key('pickScene'),
           leading: const Icon(Icons.auto_awesome),
@@ -613,6 +625,24 @@ class _AddWidgetScreenState extends State<AddWidgetScreen> {
         ),
       ],
     );
+  }
+
+  /// Huby, które znają zmienne i mają jakieś.
+  List<HubVars> get _varHubs => [
+    for (final h in widget.hub.hubs)
+      if (widget.hub.accessFor(h.device.id) != AccessLevel.none)
+        if (HubVars.of(h) case final v when v.supported && v.all.isNotEmpty) v,
+  ];
+
+  Future<void> _variable() async {
+    final picked = await pickOption<(HubVars, HubVar)>(context, 'Zmienna', [
+      for (final h in _varHubs)
+        for (final v in h.all) (value: (h, v), label: v.name, note: 'teraz ${v.text(h.value(v))}'),
+    ]);
+    final d = picked == null ? null : widget.hub.device(picked.$1.hub.device.id);
+    if (d == null || !mounted) return;
+    _pickDevice(d);
+    _pickPoint(picked!.$2.control);
   }
 
   /// Kafelek pokoju: wybór z `homes/{h}/rooms` (albo pokoi lokalnych bez konta).
@@ -686,7 +716,7 @@ class _AddWidgetScreenState extends State<AddWidgetScreen> {
                 key: Key('pick-${p.key}'),
                 title: Text(p.name),
                 subtitle: Text([kindLabel(p.kind), ?p.unit].join(' · ')),
-                onTap: () => _pickPoint(p),
+                onTap: () => _pickPoint(widget.forWatch ? p : varTilePoint(widget.hub.controller(d.id), p.key) ?? p),
               ),
             if (points.isEmpty && !(d.type == DeviceType.thermostat))
               const Padding(

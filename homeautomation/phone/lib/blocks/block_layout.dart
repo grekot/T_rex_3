@@ -11,7 +11,7 @@ import 'block_text.dart';
 
 // ------------------------------------------------------------------------------------------------ kolory
 
-enum BlockColor { event, device, time, logic, scene, note, cond, op, unknown }
+enum BlockColor { event, device, time, logic, scene, note, cond, op, variable, unknown }
 
 /// Kolory z makiety, osobno dla jasnego i ciemnego tła.
 class BlockPalette {
@@ -58,6 +58,7 @@ class BlockPalette {
     BlockColor.note: Color(0xFFA93350),
     BlockColor.cond: Color(0xFFF0BD4A),
     BlockColor.op: Color(0xFFDD9C2E),
+    BlockColor.variable: Color(0xFF7A4A1E),
     BlockColor.unknown: Color(0xFF75706B),
   };
 
@@ -79,6 +80,7 @@ class BlockPalette {
     BlockColor.logic: Icons.alt_route,
     BlockColor.cond: Icons.question_mark,
     BlockColor.op: Icons.code,
+    BlockColor.variable: Icons.inventory_2_outlined,
     BlockColor.scene: Icons.movie_creation_outlined,
     BlockColor.note: Icons.notifications_none,
     BlockColor.unknown: Icons.extension_outlined,
@@ -88,6 +90,7 @@ class BlockPalette {
 BlockColor stepColor(StepBlock s) => switch (s) {
   IfStep() || RepeatStep() => BlockColor.logic,
   WaitStep() => BlockColor.time,
+  VarStep() => BlockColor.variable,
   LeafStep() => switch (s.kind) {
     StepKind.set || StepKind.bubble => BlockColor.device,
     StepKind.delay || StepKind.timerStart || StepKind.timerReset || StepKind.timerStop => BlockColor.time,
@@ -522,11 +525,11 @@ class BlockLayouter {
   Lay cond(CondBlock c, double max, {int depth = 0}) {
     const pad = 12.0;
     final op = c is! LeafCond;
-    final unknown = c is LeafCond && c.kind == LeafKind.unknown;
+    final unknown = c is LeafCond && c.kind == LeafKind.unknown, variable = c is LeafCond && c.isVar;
     final f = _flow(
       text.cond(c),
       math.max(max, op ? 190 : 140) - pad * 2,
-      ink: unknown ? Colors.white : BlockPalette.darkInk,
+      ink: unknown || variable ? Colors.white : BlockPalette.darkInk,
       depth: c is JoinCond || c is NotCond ? depth + 1 : depth,
     );
     final w = f.w + pad * 2, h = f.h + 3;
@@ -534,7 +537,11 @@ class BlockLayouter {
       c.id,
       hexPath(w, h),
       _Box(w, h, (x, y, s) => f.place(x + pad, y + 1.5, s)),
-      unknown ? BlockColor.unknown : (op ? BlockColor.op : BlockColor.cond),
+      unknown
+          ? BlockColor.unknown
+          : variable
+          ? BlockColor.variable
+          : (op ? BlockColor.op : BlockColor.cond),
       odd: op && depth.isOdd,
     );
   }
@@ -543,7 +550,12 @@ class BlockLayouter {
     const pad = 5.0;
     final f = _flow(text.value(v), math.max(max, 140) - pad * 2, ink: BlockPalette.darkInk);
     final w = f.w + pad * 2, h = f.h + 1;
-    return _shape(v.id, ovalPath(w, h), _Box(w, h, (x, y, s) => f.place(x + pad, y + 0.5, s)), BlockColor.cond);
+    return _shape(
+      v.id,
+      ovalPath(w, h),
+      _Box(w, h, (x, y, s) => f.place(x + pad, y + 0.5, s)),
+      v.isVar ? BlockColor.variable : BlockColor.cond,
+    );
   }
 
   /// Treść nagłówka z ikoną: lewy margines na ikonę i odstęp z prawej.

@@ -433,6 +433,10 @@ Kafelek huba pokazuje „Hub · 3/4 urządzeń”; dotknięcie otwiera **ekran h
   Sygnały (gdy hub ma `event` w `blocks`): „Kiedy przyjdzie sygnał” i krok „wyślij sygnał” to `{"event":nazwa}`, nazwa
   1-32 bajty UTF-8. Nazwy aplikacja zbiera z reguł, scen i Config paneli (`models/signals.dart`); pod blokiem „Kiedy”
   pisze, kto sygnał wysyła. „żaden klawisz go nie wysyła” tylko wtedy, gdy zna reguły i Config wszystkich paneli.
+  Zmienne (gdy hub ma `var` w `blocks`): nazwane wartości tak / nie albo liczba, trzymane w hubie i wspólne dla
+  automatyk i scen. Definicje z Config, wartości ze State (`data/hub_vars.dart`, `models/hub_var.dart`), zmiana przez Set
+  `varDef` / `vars`. Grupa „Zmienne” na półce, nowa zmienna także z pola wyboru w bloku, ekran „Zmienne” z listy
+  automatyk (przed usunięciem pokazuje, co z niej korzysta), kafelek na pulpicie. Próba ▶ zmienia tylko kopię wartości.
 - **Panel ścienny** (`panel_pages.dart`): akcja klawisza to urządzenie, scena albo „Automatyka” (sygnał; tylko gdy
   panel ma `event` w `keyActions`, a hub w `blocks`). Stamtąd „Ułóż automatykę” zapisuje klawisz i otwiera puzle
   z gotowym „Kiedy”. „Wygląd kafli” (`look`: `keys` / `oled`) jest, gdy `describe` panelu ma ten punkt; podgląd strony

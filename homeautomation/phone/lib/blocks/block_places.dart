@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../data/device_icons.dart';
 import '../ui/app_icons.dart';
 import 'block_catalog.dart';
+import 'block_layout.dart' show BlockColor, BlockPalette;
+import 'block_model.dart' show varDevice;
 import 'block_sheets.dart';
 
 /// Urządzenie z tym, co można w nim wybrać.
@@ -132,14 +134,15 @@ class _PlacesState extends State<_Places> {
         widget.catalog.placeName(p.device.id, p.point.key),
         p.device.name,
         _pointName(p),
-        _captions[p.device.id],
+        ?_captions[p.device.id],
       ].join(' ').toLowerCase();
       return words.every(all.contains);
     }),
   );
 
-  Widget _icon(CatalogDevice d) =>
-      Icon((appIcon(DeviceIcons.instance.of(d.id)) ?? appIcon(deviceIconKey(d.type))!).icon);
+  Widget _icon(CatalogDevice d) => d.id == varDevice
+      ? Icon(BlockPalette.icons[BlockColor.variable])
+      : Icon((appIcon(DeviceIcons.instance.of(d.id)) ?? appIcon(deviceIconKey(d.type))!).icon);
 
   Widget? _note(Iterable<String?> parts, {int? maxLines}) {
     final text = [

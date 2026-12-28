@@ -10,6 +10,7 @@ import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
 import '../data/errors.dart';
 import '../data/hub_api.dart';
+import '../data/hub_vars.dart';
 import '../data/device_store.dart';
 import '../models/automation_templates.dart';
 import '../models/clock.dart';
@@ -17,6 +18,7 @@ import '../models/dashboard.dart' show reorder;
 import '../models/describe.dart';
 import '../models/device_type.dart';
 import '../models/hub.dart';
+import '../models/hub_var.dart';
 import '../models/hub_weather.dart';
 import '../models/json_utils.dart';
 import '../models/scene.dart';
@@ -26,6 +28,7 @@ import 'dashboard_tiles.dart' show channelName, describeSet, fallbackPoint;
 import 'point_controls.dart' show optionLabel;
 import 'sync_card.dart';
 import 'widget_editor.dart';
+import 'variables_screen.dart';
 import 'widgets.dart';
 
 const _dayNames = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
@@ -61,14 +64,29 @@ String _pointName(DeviceHub hub, Object? device, String? key) {
   return RegExp(r'^(on|in)\d+$').hasMatch(key) ? channelName(c, null, key) : fallbackPoint(key).name;
 }
 
+/// Zmienna huba o id [id]; null = nieznana.
+HubVar? _variable(DeviceHub hub, Object? id) =>
+    [for (final h in hub.hubs) ...HubVars.of(h).all].where((v) => v.id == id).firstOrNull;
+
+String _varName(DeviceHub hub, Object? id) => _variable(hub, id)?.name ?? '$id';
+
+/// Pomiar albo zmienna, z którą coś jest porównywane.
+String _measure(DeviceHub hub, Map<Object?, Object?> v) => v['var'] is String
+    ? _varName(hub, v['var'])
+    : '${_deviceName(hub, v['device'])}: ${_pointName(hub, v['device'], v['point'] as String?)}';
+
 String _stateText(DeviceHub hub, Json j) {
   final op = _ops.keys.firstWhere(j.containsKey, orElse: () => 'eq');
   final forS = j['for'] is num ? ' przez ${j['for']} s' : '';
   final v = j[op];
+  if (j['var'] is String) {
+    final value = v is Map ? _measure(hub, v) : _variable(hub, j['var'])?.text(v) ?? _value(v);
+    return '${_varName(hub, j['var'])} ${_ops[op]} $value$forS';
+  }
   // Kanał (`on` / `onN`): „wł.” / „wył.” zamiast „tak” / „nie”.
   if (v is Map) {
     return '${_deviceName(hub, j['device'])}: ${_pointName(hub, j['device'], j['point'] as String?)} ${_ops[op]} '
-        '${_deviceName(hub, v['device'])}: ${_pointName(hub, v['device'], v['point'] as String?)}$forS';
+        '${_measure(hub, v)}$forS';
   }
   final value = v is bool && RegExp(r'^on\d*$').hasMatch('${j['point']}') ? (v ? 'wł.' : 'wył.') : _value(v);
   return '${_deviceName(hub, j['device'])}: ${_pointName(hub, j['device'], j['point'] as String?)} '
@@ -119,7 +137,7 @@ String describeTrigger(DeviceHub hub, Json j) {
     };
     return '$press: ${_deviceName(hub, j['device'])}, ${_pointName(hub, j['device'], j['input'] as String)}';
   }
-  if (j['device'] != null) return 'gdy ${_stateText(hub, j)}';
+  if (j['device'] != null || j['var'] is String) return 'gdy ${_stateText(hub, j)}';
   if (j['scene'] is String) return 'po scenie „${hub.scene(j['scene'] as String)?.name ?? j['scene']}”';
   if (j['timer'] is String) return 'gdy timer „${j['timer']}” skończy odliczać';
   if (j['event'] is String) return 'po sygnale „${j['event']}”';
@@ -134,7 +152,7 @@ String describeCondition(DeviceHub hub, Json j) {
   if (j['not'] is Map) return 'nie: ${describeCondition(hub, (j['not'] as Map).cast<String, dynamic>())}';
   if (j['time'] is String) return 'pora ${j['time']}${_days(j['days'])}';
   if (j['sun'] is String) return j['sun'] == 'night' ? 'po zmroku' : 'za dnia';
-  if (j['device'] != null) return _stateText(hub, j);
+  if (j['device'] != null || j['var'] is String) return _stateText(hub, j);
   if (j['days'] is List) return 'dni${_days(j['days'])}';
   return '$j';
 }
@@ -191,6 +209,14 @@ String describeAction(DeviceHub hub, Json j) {
     if (j['cancel'] == true) return 'zatrzymaj timer „${j['timer']}”';
   }
   if (j['event'] is String) return 'wyślij sygnał „${j['event']}”';
+  if (j['var'] is String) {
+    final v = _variable(hub, j['var']), name = '„${_varName(hub, j['var'])}”';
+    String text(Object? x) => v?.text(x) ?? _value(x);
+    if (j['toggle'] == true) return 'przełącz zmienną $name';
+    if (j['add'] case final num n) return 'zmień zmienną $name o ${n > 0 ? '+' : ''}${text(n)}';
+    if (j['set'] case final Map<Object?, Object?> m) return 'zapisz w zmiennej $name: ${_measure(hub, m)}';
+    if (j.containsKey('set')) return 'ustaw zmienną $name na ${text(j['set'])}';
+  }
   return '$j';
 }
 
@@ -446,6 +472,29 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
     if (a.then.isNotEmpty) '→ ${describeAction(widget.hub, a.then.first)}${a.then.length > 1 ? '…' : ''}',
   ].join(' · ');
 
+  /// Wejście do zmiennych; null = hub ich nie zna.
+  Widget? _variables() {
+    final vars = HubVars.of(widget.controller);
+    if (!vars.supported) return null;
+    final names = [for (final v in vars.all) v.name];
+    return ListTile(
+      key: const Key('openVariables'),
+      leading: const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Icon(Icons.inventory_2_outlined)),
+      title: const Text('Zmienne'),
+      subtitle: Text(
+        names.isEmpty ? 'Wartości wspólne dla automatyk i scen, np. „Goście”' : names.join(', '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => VariablesScreen(hub: widget.hub, service: _service, vars: vars),
+        ),
+      ),
+    );
+  }
+
   /// Poza domem nie widać, co się włączy, więc pytamy.
   Future<bool> _confirmRun(String name) async {
     if (_service.isLocal) return true;
@@ -580,6 +629,10 @@ class _AutomationsScreenState extends State<AutomationsScreen> with _RuleEditing
                       },
                     ),
                   ),
+              ListenableBuilder(
+                listenable: HubVars.of(widget.controller).changes,
+                builder: (_, _) => _variables() ?? const SizedBox.shrink(),
+              ),
               if (info.items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(16),
@@ -679,7 +732,7 @@ class HubLogScreen extends StatelessWidget {
                             final d = DateTime.fromMillisecondsSinceEpoch(e.ts);
                             return '${two(d.day)}.${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
                           }(),
-                        if (e.trigger != null) e.trigger!,
+                        if (e.trigger != null) e.trigger == varFeature ? 'zmienna' : e.trigger!,
                         if (e.error != null) e.error!,
                       ].join(' · '),
                     ),

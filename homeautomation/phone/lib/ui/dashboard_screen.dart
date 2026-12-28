@@ -10,6 +10,7 @@ import '../controllers/home_session.dart';
 import '../data/calendar_store.dart';
 import '../data/dashboard_store.dart';
 import '../data/history.dart';
+import '../data/hub_vars.dart';
 import '../data/notifications.dart';
 import '../data/updates.dart';
 import '../home_widgets/quick_tiles_screen.dart';
@@ -315,7 +316,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return [w.view];
     }
     if (w.view == WidgetView.thermostat && w.point == null) return const [WidgetView.thermostat];
-    final p = desc?.point(w.point ?? '') ?? fallbackPoint(w.point ?? '');
+    final p =
+        varTilePoint(widget.hub.controller(w.device ?? ''), w.point) ??
+        desc?.point(w.point ?? '') ??
+        fallbackPoint(w.point ?? '');
     final views = viewsFor(p);
     return views.contains(w.view) ? views : [w.view, ...views];
   }
@@ -1066,7 +1070,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (w.label != null) return w.label!;
     if (w.isScene) return widget.hub.scene(w.sceneId ?? '')?.name ?? 'Scena';
     if (w.view == WidgetView.thermostat) return widget.hub.device(w.device ?? '')?.name ?? 'Termostat';
-    return fallbackPoint(w.point ?? '').name;
+    return (varTilePoint(widget.hub.controller(w.device ?? ''), w.point) ?? fallbackPoint(w.point ?? '')).name;
   }
 }
 

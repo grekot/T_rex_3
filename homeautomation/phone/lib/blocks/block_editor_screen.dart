@@ -17,18 +17,21 @@ import '../controllers/device_hub.dart';
 import '../data/automation_store.dart';
 import '../data/errors.dart';
 import '../data/hub_api.dart';
+import '../data/hub_vars.dart';
 import '../data/room_store.dart';
 import '../models/clock.dart';
 import '../models/dashboard.dart' show newLocalId;
 import '../models/describe.dart';
 import '../models/device_type.dart';
 import '../models/hub.dart';
+import '../models/hub_var.dart';
 import '../models/json_utils.dart';
 import '../models/output_schedule.dart';
 import '../models/scene.dart';
 import '../models/signals.dart';
 import '../ui/clock_bubble.dart' show showBubbleDialog;
 import '../ui/signal_dialog.dart';
+import '../ui/variable_dialog.dart';
 import '../ui/widgets.dart' show showTextInputDialog;
 import 'block_automation.dart';
 import 'block_catalog.dart';
@@ -119,6 +122,7 @@ class BlockEditorScreen extends StatefulWidget {
     this.start,
     this.info = const AutomationsInfo(),
     this.catalog,
+    this.vars,
     this.drafts,
     this.openForm,
     this.trialStep = const Duration(milliseconds: 1100),
@@ -140,6 +144,7 @@ class BlockEditorScreen extends StatefulWidget {
     this.info = const AutomationsInfo(),
     this.loadInfo,
     this.catalog,
+    this.vars,
     this.drafts,
     this.openSceneForm,
     this.trialStep = const Duration(milliseconds: 1100),
@@ -181,6 +186,7 @@ class BlockEditorScreen extends StatefulWidget {
 
   /// Do testów i podglądu; normalnie z [hub].
   final BlockCatalog? catalog;
+  final HubVars? vars;
   final RuleDrafts? drafts;
 
   /// „Edytuj w formularzu”; zwraca id zapisanej reguły, null = nie zapisano.
@@ -228,7 +234,34 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   static String _body(Automation a) => jsonEncode(a.toJson()..remove('updatedAt'));
 
-  late BlockCatalog _catalog = widget.catalog ?? BlockCatalog.now(widget.hub);
+  /// Zmienne huba; null = bez huba.
+  late final HubVars? _vars =
+      widget.vars ??
+      switch (widget.service?.hub ?? widget.hub.hubs.firstOrNull) {
+        null => null,
+        final h => HubVars.of(h),
+      };
+
+  BlockCatalog _withVars(BlockCatalog c) => switch (_vars) {
+    final v? when v.known => c.withVars(v.all, v.value),
+    _ => c,
+  };
+
+  /// Zmienne, dla których powstała półka.
+  late String _varsSeen = _varsNow();
+  String _varsNow() =>
+      '${_features.contains(varFeature)} ${[for (final v in _withVars(_catalog).vars ?? const <HubVar>[]) '${v.id} ${v.toJson()}']}';
+
+  /// Config z definicjami może przyjść po otwarciu edytora, a zmienną można też dodać gdzie indziej.
+  void _varsChanged() {
+    if (!mounted || _varsNow() == _varsSeen) return;
+    setState(() => _useCatalog(_catalog));
+  }
+
+  /// Świeżo utworzona zmienna: klocki na półce są na początek z nią.
+  String? _newVar;
+
+  late BlockCatalog _catalog = _withVars(widget.catalog ?? BlockCatalog.now(widget.hub));
   late BlockText _text = _newText();
   BlockText _newText() => BlockText(
     _catalog,
@@ -349,6 +382,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     if (widget.catalog == null) unawaited(_loadCatalog());
     if (widget.loadInfo != null) unawaited(_loadInfo());
     _watchPanels();
+    _varsSeen = _varsNow();
+    _vars?.changes.addListener(_varsChanged);
     _watchRooms();
   }
 
@@ -392,7 +427,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
   }
 
   void _useCatalog(BlockCatalog c) {
-    _catalog = c;
+    _catalog = _withVars(c);
+    _varsSeen = _varsNow();
     _text = _newText();
     _groups = null;
     _watchPanels();
@@ -440,6 +476,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _scrollTimer?.cancel();
     _fly?.remove();
     unawaited(_roomsSub?.cancel());
+    _vars?.changes.removeListener(_varsChanged);
     for (final c in _panels) {
       c.removeListener(_panelChanged);
     }
@@ -519,7 +556,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     _sel = id;
     _slot = slot;
     final conds = _groupList.indexWhere((g) => g.color == BlockColor.cond);
-    if (slot != null && conds >= 0 && _groupList[_group].color != BlockColor.op) _group = conds;
+    final stay = const {BlockColor.op, BlockColor.variable}.contains(_groupList[_group].color);
+    if (slot != null && conds >= 0 && !stay) _group = conds;
   });
 
   void _say(String text, [Duration time = const Duration(milliseconds: 3200)]) {
@@ -532,14 +570,19 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     final timer = _timers().firstOrNull ?? 'Timer 1';
     if (timer != _groupsTimer) _groups = null;
     _groupsTimer = timer;
-    return _groups ??= shelfGroups(
+    if (_groups case final known?) return known;
+    final groups = _groups = shelfGroups(
       _catalog,
       features: _features,
       timer: timer,
       scene: _isScene,
       sceneId: widget.scene?.id,
       hub: !_isScene || _hasHub,
+      newVar: _newVar,
     );
+    // Grupa zmiennych znika, gdy hub przestaje podawać, co umie.
+    if (_group >= groups.length) _group = 0;
+    return groups;
   }
 
   /// Jest hub, więc to on wykona scenę, a nie telefon.
@@ -634,7 +677,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         });
         _reveal(b.id);
       case CondBlock():
-        final slot = _slotFor(value: false);
+        final slot = _slotFor();
         if (slot == null) {
           return _say(
             'Najpierw dodaj albo dotknij blok „jeżeli”${_features.contains('wait') ? ' albo „czekaj, aż”' : ''}.',
@@ -642,7 +685,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         }
         _putCond(slot, b);
       case ValueBlock():
-        final slot = _slotFor(value: true);
+        final slot = _slotFor(b);
         if (slot == null) return _say('Pomiar pasuje do porównania, np. „… > 20”. Dodaj je z grupy Operatory.');
         _mutate(() {
           doc.setSlot(slot, b);
@@ -682,25 +725,47 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
     return tries.where((g) => doc.canInsert(g, b)).firstOrNull;
   }
 
-  SlotRef? _slotFor({required bool value}) {
-    final slots = doc.slots.where((s) => RuleDoc.isValueSlot(s) == value && _open(s));
+  /// Miejsce na pomiar [v], a bez niego na warunek.
+  SlotRef? _slotFor([ValueBlock? v]) {
+    final value = v != null;
+    final slots = doc.slots.where(
+      (s) => RuleDoc.isValueSlot(s) == value && _open(s, v) && (v == null || doc.accepts(s, v)),
+    );
     if (_slot != null && slots.contains(_slot)) return _slot;
     final sel = doc.find(_sel);
     if (sel is CondStep && !value) return (owner: sel.id, key: 'if');
+    final into = sel is VarStep ? (owner: sel.id, key: 'right') : null;
+    if (value && slots.contains(into)) return into;
     if (sel is CmpCond && value) {
       final right = (owner: sel.id, key: 'right');
-      return sel.left != null && _open(right) ? right : (owner: sel.id, key: 'left');
+      return sel.left != null && _open(right, v) ? right : (owner: sel.id, key: 'left');
     }
     if (sel is ValueBlock == value && sel is! StepBlock && sel != null) {
       final own = doc.slotOf(sel.id);
-      if (own != null) return own;
+      if (own != null && slots.contains(own)) return own;
     }
     // Puste miejsca na boku tylko, gdy użytkownik właśnie tam pracuje.
     return slots.where((s) => doc.isHole(s) && (doc.asideOf(s.owner) == null || doc.asideOf(_sel) != null)).firstOrNull;
   }
 
-  /// Gniazdo przyjmuje bloki: pomiar po prawej stronie porównania dopiero, gdy hub to umie.
-  bool _open(SlotRef s) => s.key != 'right' || _features.contains('cmpPoint') || doc.slotValue(s) != null;
+  /// Gniazdo przyjmuje bloki: pomiar [v] po prawej stronie porównania dopiero, gdy hub to umie.
+  bool _open(SlotRef s, ValueBlock? v) =>
+      s.key != 'right' ||
+      switch (doc.find(s.owner)) {
+        final CmpCond c =>
+          _features.contains('cmpPoint') ||
+              // Dwa pomiary już są w regule, więc drugi wolno wymienić.
+              (c.other != null && !c.withVar) ||
+              (_features.contains(varFeature) && ((v?.isVar ?? false) || (c.left?.isVar ?? false))),
+        _ => _features.contains(varFeature),
+      };
+
+  /// Z czym da się porównać [b]: dwa pomiary wymagają `cmpPoint`, zmienna z czymkolwiek - samych zmiennych.
+  List<CatalogPoint> _others(CmpCond b) => [
+    if (_features.contains(varFeature)) ..._catalog.varNumbers,
+    if (_features.contains('cmpPoint') || (_features.contains(varFeature) && (b.left?.isVar ?? false)))
+      ..._catalog.numbers,
+  ];
 
   // ---------------------------------------------------------------------------------------------- pasek czynności
 
@@ -768,6 +833,10 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       case StepBlock():
         return [
           if (b is WaitStep) ?_heldAction(b, b.held),
+          if (b is VarStep && b.other != null)
+            a('number', 'Ustaw na liczbę', Icons.pin_outlined, () => _setSaved(b, null))
+          else if (b is VarStep && b.hasSlot)
+            a('other', 'Zapisz pomiar', Icons.save_alt, () => unawaited(_pickSaved(b))),
           if (b is IfStep)
             b.otherwise == null
                 ? a('else', 'Dodaj „w przeciwnym razie”', Icons.alt_route, () => _toggleElse(b))
@@ -812,7 +881,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           if (b is JoinCond) a('first', 'Zostaw pierwszy', Icons.filter_1, () => replace(b.a ?? b.b)),
           if (b is CmpCond && b.other != null)
             a('number', 'Porównaj z liczbą', Icons.pin_outlined, () => _setOther(b, null))
-          else if (b is CmpCond && _features.contains('cmpPoint'))
+          else if (b is CmpCond && _others(b).isNotEmpty)
             a('other', 'Porównaj z pomiarem', Icons.compare_arrows, () => unawaited(_pickOther(b))),
           if (b is CmpCond || (b is LeafCond && b.kind == LeafKind.state)) ?_heldAction(b, condFor(b)),
           ...aside,
@@ -851,8 +920,117 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
 
   /// Drugi pomiar zamiast liczby.
   Future<void> _pickOther(CmpCond b) async {
-    final p = await pickPlace(context, 'Z czym porównać', _catalog, _catalog.numbers, rooms: _rooms);
+    final p = await pickPlace(context, 'Z czym porównać', _catalog, _others(b), rooms: _rooms);
     if (p != null && mounted && doc.find(b.id) != null) _setOther(b, ValueBlock(p.device.id, p.point.key));
+  }
+
+  /// Pomiary i zmienne do porównań.
+  List<CatalogPoint> get _measures => [if (_features.contains(varFeature)) ..._catalog.varNumbers, ..._catalog.numbers];
+
+  void _setSaved(VarStep b, ValueBlock? v) => _mutate(() => (doc.find(b.id)! as VarStep).other = v);
+
+  /// „ustaw zmienną na” pomiar zamiast liczby.
+  Future<void> _pickSaved(VarStep b) async {
+    final p = await pickPlace(context, 'Co zapisać', _catalog, _catalog.numbers, rooms: _rooms);
+    if (p != null && mounted && doc.find(b.id) != null) _setSaved(b, ValueBlock(p.device.id, p.point.key));
+  }
+
+  /// Zmienna z listy albo nowa; [number] - tylko tego typu. null = anulowano.
+  Future<HubVar?> _pickVariable(String now, {bool? number}) async {
+    final list = [
+      for (final v in _catalog.vars ?? const <HubVar>[])
+        if (number == null || v.number == number) v,
+    ];
+    final vars = _vars, create = vars != null && vars.hub.canConfig;
+    if (list.isEmpty && !create) {
+      _say('Nie ma jeszcze takiej zmiennej. Utworzy ją osoba, która może zmieniać ustawienia huba.');
+      return null;
+    }
+    final id = list.isEmpty
+        ? ''
+        : await pickOption<String>(context, 'Zmienna', [
+            for (final v in list)
+              (
+                value: v.id,
+                label: v.name,
+                note: '${v.number ? 'liczba' : 'tak / nie'}, teraz ${v.text(_catalog.varValue(v))}',
+              ),
+            if (create) (value: '', label: 'Nowa zmienna…', note: null),
+          ], selected: now.isEmpty ? null : now);
+    if (id == null || !mounted) return null;
+    return id.isEmpty ? _createVariable(number: number) : list.firstWhere((v) => v.id == id);
+  }
+
+  Future<HubVar?> _createVariable({bool? number}) async {
+    final v = await showVariableDialog(context, _vars!, number: number);
+    if (v == null || !mounted) return null;
+    setState(() {
+      _newVar = v.id;
+      _useCatalog(_catalog);
+    });
+    return v;
+  }
+
+  /// Pole ze zmienną na bloku [b].
+  Future<void Function(Block)?> _editVariable(Block b) async {
+    // Zdarzenie i „ustaw” przyjmą każdy typ, reszta tylko swój.
+    final (now, number) = switch (b) {
+      EventBlock(:final json) => ('${json['var']}', null),
+      LeafCond(:final json) => ('${json['var']}', false),
+      VarStep(:final variable, :final op) => (
+        variable,
+        switch (op) {
+          VarOp.set => null,
+          VarOp.add => true,
+          VarOp.toggle => false,
+        },
+      ),
+      ValueBlock(:final point) => (varIdOf(point) ?? '', true),
+      _ => ('', null),
+    };
+    final v = await _pickVariable(now, number: number);
+    if (v == null) return null;
+    return (x) {
+      switch (x) {
+        case EventBlock(:final json) || LeafCond(:final json):
+          json['var'] = v.id;
+          final op = opOf(json)!;
+          if (!v.accepts(json[op])) replaceOp(json, v.number ? 'gte' : 'eq', v.number ? 1 : true);
+        case final VarStep s:
+          s.json['var'] = v.id;
+          if (s.op == VarOp.set && v.number != s.hasSlot) {
+            s
+              ..other = null
+              ..value = v.number ? 0 : true;
+          }
+        case final ValueBlock o:
+          o.point = varPoint(v.id);
+        default:
+      }
+    };
+  }
+
+  Future<bool?> _pickYesNo(Object? now) => pickOption<bool>(context, 'Wartość', const [
+    (value: true, label: 'tak', note: null),
+    (value: false, label: 'nie', note: null),
+  ], selected: now == true);
+
+  /// Wartość w bloku „ustaw” i „zmień o”.
+  Future<Object?> _pickVarValue(VarStep b, FieldKind kind) async {
+    if (kind == FieldKind.value) return _pickYesNo(b.value);
+    final add = kind == FieldKind.change;
+    final v = await _pickValueNumber(
+      varDevice,
+      varPoint(b.variable),
+      b.value as num,
+      onOther: add ? null : () => unawaited(_pickSaved(b)),
+      otherText: 'Zapisz pomiar zamiast liczby…',
+    );
+    if (add && v == 0) {
+      _say('„Zmień o 0” nic by nie zmieniło.');
+      return null;
+    }
+    return v == null ? null : varNumber(v);
   }
 
   _Action? _heldAction(Block b, Object? now) {
@@ -1067,6 +1245,9 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       case FieldKind.timeout:
         final v = await pickDuration(context, 'Najdłużej czekaj', (b as WaitStep).timeout, whole: true);
         if (v != null) set((x) => (x as WaitStep).setTimes(timeout: v.round()));
+      case FieldKind.variable:
+        final change = await _editVariable(b);
+        if (change != null) set(change);
       case FieldKind.place:
         final change = await _pickPlace(b);
         if (change != null) set(change);
@@ -1092,6 +1273,11 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
           final LeafStep s => s.json,
           _ => null,
         };
+        if (b is VarStep) {
+          final v = await _pickVarValue(b, f.kind);
+          if (v != null) set((x) => (x as VarStep).value = v);
+          return;
+        }
         if (b is CmpCond) {
           if (f.kind == FieldKind.op) {
             final v = await _pickOp(b.op, 1);
@@ -1101,7 +1287,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
               b.left?.device,
               b.left?.point,
               b.right,
-              onOther: _features.contains('cmpPoint') ? () => unawaited(_pickOther(b)) : null,
+              onOther: _others(b).isNotEmpty ? () => unawaited(_pickOther(b)) : null,
             );
             if (v != null) set((x) => (x as CmpCond).right = v);
           }
@@ -1125,7 +1311,14 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       (value: o, label: value is num ? '${opSigns[o]}  ${opNames[o]}' : (o == 'eq' ? 'jest' : 'nie jest'), note: null),
   ], selected: now);
 
-  Future<num?> _pickValueNumber(String? device, String? point, num now, {bool limits = false, VoidCallback? onOther}) {
+  Future<num?> _pickValueNumber(
+    String? device,
+    String? point,
+    num now, {
+    bool limits = false,
+    VoidCallback? onOther,
+    String? otherText,
+  }) {
     final p = device == null || point == null || point.isEmpty ? null : _catalog.point(device, point);
     return pickNumber(
       context,
@@ -1136,13 +1329,18 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       max: limits ? p?.max : null,
       step: p?.step ?? (p?.decimals == 1 ? 0.5 : 1),
       onOther: onOther,
+      otherText: otherText ?? 'Porównaj z innym pomiarem…',
     );
   }
 
   Future<void Function(Block)?> _pickPlace(Block b) async {
     final (title, list) = switch (b) {
       EventBlock(kind: EventKind.input) => ('Czujka albo przycisk', _catalog.inputs),
-      EventBlock(kind: EventKind.number) || ValueBlock() => ('Co mierzyć', _catalog.numbers),
+      EventBlock(kind: EventKind.number) => ('Co mierzyć', _catalog.numbers),
+      ValueBlock() => switch (doc.find(doc.slotOf(b.id)?.owner)) {
+        VarStep() => ('Co zapisać', _catalog.numbers),
+        _ => ('Co mierzyć', _measures),
+      },
       EventBlock() || LeafCond() => ('Co sprawdzić', _catalog.states),
       LeafStep(kind: StepKind.bubble) => ('Zegar', const <CatalogPoint>[]),
       _ => ('Urządzenie', _catalog.outputs),
@@ -1273,7 +1471,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         return v == null ? null : (x) => replaceOp(x, v, x[now]);
       case FieldKind.number:
         final op = opOf(j)!;
-        final v = await _pickValueNumber('${j['device']}', '${j['point']}', j[op] as num);
+        final p = placeOf(j);
+        final v = await _pickValueNumber('${p.device}', '${p.point}', j[op] as num);
         return v == null ? null : (x) => x[op] = v;
       case FieldKind.scene:
         // Scena nie uruchamia sama siebie.
@@ -1305,6 +1504,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         final t = setTarget(j['set'])!, p = _catalog.point(j['device'], t.key);
         final v = await _pickSetValue('${j['device']}', p, t.value);
         return v == null ? null : (x) => x['set'] = setJson((key: t.key, value: v, toggle: false));
+      case FieldKind.value when j.containsKey('var'):
+        return put(opOf(j)!, _pickYesNo(j[opOf(j)]));
       case FieldKind.value:
         final op = opOf(j)!;
         final v = await _pickStateValue(
@@ -1360,6 +1561,8 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         );
         return v == null ? null : (x) => x['set'] = {...x['set'] as Map, 'bubble': v};
       case FieldKind.place ||
+          FieldKind.variable ||
+          FieldKind.change ||
           FieldKind.held ||
           FieldKind.mode ||
           FieldKind.name ||
@@ -1510,7 +1713,7 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
         for (final s in still.slots)
           if (switch (b) {
             CondBlock() => !RuleDoc.isValueSlot(s.ref) && doc.canPut(s.ref, b),
-            ValueBlock() => RuleDoc.isValueSlot(s.ref) && _open(s.ref),
+            ValueBlock() => RuleDoc.isValueSlot(s.ref) && _open(s.ref, b) && doc.accepts(s.ref, b),
             _ => false,
           })
             s,
@@ -2445,7 +2648,23 @@ class BlockEditorScreenState extends State<BlockEditorScreen> {
       child: ListView(
         key: PageStorageKey('shelf-${g.color.name}'),
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-        children: [for (final (i, item) in g.items.indexed) _shelfPiece(i, item, width - 24)],
+        children: [
+          if (g.color == BlockColor.variable && (_vars?.hub.canConfig ?? false))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: OutlinedButton.icon(
+                  key: const Key('shelfNewVariable'),
+                  onPressed: () => unawaited(_createVariable()),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Nowa zmienna'),
+                ),
+              ),
+            ),
+          if (g.hint != null) Text(g.hint!),
+          for (final (i, item) in g.items.indexed) _shelfPiece(i, item, width - 24),
+        ],
       ),
     );
   }

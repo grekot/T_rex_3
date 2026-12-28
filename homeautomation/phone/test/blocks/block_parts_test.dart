@@ -238,7 +238,7 @@ void main() {
       now: DateTime.parse('${now['date']} ${now['time']}'),
       night: now['night'] as bool,
       point: (device, point) => (states[device] as Map?)?[point],
-    );
+    )..vars.addAll((eval['vars'] as Map).cast<String, Object?>());
     for (final c in (eval['cases'] as List).cast<Map>()) {
       final cond = (c['cond'] as Map).cast<String, dynamic>();
       expect(evalCond(CondBlock.fromJson(cond), env).ok, c['result'], reason: '$cond');

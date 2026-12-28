@@ -1,6 +1,7 @@
 // Półka: grupy klocków do wstawienia, z wartościami z tego domu. Czysty Dart (rysuje edytor).
 
 import '../models/describe.dart';
+import '../models/hub_var.dart';
 import '../models/json_utils.dart';
 import 'block_catalog.dart';
 import 'block_layout.dart' show BlockColor;
@@ -26,11 +27,45 @@ class ShelfItem {
 const maxPhoneDelay = 60;
 
 class ShelfGroup {
-  const ShelfGroup(this.name, this.color, this.items);
+  const ShelfGroup(this.name, this.color, this.items, {this.hint});
 
   final String name;
   final BlockColor color;
   final List<ShelfItem> items;
+
+  /// Zdanie pod przyciskiem, gdy grupa nie ma jeszcze klocków.
+  final String? hint;
+}
+
+/// Klocki zmiennych z tego domu; [newest] - świeżo utworzona, na wszystkich klockach swojego typu.
+ShelfGroup variableGroup(BlockCatalog c, {bool scene = false, String? newest}) {
+  final all = [...?c.vars]..sort((a, b) => (a.id == newest ? 0 : 1).compareTo(b.id == newest ? 0 : 1));
+  final flag = all.where((v) => !v.number).firstOrNull?.id, count = all.where((v) => v.number).firstOrNull?.id;
+  return ShelfGroup(
+    'Zmienne',
+    BlockColor.variable,
+    [
+      if (!scene) ...[
+        if (flag != null) ShelfItem(EventBlock({'var': flag, 'eq': true})),
+        if (count != null) ShelfItem(EventBlock({'var': count, 'gte': 5})),
+      ],
+      if (flag != null) ...[
+        ShelfItem(VarStep({'var': flag, 'set': true})),
+        ShelfItem(VarStep({'var': flag, 'toggle': true})),
+      ],
+      if (count != null) ...[
+        ShelfItem(VarStep({'var': count, 'set': 0})),
+        ShelfItem(VarStep({'var': count, 'add': 1})),
+      ],
+      if (flag != null) ShelfItem(LeafCond({'var': flag, 'eq': true})),
+      if (count != null) ShelfItem(CmpCond(ValueBlock.variable(count), 'gt', 0)),
+      for (final v in all.where((v) => v.number).take(8)) ShelfItem(ValueBlock.variable(v.id)),
+    ],
+    hint: all.isEmpty
+        ? 'Zmienna pamięta jedną wartość dla wszystkich automatyk i scen, np. „Goście” (tak / nie) albo '
+              '„Ile razy otwarto drzwi” (liczba).'
+        : null,
+  );
 }
 
 /// Blokada z planu (pkt 5): blok, którego hub nie zna, wykonałby się źle, więc nie ma go na półce.
@@ -54,6 +89,7 @@ List<ShelfGroup> shelfGroups(
   bool scene = false,
   String? sceneId,
   bool hub = true,
+  String? newVar,
 }) {
   EventBlock event(Json j) => EventBlock(j);
   final inputs = c.inputs, states = c.states, numbers = c.numbers, outputs = c.outputs;
@@ -187,6 +223,7 @@ List<ShelfGroup> shelfGroups(
         requires: 'cmpPoint',
       ),
     ]),
+    if (features.contains(varFeature)) variableGroup(c, scene: scene, newest: newVar),
     ShelfGroup(hub && features.contains('event') ? 'Sceny i sygnały' : 'Sceny', BlockColor.scene, [
       step({'scene': otherScene}),
       if (hub) ShelfItem(LeafStep({'event': ''}), requires: 'event'),
@@ -208,6 +245,7 @@ List<ShelfGroup> shelfGroups(
   }
   return [
     for (final g in groups)
-      if (!scene || g.color != BlockColor.event) ShelfGroup(g.name, g.color, allowedItems(g.items, features)),
+      if (!scene || g.color != BlockColor.event)
+        ShelfGroup(g.name, g.color, allowedItems(g.items, features), hint: g.hint),
   ];
 }
