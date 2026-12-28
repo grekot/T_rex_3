@@ -44,8 +44,16 @@ class _Api extends LocalApi {
   Future<Json> diag() async => diagJson;
 
   @override
-  Future<String> log({Duration? timeout}) async =>
-      '12:00:01 WiFi: połączono\n12:00:05 Chmura: zapis nieudany\n12:01:00 Hub: 4 urządzenia\n';
+  Future<String> log({int? tail, Duration? timeout}) async {
+    tails.add(tail);
+    if (!long) return _short;
+    logSize = 500 * 1024;
+    return tail == null ? _short : '--- 2026-12-24 ---\n08:00:00 Najstarszy\n${'12:00:00 wpis\n' * 5000}$_short';
+  }
+
+  bool long = false;
+  final tails = <int?>[];
+  static const _short = '12:00:01 WiFi: połączono\n12:00:05 Chmura: zapis nieudany\n12:01:00 Hub: 4 urządzenia\n';
 
   @override
   Future<void> deleteCoreDump() async {
@@ -110,6 +118,29 @@ void main() {
     await tester.pump();
     expect(find.text('1 z 3 wierszy'), findsOneWidget);
     expect(find.text('12:00:05 Chmura: zapis nieudany'), findsOneWidget);
+  });
+
+  testWidgets('długi dziennik huba: najpierw końcówka, całość na żądanie, najnowsze widać od razu', (tester) async {
+    final api = _Api()..long = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DiagScreen(name: 'Hub', api: api),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('diagTabLog')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ostatnie wiersze: 3'), findsOneWidget);
+    expect(find.text('Wczytaj cały dziennik (500 kB)'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('diagLogWhole')));
+    await tester.pumpAndSettle();
+    expect(api.tails, [null, 1 << 20]);
+    expect(find.byKey(const Key('diagLogWhole')), findsNothing);
+    expect(find.text('5005 wierszy (najnowsze na dole)'), findsOneWidget);
+    expect(find.text('12:01:00 Hub: 4 urządzenia'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('diagLogFilter')), '2026-12-24');
+    await tester.pump();
+    expect(find.text('--- 2026-12-24 ---'), findsOneWidget);
   });
 
   testWidgets('poza domem: kopia z chmury, bez zakładki dziennika i bez usuwania zrzutu', (tester) async {

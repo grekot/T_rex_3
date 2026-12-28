@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'data/backup_key.dart';
 import 'data/cloud_access.dart';
 import 'data/connection_manager.dart';
 import 'data/dashboard_store.dart';
@@ -28,11 +29,13 @@ class Services extends InheritedWidget {
     SceneStore? scenes,
     SoftApProvisioning? softAp,
     EwelinkAccount? ewelink,
+    BackupKeyStore? backupKeys,
     required super.child,
   }) : dashboards = dashboards ?? LocalDashboardStore(cache: MemoryTextCache()),
        scenes = scenes ?? LocalSceneStore(cache: MemoryTextCache()),
        softAp = softAp ?? SoftApProvisioning(),
-       ewelink = ewelink ?? EwelinkAccount();
+       ewelink = ewelink ?? EwelinkAccount(),
+       backupKeys = backupKeys ?? BackupKeyStore();
 
   factory Services.production({required CloudAccess cloud, required Widget child}) {
     final store = SecureDeviceStore();
@@ -69,6 +72,9 @@ class Services extends InheritedWidget {
 
   /// Sceny domu (`homes/{h}/scenes`).
   final SceneStore scenes;
+
+  /// Klucze do zaszyfrowanych kopii hubów; strona ich nie zapamiętuje.
+  final BackupKeyStore backupKeys;
 
   /// Konto eWeLink (klucze Sonoffów) - tylko w tym telefonie.
   final EwelinkAccount ewelink;

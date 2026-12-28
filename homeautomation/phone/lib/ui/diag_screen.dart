@@ -2,6 +2,7 @@
 // awarie ze zrzutem) i dziennik (`GET /api/log`, tylko w domu). Każde urządzenie z lib/HomeNode: hub, węzły, termostat.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,11 +36,16 @@ class DiagScreen extends StatefulWidget {
   State<DiagScreen> createState() => _DiagScreenState();
 }
 
+/// Wiersz zmiany dnia w dzienniku (pkt 3c).
+final _dayLine = RegExp(r'^--- \d{4}-\d\d-\d\d ---$');
+
 class _DiagScreenState extends State<DiagScreen> {
   Future<DeviceDiag?>? _diag;
   Future<String>? _log;
   final _filter = TextEditingController();
-  final _logScroll = ScrollController();
+
+  /// Wczytano cały dziennik, nie tylko końcówkę.
+  bool _wholeLog = false;
 
   @override
   void initState() {
@@ -50,7 +56,6 @@ class _DiagScreenState extends State<DiagScreen> {
   @override
   void dispose() {
     _filter.dispose();
-    _logScroll.dispose();
     super.dispose();
   }
 
@@ -62,17 +67,13 @@ class _DiagScreenState extends State<DiagScreen> {
           : widget.cloudDiag == null
           ? Future.value(null)
           : widget.cloudDiag!().then((j) => j == null ? null : DeviceDiag.fromJson(j));
-      _log = api?.log(timeout: const Duration(seconds: 10));
+      _loadLog();
     });
-    // Dziennik: od razu na koniec (najnowsze wiersze).
-    unawaited(
-      _log?.then((_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_logScroll.hasClients) _logScroll.jumpTo(_logScroll.position.maxScrollExtent);
-        });
-      }, onError: (_) {}),
-    );
   }
+
+  void _loadLog() => _log = _wholeLog
+      ? widget.api?.log(tail: 1 << 20, timeout: const Duration(seconds: 60))
+      : widget.api?.log(timeout: const Duration(seconds: 10));
 
   Future<void> _deleteDump() async {
     final ok = await showDialog<bool>(
@@ -164,6 +165,8 @@ class _DiagScreenState extends State<DiagScreen> {
         final e = snap.error;
         return Center(child: Text(e is ThermostatException ? e.message : 'Nie udało się pobrać dziennika.'));
       }
+      final size = widget.api?.logSize ?? 0;
+      final more = !_wholeLog && size > utf8.encode(snap.data ?? '').length + 1024;
       final all = (snap.data ?? '').split('\n').where((l) => l.trim().isNotEmpty).toList();
       final q = _filter.text.trim().toLowerCase();
       final lines = q.isEmpty ? all : all.where((l) => l.toLowerCase().contains(q)).toList();
@@ -208,27 +211,45 @@ class _DiagScreenState extends State<DiagScreen> {
               alignment: Alignment.centerLeft,
               child: Text(
                 q.isEmpty
-                    ? '${all.length} wierszy od ostatniego restartu urządzenia (najnowsze na dole)'
+                    ? more
+                          ? 'Ostatnie wiersze: ${all.length} (najnowsze na dole)'
+                          : '${all.length} wierszy (najnowsze na dole)'
                     : '${lines.length} z ${all.length} wierszy',
                 key: const Key('diagLogCount'),
                 style: t.bodySmall,
               ),
             ),
           ),
+          if (more)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const Key('diagLogWhole'),
+                icon: const Icon(Icons.history),
+                label: Text('Wczytaj cały dziennik (${(size / 1024).round()} kB)'),
+                onPressed: () => setState(() {
+                  _wholeLog = true;
+                  _loadLog();
+                }),
+              ),
+            ),
           Expanded(
+            // Od końca: najnowsze widać od razu, a długi dziennik nie układa tysięcy wierszy naraz.
             child: ListView.builder(
               key: const Key('diagLog'),
-              controller: _logScroll,
+              reverse: true,
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
               itemCount: lines.length,
               itemBuilder: (context, i) {
-                final l = lines[i];
+                final l = lines[lines.length - 1 - i];
+                final day = _dayLine.hasMatch(l);
                 final bad = RegExp(r'błąd|BLAD|nieudan|error|fail|panic|wdt', caseSensitive: false).hasMatch(l);
                 return SelectableText(
                   l,
                   style: TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 12,
+                    fontWeight: day ? FontWeight.bold : null,
                     color: bad ? Theme.of(context).colorScheme.error : null,
                   ),
                 );

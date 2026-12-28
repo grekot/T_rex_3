@@ -99,11 +99,21 @@ class HubTunnel {
     return info;
   }
 
+  static String _plain(String method, String path, {String? id, int? tail, String? body}) =>
+      jsonEncode({'method': method, 'path': path, 'id': ?id, 'tail': ?tail, 'body': ?body});
+
+  /// Czy wywołanie zmieści się w jednej zaszyfrowanej wiadomości (z [body] ok. 48 kB: dochodzą znaki ucieczki).
+  static bool fits(String method, String path, {String? body}) =>
+      utf8.encode(_plain(method, path, body: body)).length <= sealedBoxMax;
+
   static const _disabled =
       'Konfiguracja przez internet jest wyłączona w hubie. Włączysz ją w aplikacji w sieci domowej, na ekranie huba.';
 
   /// Wywołanie [path] huba. Kod i treść odpowiedzi jak w API lokalnym.
-  Future<({int code, String body})> call(String method, String path, {String? id, String? body}) async {
+  Future<({int code, String body})> call(String method, String path, {String? id, int? tail, String? body}) async {
+    if (!fits(method, path, body: body)) {
+      throw const ThermostatException('To za duże, żeby przesłać przez internet. Zrób to w domu, w sieci huba.');
+    }
     final HubCallsInfo info;
     try {
       info = await _info().timeout(const Duration(seconds: 15));
@@ -112,11 +122,7 @@ class HubTunnel {
     } on Object {
       throw const UnreachableException('Baza nie odpowiada. Sprawdź internet i spróbuj jeszcze raz.');
     }
-    final sealed = await SealedCall.seal(
-      hubId,
-      info.bytes,
-      jsonEncode({'method': method, 'path': path, 'id': ?id, 'body': ?body}),
-    );
+    final sealed = await SealedCall.seal(hubId, info.bytes, _plain(method, path, id: id, tail: tail, body: body));
     final done = Completer<Object?>();
     String? key;
     final early = <Json>[];
@@ -215,6 +221,8 @@ class _TunnelClient extends http.BaseClient {
         (final n, _) => '/api/nodes/$n${path.substring('/api'.length)}',
       },
       id: request.url.queryParameters['id'],
+      // Dziennik huba: najwięcej, ile mieści odpowiedź (API.md pkt 3c). Hub przed 0.3.67 pomija to pole.
+      tail: node == null && path == '/api/log' ? 40000 : null,
       body: request.bodyBytes.isEmpty ? null : request.body,
     );
     final bytes = utf8.encode(r.body);

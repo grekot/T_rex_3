@@ -9,12 +9,14 @@ import 'package:flutter/material.dart';
 
 import '../controllers/device_controller.dart';
 import '../controllers/device_hub.dart';
+import '../data/backup_key.dart';
 import '../data/errors.dart';
 import '../data/hub_api.dart';
 import '../data/hub_replace.dart';
 import '../models/device_type.dart';
 import '../models/json_utils.dart';
 import '../services.dart';
+import 'secret_view.dart';
 
 enum _Step { choose, review, running, done }
 
@@ -50,6 +52,9 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
   _Step _step = _Step.choose;
   String? _old;
   HubBackup? _backup;
+
+  /// Klucz do kopii: z telefonu albo z przepisanego kodu. Na stronie żyje tylko tutaj i znika po przeniesieniu.
+  BackupKey? _key;
   List<String> _via = const [];
   String? _error;
   bool _loading = false;
@@ -79,9 +84,24 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
       _loading = true;
       _error = null;
     });
+    final services = Services.of(context);
+    final keys = services.backupKeys, home = services.cloud.homeId ?? '';
     try {
       final r = _replace;
-      final backup = await r.backup(id);
+      _key = null;
+      var backup = await r.backup(id);
+      final sealed = backup;
+      if (sealed != null && sealed.locked) {
+        final ring = await keys.read(home);
+        for (final kid in sealed.boxes.keys) {
+          final k = await ring.key(kid);
+          final open = k == null ? null : await sealed.unlock(k);
+          if (open == null) continue;
+          backup = open;
+          _key = k;
+          break;
+        }
+      }
       final via = await r.devicesToMove(id, _new, also: [for (final d in backup?.devices ?? const []) d.id]);
       if (!mounted) return;
       setState(() {
@@ -94,6 +114,53 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _unlock(BackupKey key) async {
+    final open = await _backup!.unlock(key);
+    if (open == null) throw const RecoveryCodeException('Kod jest poprawny, ale tę kopię zaszyfrowano innym kluczem.');
+    final via = await _replace.devicesToMove(_old!, _new, also: [for (final d in open.devices) d.id]);
+    if (!mounted) return;
+    setState(() {
+      _key = key;
+      _backup = open;
+      _via = via;
+    });
+  }
+
+  /// Czyj klucz szyfruje kopię nowego huba. Własnego klucza hub nie zamienia na ten z kopii.
+  Future<void> _keyResult(HubRestoreResult res) async {
+    final key = _key;
+    if (key == null) return;
+    final services = Services.of(context);
+    final keys = services.backupKeys, home = services.cloud.homeId ?? '';
+    switch (res.backupKey) {
+      case 'adopted' || 'same':
+        if (keys.keeps) await keys.write(home, (await keys.read(home))..confirm(_new, key));
+        _log('Kopię nowego huba szyfruje ten sam klucz', detail: 'Kod na kartce zostaje ważny.');
+      case 'kept':
+        final known = (await keys.read(home)).kidOf(_new) != null;
+        _log(
+          'Nowy hub zostaje przy swoim kluczu kopii',
+          detail: known
+              ? 'Obowiązuje klucz zapisany w tej aplikacji dla nowego huba. Kod starego huba otwiera tylko jego dawną kopię.'
+              : 'Założono go wcześniej, a ta aplikacja go nie zna. Sprawdź kartę kopii na ekranie nowego huba.',
+        );
+      default:
+        _log(
+          'Kopia nowego huba nie jest jeszcze zaszyfrowana',
+          detail: 'Załóż klucz w domu: karta kopii na ekranie nowego huba.',
+        );
+    }
+  }
+
+  /// Przedrostek zegarków i pilotów w `skipped`.
+  static const _remote = 'remote:';
+
+  /// Hub nie dostał kluczy wszystkich zegarków i pilotów: starsza kopia, starszy nowy hub albo pominięte wpisy.
+  bool get _pairAgain {
+    final got = _result?.remotes ?? 0;
+    return got < (_backup?.remotes ?? 0) || (got == 0 && (_report?.remotes ?? 0) > 0);
   }
 
   void _log(String text, {bool ok = true, String? detail}) =>
@@ -118,8 +185,14 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
                   'powiadomienia)' : ''}',
         detail: res.skipped.isEmpty
             ? null
-            : 'Pominięte: ${res.skipped.entries.map((e) => '${e.key} - ${describeRestoreSkip(e.value)}').join('; ')}',
+            : 'Pominięte: ${res.skipped.entries.map((e) => '${e.key.replaceFirst(_remote, '')} - '
+                  '${describeRestoreSkip(e.value)}').join('; ')}',
       );
+      if (res.remotes > 0) {
+        _log('Zegarki i piloty Bluetooth: ${res.remotes}', detail: 'Działają z nowym hubem bez ponownego parowania.');
+      }
+      await _keyResult(res);
+      _key = null;
     } on ThermostatException catch (e) {
       _log('Nowy hub nie przyjął kopii', ok: false, detail: e.message);
       setState(() => _error = 'Nic nie zostało przepisane. Popraw i spróbuj ponownie.');
@@ -203,7 +276,8 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
         title: const Text('Usunąć stary hub z domu?'),
         content: Text(
           'Hub $old zniknie z listy urządzeń${_deleteBackup ? ' razem ze swoją kopią w chmurze' : ''}. '
-          'Najpierw wyłącz go (odłącz zasilanie) - dwa huby nie mogą sterować tymi samymi urządzeniami.',
+          'Najpierw wyłącz go (odłącz zasilanie) - dwa huby nie mogą sterować tymi samymi urządzeniami.'
+          '${_deleteBackup ? ' Usuniętej kopii nie da się odzyskać.' : ''}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Anuluj')),
@@ -300,8 +374,22 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
             TextButton(onPressed: () => setState(() => _step = _Step.choose), child: const Text('Wstecz')),
           ];
         }
+        if (b.locked) {
+          return [
+            Text('Kopia huba $old jest zaszyfrowana', style: t.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              'W tej aplikacji nie ma do niej klucza. Wpisz kod odzyskiwania z kartki.',
+              key: const Key('hubReplaceLocked'),
+              style: t.bodyMedium,
+            ),
+            const SizedBox(height: 16),
+            RecoveryCodeField(button: 'Otwórz kopię', onKey: _unlock),
+            TextButton(onPressed: () => setState(() => _step = _Step.choose), child: const Text('Wstecz')),
+          ];
+        }
         final devices = b.devices;
-        final tooBig = b.bytes > hubRestoreMaxBytes;
+        final problem = restoreSizeProblem(b.data, remote: widget.newHub.localApi == null);
         return [
           Text('Kopia huba $old', style: t.titleMedium),
           Text(
@@ -313,6 +401,13 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
             ].join(' · '),
             key: const Key('hubReplaceSummary'),
           ),
+          if (_key != null)
+            const ListTile(
+              key: Key('hubReplaceUnlocked'),
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.lock_open),
+              title: Text('Kopia odszyfrowana'),
+            ),
           const SizedBox(height: 8),
           for (final d in devices)
             ListTile(
@@ -330,17 +425,26 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Zegarki i piloty Bluetooth trzeba potem sparować z nowym hubem. Prywatne pulpity innych domowników '
-            'z pogodą starego huba zmieni każdy u siebie.',
+            '${switch (b.remotes) {
+              null => 'W tej kopii nie ma zegarków i pilotów Bluetooth: jeśli ich używasz, połącz je potem z nowym hubem. ',
+              0 => '',
+              final n => 'Zegarki i piloty Bluetooth ($n) przejdą na nowy hub bez ponownego parowania. ',
+            }}Prywatne pulpity innych domowników z pogodą starego huba zmieni każdy u siebie.',
+            key: const Key('hubReplaceNotes'),
             style: t.bodySmall,
           ),
-          if (tooBig) Text('Kopia jest większa niż 64 kB - hub jej nie przyjmie.', style: TextStyle(color: cs.error)),
+          if (problem != null)
+            Text(
+              problem,
+              key: const Key('hubReplaceTooBig'),
+              style: TextStyle(color: cs.error),
+            ),
           const SizedBox(height: 12),
           FilledButton.icon(
             key: const Key('hubReplaceRun'),
             icon: const Icon(Icons.swap_horiz),
             label: Text('Przenieś na $_new'),
-            onPressed: tooBig ? null : _run,
+            onPressed: problem != null ? null : _run,
           ),
           TextButton(onPressed: () => setState(() => _step = _Step.choose), child: const Text('Wstecz')),
           ?error,
@@ -397,7 +501,7 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
               ),
             const SizedBox(height: 8),
             FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Zakończ')),
-            if (_result?.skipped.isNotEmpty ?? false)
+            if (_result?.skipped.keys.any((k) => !k.startsWith(_remote)) ?? false)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
@@ -406,8 +510,13 @@ class _HubReplaceScreenState extends State<HubReplaceScreen> {
                   style: t.bodySmall,
                 ),
               ),
-            if ((_report?.remotes ?? 0) > 0)
-              Text('Zegarki i piloty: sparuj je ponownie z nowym hubem przez Bluetooth.', style: t.bodySmall),
+            if (_pairAgain)
+              Text(
+                'Nie wszystkie zegarki i piloty przeszły na nowy hub. Zegarek, który nie steruje domem przez Bluetooth, '
+                'odłącz i połącz ponownie na jego ekranie.',
+                key: const Key('hubReplacePairAgain'),
+                style: t.bodySmall,
+              ),
           ],
         ];
     }

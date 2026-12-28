@@ -255,9 +255,13 @@ class LocalApi {
   /// `GET /api/diag` (pkt 3c, `config`).
   Future<Json> diag() => _send('GET', '/api/diag');
 
-  /// `GET /api/log` (pkt 3c, `config`): ostatnie ~16 kB dziennika, tekst, najstarsze wiersze pierwsze.
-  Future<String> log({Duration? timeout}) async {
-    final req = http.Request('GET', endpoint.http('/api/log'));
+  /// Ile bajtów ma dziennik urządzenia według ostatniego [log]; null = starsze oprogramowanie albo przez internet.
+  int? logSize;
+
+  /// `GET /api/log` (pkt 3c, `config`): koniec dziennika, tekst, najstarsze wiersze pierwsze. Bez [tail] ostatnie ~16 kB;
+  /// [tail] w bajtach (hub od 0.3.67 trzyma kilka dni, starsze urządzenia go pomijają).
+  Future<String> log({int? tail, Duration? timeout}) async {
+    final req = http.Request('GET', endpoint.http('/api/log', tail == null ? null : {'tail': '$tail'}));
     if (token != null) req.headers['Authorization'] = 'Bearer $token';
     final http.Response res;
     try {
@@ -271,6 +275,7 @@ class LocalApi {
     if (res.statusCode == 403) throw const ForbiddenException();
     if (res.statusCode == 404) throw const ThermostatException('Urządzenie nie ma dziennika - starsze oprogramowanie.');
     if (res.statusCode >= 300) throw ThermostatException('Urządzenie zwróciło błąd HTTP ${res.statusCode}.');
+    logSize = int.tryParse(res.headers['x-log-size'] ?? '');
     return utf8.decode(res.bodyBytes, allowMalformed: true);
   }
 

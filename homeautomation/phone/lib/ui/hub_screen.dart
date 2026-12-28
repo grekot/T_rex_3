@@ -30,6 +30,7 @@ import 'ewelink_account_screen.dart';
 import 'ewelink_dialogs.dart';
 import 'format.dart';
 import 'hub_ble_screen.dart';
+import 'backup_key_card.dart';
 import 'hub_calls_card.dart';
 import 'hub_replace_screen.dart';
 import 'hub_warnings_screen.dart';
@@ -231,6 +232,7 @@ class _HubScreenState extends State<HubScreen> {
             ),
           ),
         HubCallsCard(controller: c, owner: Services.of(context).cloud.isHomeOwner),
+        BackupKeyCard(controller: c),
         const SectionHeader('Hub'),
         ListTile(
           key: const Key('hubDevices'),

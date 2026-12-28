@@ -65,6 +65,28 @@ void main() {
     ]);
   });
 
+  test('za duża treść nie wychodzi z telefonu; 60 kB przechodzi', () async {
+    hub.on = (c) => (200, '{"ok":true}');
+    await expectLater(
+      tunnel().api().request('POST', '/api/backup/restore', body: {'x': 'a' * 66000}),
+      throwsA(isA<ThermostatException>().having((e) => e.message, 'm', contains('Zrób to w domu'))),
+    );
+    expect(hub.calls, isEmpty);
+    expect(store.get('commands/h1/hub-aabbcc'), anyOf(isNull, isEmpty));
+    await tunnel().api().request('POST', '/api/backup/restore', body: {'x': 'a' * 60000});
+    expect(hub.calls, hasLength(1));
+  });
+
+  test('dziennik huba przez internet: największa końcówka, węzeł bez zmian', () async {
+    hub.on = (c) => (200, '--- 2026-12-27 ---\n12:00:00 Start\n');
+    expect(await tunnel().api().log(), endsWith('Start\n'));
+    await tunnel().api(node: 'switch-112233').log();
+    expect(hub.calls, [
+      {'method': 'GET', 'path': '/api/log', 'tail': 40000},
+      {'method': 'GET', 'path': '/api/nodes/switch-112233/log'},
+    ]);
+  });
+
   test('hasła nie widać w bazie', () async {
     final seen = <String>[];
     hub.onRaw = (v) => seen.add(jsonEncode(v));
